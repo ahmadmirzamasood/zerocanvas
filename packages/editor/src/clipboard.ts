@@ -109,9 +109,18 @@ export function copyPayload(
   const assets = new Set<string>();
   const pages = new Set<string>();
   const collect: Refs = {
-    variable: (id) => (variables.add(id), id),
-    asset: (id) => (assets.add(id), id),
-    page: (id) => (pages.add(id), { type: "page", pageId: id }),
+    variable: (id) => {
+      variables.add(id);
+      return id;
+    },
+    asset: (id) => {
+      assets.add(id);
+      return id;
+    },
+    page: (id) => {
+      pages.add(id);
+      return { type: "page", pageId: id };
+    },
   };
   const components: ClipboardPayload["components"] = [];
   const seen = new Set<string>();

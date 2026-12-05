@@ -75,9 +75,7 @@ test("copy, cut and paste layers across pages and projects", async ({ page, cont
   await other.evaluate(() => navigator.clipboard.writeText("Hello from elsewhere"));
   await other.keyboard.press("Escape");
   await other.keyboard.press("ControlOrMeta+v");
-  await expect(other.locator('[data-frame="desktop"] main > p')).toHaveText(
-    "Hello from elsewhere",
-  );
+  await expect(other.locator('[data-frame="desktop"] main > p')).toHaveText("Hello from elsewhere");
 
   // A tampered payload is ignored: its plain text is pasted instead.
   await other.evaluate(() =>
