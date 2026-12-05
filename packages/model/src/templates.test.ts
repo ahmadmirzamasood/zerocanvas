@@ -37,6 +37,16 @@ describe("templates", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("gives every page of a starter site a meta description (Lighthouse SEO, P10-6)", () => {
+    for (const id of ["landing", "portfolio", "saas"] as const) {
+      const doc = templateDocument(id, { projectId, framework: "nextjs" });
+      for (const page of doc.pages) expect(page.seo.description, `${id}${page.path}`).not.toBe("");
+    }
+    expect(
+      templateDocument("blank", { projectId, framework: "nextjs" }).pages[0]?.seo.description,
+    ).toBe("");
+  });
+
   it("gives the landing page sections, headings and a button bound to the accent color", () => {
     const doc = templateDocument("landing", { projectId, framework: "nextjs" });
     const nodes = Object.values(doc.nodes);

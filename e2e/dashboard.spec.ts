@@ -8,7 +8,7 @@ test.beforeEach(async ({ context, page }) => {
 
 test("create, rename, duplicate, delete and restore a project", async ({ page }) => {
   const projects = page.getByRole("list", { name: "Projects" });
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start your first site" })).toBeVisible();
 
   // Create (Astro).
   const dialog = await openDialog(page, "New project", "New project");

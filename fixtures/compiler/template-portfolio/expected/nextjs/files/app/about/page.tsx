@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "About",
+  description: "About me: who I am, how I work and how to get in touch.",
 };
 
 export default function AboutPage() {

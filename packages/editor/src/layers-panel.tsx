@@ -144,6 +144,12 @@ export function LayersPanel(props: LayersPanelProps) {
   return (
     <LiveProps.Provider value={live}>
       <div className="grid gap-px py-1 text-xs" data-testid="layers-panel">
+        {childrenOf(root).length === 0 ? (
+          <p className="px-3 py-3 text-muted-foreground">
+            This page is empty. Add a layer with the Insert toolbar at the bottom of the canvas, or
+            ask the agent.
+          </p>
+        ) : null}
         {activeBreakpoints(doc.breakpoints).map((bp) => (
           <div key={bp}>
             <button

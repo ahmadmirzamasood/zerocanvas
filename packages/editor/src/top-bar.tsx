@@ -16,6 +16,7 @@ import { cn } from "@zerocanvas/ui/lib/utils";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
+  CircleHelpIcon,
   CommandIcon,
   MonitorIcon,
   PlayIcon,
@@ -76,6 +77,9 @@ export function TopBar(props: {
   backHref: string;
   BackLink: React.ComponentType<{ href: string; className?: string; children: React.ReactNode }>;
   onOpenCommands: () => void;
+  /** Opens the editor tour; `tourSeen` hides the dot that offers it. */
+  onTour?: () => void;
+  tourSeen?: boolean;
   /** Absent where Preview isn't configured. */
   onPreview?: () => void;
   /** Absent where publishing isn't available. */
@@ -124,7 +128,7 @@ export function TopBar(props: {
         </DropdownMenu>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div data-tour="views" className="flex items-center gap-3">
         <fieldset className="flex items-center rounded-md bg-muted p-0.5">
           <legend className="sr-only">View</legend>
           <SegmentButton
@@ -184,6 +188,25 @@ export function TopBar(props: {
         >
           <CommandIcon />
         </Button>
+        {props.onTour ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="relative"
+            aria-label="Take the tour"
+            title="Take the tour"
+            onClick={props.onTour}
+          >
+            <CircleHelpIcon />
+            {props.tourSeen ? null : (
+              <span
+                aria-hidden
+                data-testid="tour-dot"
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+              />
+            )}
+          </Button>
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost"
@@ -204,26 +227,28 @@ export function TopBar(props: {
         >
           <Redo2Icon />
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-1 h-7"
-          disabled={!props.onPreview || !doc}
-          title={props.onPreview ? "Preview" : "Preview isn't configured on this server"}
-          onClick={props.onPreview}
-        >
-          <PlayIcon aria-hidden />
-          Preview
-        </Button>
-        <Button
-          size="sm"
-          className="h-7"
-          disabled={!props.onPublish || !doc}
-          title={props.onPublish ? undefined : "Publishing isn't configured on this server"}
-          onClick={props.onPublish}
-        >
-          Publish
-        </Button>
+        <span data-tour="ship" className="ml-1 flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7"
+            disabled={!props.onPreview || !doc}
+            title={props.onPreview ? "Preview" : "Preview isn't configured on this server"}
+            onClick={props.onPreview}
+          >
+            <PlayIcon aria-hidden />
+            Preview
+          </Button>
+          <Button
+            size="sm"
+            className="h-7"
+            disabled={!props.onPublish || !doc}
+            title={props.onPublish ? undefined : "Publishing isn't configured on this server"}
+            onClick={props.onPublish}
+          >
+            Publish
+          </Button>
+        </span>
       </div>
     </header>
   );

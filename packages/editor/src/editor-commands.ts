@@ -49,6 +49,8 @@ export type CommandContext = {
   measure?: MeasureBox;
   openPalette: () => void;
   openShortcuts: () => void;
+  /** The editor tour (P10-6). */
+  openTour?: () => void;
   /** Absent where Preview isn't configured. */
   openPreview?: () => void;
   openPublish?: () => void;
@@ -359,6 +361,13 @@ export function editorCommands(ctx: CommandContext): Command[] {
       group: "Help",
       shortcuts: ["?", "Mod+/"],
       run: ctx.openShortcuts,
+    },
+    {
+      id: "tour",
+      title: "Take the tour",
+      group: "Help",
+      enabled: () => Boolean(ctx.openTour),
+      run: () => ctx.openTour?.(),
     },
   ];
   return commands;

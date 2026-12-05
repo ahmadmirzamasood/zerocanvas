@@ -24,3 +24,4 @@ cloudflare-env.d.ts
 
 # scripts/animation-check.ts output
 animation-report/
+lighthouse-report/

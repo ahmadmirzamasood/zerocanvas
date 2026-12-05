@@ -63,6 +63,8 @@ const CodeView = lazy(() => import("@zerocanvas/codeview").then((m) => ({ defaul
 import { play } from "./play.ts";
 import { PublishDialog } from "./publish-dialog.tsx";
 import { type EditorView, TopBar } from "./top-bar.tsx";
+import { markTourSeen, tourSeen } from "./tour.ts";
+import { EditorTour } from "./tour-ui.tsx";
 import { useCompiled } from "./use-compiled.ts";
 
 export type DesignEditorProps = {
@@ -217,6 +219,19 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const canvasApi = useRef<CanvasApi | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [touring, setTouring] = useState(false);
+  // Read after mount: localStorage doesn't exist during the server render.
+  const [seenTour, setSeenTour] = useState(true);
+  useEffect(() => setSeenTour(tourSeen(window.localStorage)), []);
+  const openTour = useCallback(() => {
+    setView("design");
+    setTouring(true);
+  }, []);
+  const closeTour = useCallback(() => {
+    setTouring(false);
+    setSeenTour(true);
+    markTourSeen(window.localStorage);
+  }, []);
   const [previewing, setPreviewing] = useState(false);
   const [publishing, setPublishing] = useState(host.publish?.openAt !== undefined);
   const closePreview = useCallback(() => setPreviewing(false), []);
@@ -369,12 +384,24 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         measure: (id) => measureLayer(activeBreakpoint, id),
         openPalette: () => setPaletteOpen(true),
         openShortcuts: () => setSheetOpen(true),
+        openTour,
         openPreview: host.preview ? () => setPreviewing(true) : undefined,
         openPublish: host.publish ? () => setPublishing(true) : undefined,
         playAnimation,
         comments: commentMode,
       }),
-    [doc, page, liveSelection, activeBreakpoint, host, insert, apply, playAnimation, commentMode],
+    [
+      doc,
+      page,
+      liveSelection,
+      activeBreakpoint,
+      host,
+      insert,
+      apply,
+      playAnimation,
+      commentMode,
+      openTour,
+    ],
   );
   useCommandKeys(commands);
 
@@ -460,6 +487,8 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         backHref={backHref}
         BackLink={Link}
         onOpenCommands={() => setPaletteOpen(true)}
+        onTour={openTour}
+        tourSeen={seenTour}
         onPreview={host.preview ? () => setPreviewing(true) : undefined}
         onPublish={host.publish ? () => setPublishing(true) : undefined}
       />
@@ -469,7 +498,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         </p>
       ) : null}
       <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)_280px]">
-        <aside aria-label="Left panel" className="min-h-0 border-r">
+        <aside aria-label="Left panel" data-tour="left-panel" className="min-h-0 border-r">
           <LeftPanel
             tab={leftTab}
             onTabChange={setLeftTab}
@@ -547,7 +576,11 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
           />
         </aside>
         {fontCss ? <link rel="stylesheet" href={fontCss} data-testid="canvas-fonts" /> : null}
-        <main aria-label={view === "design" ? "Canvas" : "Code"} className="relative min-h-0">
+        <main
+          aria-label={view === "design" ? "Canvas" : "Code"}
+          data-tour="canvas"
+          className="relative min-h-0"
+        >
           {view === "design" ? (
             <InsertToolbar
               onInsert={insert}
@@ -706,7 +739,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
             </Suspense>
           )}
         </main>
-        <aside aria-label="Right panel" className="min-h-0 border-l">
+        <aside aria-label="Right panel" data-tour="right-panel" className="min-h-0 border-l">
           <RightPanel
             tab={rightTab}
             onTabChange={setRightTab}
@@ -817,6 +850,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         <PublishDialog publish={host.publish} onClose={() => setPublishing(false)} />
       ) : null}
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} commands={commands} />
+      {touring ? <EditorTour onClose={closeTour} /> : null}
       {previewing && realDoc && host.preview ? (
         <PreviewOverlay
           doc={realDoc}
