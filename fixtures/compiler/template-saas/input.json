@@ -23,7 +23,7 @@
       "path": "/",
       "seo": {
         "title": "Home",
-        "description": "",
+        "description": "The simplest way to run your team. Start a free trial.",
         "ogImage": null,
         "noindex": false
       },
@@ -35,7 +35,7 @@
       "path": "/pricing",
       "seo": {
         "title": "Pricing",
-        "description": "",
+        "description": "Plans and prices: Starter, Pro and Business.",
         "ogImage": null,
         "noindex": false
       },

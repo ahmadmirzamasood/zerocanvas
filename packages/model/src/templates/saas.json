@@ -4,6 +4,7 @@
       "id": "home",
       "name": "Home",
       "path": "/",
+      "description": "The simplest way to run your team. Start a free trial.",
       "nodes": [
         {
           "type": "section",
@@ -38,6 +39,7 @@
       "id": "pricing",
       "name": "Pricing",
       "path": "/pricing",
+      "description": "Plans and prices: Starter, Pro and Business.",
       "nodes": [
         {
           "type": "section",

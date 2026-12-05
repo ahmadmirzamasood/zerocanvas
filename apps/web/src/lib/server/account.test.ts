@@ -215,5 +215,6 @@ describe("exportAccount", () => {
       status: 429,
     });
     await new Response(await exportAccount(ctx, d, new Date("2026-12-05T11:00:00Z"))).text();
-  });
+    // Seven exports against D1: slow on a busy machine (it timed out at 5 s in a full run).
+  }, 30_000);
 });

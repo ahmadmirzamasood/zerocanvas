@@ -3,6 +3,7 @@ import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Home",
+  description: "The simplest way to run your team. Start a free trial.",
 };
 
 export default function HomePage() {

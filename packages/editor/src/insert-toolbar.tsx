@@ -31,6 +31,7 @@ export function InsertToolbar(props: { onInsert: (tool: InsertTool) => void; dis
     <div
       role="toolbar"
       aria-label="Insert"
+      data-tour="insert"
       className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border bg-background p-1 shadow-md"
     >
       {INSERT_TOOLS.map((tool) => {

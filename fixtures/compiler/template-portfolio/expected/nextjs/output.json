@@ -43,70 +43,70 @@
   },
   "spans": [
     {
-      "end": 548,
+      "end": 622,
       "node": "about-body",
       "path": "app/about/page.tsx",
-      "start": 150
+      "start": 224
     },
     {
-      "end": 536,
+      "end": 610,
       "node": "about-1",
       "path": "app/about/page.tsx",
-      "start": 207
+      "start": 281
     },
     {
-      "end": 519,
+      "end": 593,
       "node": "about-2",
       "path": "app/about/page.tsx",
-      "start": 369
+      "start": 443
     },
     {
-      "end": 1370,
+      "end": 1457,
       "node": "home-body",
       "path": "app/page.tsx",
-      "start": 148
+      "start": 235
     },
     {
-      "end": 691,
+      "end": 778,
       "node": "home-1",
       "path": "app/page.tsx",
-      "start": 205
+      "start": 292
     },
     {
-      "end": 540,
+      "end": 627,
       "node": "home-2",
       "path": "app/page.tsx",
-      "start": 367
+      "start": 454
     },
     {
-      "end": 674,
+      "end": 761,
       "node": "home-3",
       "path": "app/page.tsx",
-      "start": 549
+      "start": 636
     },
     {
-      "end": 1358,
+      "end": 1445,
       "node": "home-4",
       "path": "app/page.tsx",
-      "start": 698
+      "start": 785
     },
     {
-      "end": 1019,
+      "end": 1106,
       "node": "home-5",
       "path": "app/page.tsx",
-      "start": 859
+      "start": 946
     },
     {
-      "end": 1179,
+      "end": 1266,
       "node": "home-6",
       "path": "app/page.tsx",
-      "start": 1028
+      "start": 1115
     },
     {
-      "end": 1341,
+      "end": 1428,
       "node": "home-7",
       "path": "app/page.tsx",
-      "start": 1188
+      "start": 1275
     }
   ]
 }

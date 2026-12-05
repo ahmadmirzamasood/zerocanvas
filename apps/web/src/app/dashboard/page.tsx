@@ -70,9 +70,17 @@ export default async function DashboardPage() {
           <NewProjectDialog />
         </div>
         {projects.length === 0 ? (
-          <p className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-            No projects yet. Create one to start designing.
-          </p>
+          <div className="grid justify-items-center gap-2 rounded-xl border border-dashed p-10 text-center text-sm">
+            <h2 className="text-base font-medium">Start your first site</h2>
+            <p className="max-w-md text-muted-foreground">
+              Choose New project, then a starting point (Blank, Landing page, Portfolio or SaaS) and
+              the code you want: Next.js or Astro. The template is only a start; change any of it.
+            </p>
+            <p className="max-w-md text-muted-foreground">
+              New to ZeroCanvas? In the editor, the ? button in the top bar takes you on a short
+              tour.
+            </p>
+          </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Projects">
             {projects.map((p) => (

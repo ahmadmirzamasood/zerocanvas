@@ -45,76 +45,76 @@
   },
   "spans": [
     {
-      "end": 1626,
+      "end": 1730,
       "node": "home-body",
       "path": "src/pages/index.astro",
-      "start": 73
+      "start": 177
     },
     {
-      "end": 785,
+      "end": 889,
       "node": "home-1",
       "path": "src/pages/index.astro",
-      "start": 124
+      "start": 228
     },
     {
-      "end": 433,
+      "end": 537,
       "node": "home-2",
       "path": "src/pages/index.astro",
-      "start": 275
+      "start": 379
     },
     {
-      "end": 574,
+      "end": 678,
       "node": "home-3",
       "path": "src/pages/index.astro",
-      "start": 440
+      "start": 544
     },
     {
-      "end": 770,
+      "end": 874,
       "node": "home-4",
       "path": "src/pages/index.astro",
-      "start": 581
+      "start": 685
     },
     {
-      "end": 759,
+      "end": 863,
       "node": "home-5",
       "path": "src/pages/index.astro",
-      "start": 692
+      "start": 796
     },
     {
-      "end": 1243,
+      "end": 1347,
       "node": "home-6",
       "path": "src/pages/index.astro",
-      "start": 790
+      "start": 894
     },
     {
-      "end": 1092,
+      "end": 1196,
       "node": "home-7",
       "path": "src/pages/index.astro",
-      "start": 945
+      "start": 1049
     },
     {
-      "end": 1228,
+      "end": 1332,
       "node": "home-8",
       "path": "src/pages/index.astro",
-      "start": 1099
+      "start": 1203
     },
     {
-      "end": 1616,
+      "end": 1720,
       "node": "home-9",
       "path": "src/pages/index.astro",
-      "start": 1248
+      "start": 1352
     },
     {
-      "end": 1601,
+      "end": 1705,
       "node": "home-10",
       "path": "src/pages/index.astro",
-      "start": 1409
+      "start": 1513
     },
     {
-      "end": 1590,
+      "end": 1694,
       "node": "home-11",
       "path": "src/pages/index.astro",
-      "start": 1522
+      "start": 1626
     }
   ]
 }

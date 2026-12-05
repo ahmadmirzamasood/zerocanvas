@@ -51,82 +51,82 @@
   },
   "spans": [
     {
-      "end": 966,
+      "end": 1035,
       "node": "home-body",
       "path": "src/pages/index.astro",
-      "start": 73
+      "start": 142
     },
     {
-      "end": 677,
+      "end": 746,
       "node": "home-1",
       "path": "src/pages/index.astro",
-      "start": 124
+      "start": 193
     },
     {
-      "end": 438,
+      "end": 507,
       "node": "home-2",
       "path": "src/pages/index.astro",
-      "start": 275
+      "start": 344
     },
     {
-      "end": 662,
+      "end": 731,
       "node": "home-3",
       "path": "src/pages/index.astro",
-      "start": 445
+      "start": 514
     },
     {
-      "end": 651,
+      "end": 720,
       "node": "home-4",
       "path": "src/pages/index.astro",
-      "start": 557
+      "start": 626
     },
     {
-      "end": 956,
+      "end": 1025,
       "node": "home-5",
       "path": "src/pages/index.astro",
-      "start": 682
+      "start": 751
     },
     {
-      "end": 941,
+      "end": 1010,
       "node": "home-6",
       "path": "src/pages/index.astro",
-      "start": 834
+      "start": 903
     },
     {
-      "end": 887,
+      "end": 946,
       "node": "pricing-body",
       "path": "src/pages/pricing.astro",
-      "start": 76
+      "start": 135
     },
     {
-      "end": 877,
+      "end": 936,
       "node": "pricing-1",
       "path": "src/pages/pricing.astro",
-      "start": 127
+      "start": 186
     },
     {
-      "end": 418,
+      "end": 477,
       "node": "pricing-2",
       "path": "src/pages/pricing.astro",
-      "start": 281
+      "start": 340
     },
     {
-      "end": 567,
+      "end": 626,
       "node": "pricing-3",
       "path": "src/pages/pricing.astro",
-      "start": 425
+      "start": 484
     },
     {
-      "end": 712,
+      "end": 771,
       "node": "pricing-4",
       "path": "src/pages/pricing.astro",
-      "start": 574
+      "start": 633
     },
     {
-      "end": 862,
+      "end": 921,
       "node": "pricing-5",
       "path": "src/pages/pricing.astro",
-      "start": 719
+      "start": 778
     }
   ]
 }
