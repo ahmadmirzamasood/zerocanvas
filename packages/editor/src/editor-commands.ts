@@ -58,6 +58,8 @@ export type CommandContext = {
   playAnimation?: () => void;
   /** Comment mode (P8-1): absent where comments aren't available. */
   comments?: { placing: boolean; setPlacing: (on: boolean) => void };
+  /** Copy, cut and paste (P4B-1); the shortcuts reach them through clipboard events. */
+  clipboard?: { copy: () => void; cut: () => void; paste: () => void };
 };
 
 export function editorCommands(ctx: CommandContext): Command[] {
@@ -65,6 +67,7 @@ export function editorCommands(ctx: CommandContext): Command[] {
   const parents = doc ? parentMap(doc) : new Map<string, string>();
   const has = () => Boolean(doc) && selection.length > 0;
   const single = () => (doc && selection.length === 1 ? (selection[0] as string) : null);
+  const copyable = () => has() && selection.some((id) => id !== ctx.pageRoot);
 
   const move = (dir: -1 | 1) => {
     const id = single();
@@ -130,6 +133,33 @@ export function editorCommands(ctx: CommandContext): Command[] {
         const ops = deleteOps(selection, parents);
         if (ops.length && !ctx.apply(ops)) ctx.setSelection([]);
       },
+    },
+    {
+      id: "copy",
+      title: "Copy",
+      group: "Edit",
+      shortcuts: ["Mod+C"],
+      native: true,
+      enabled: () => Boolean(ctx.clipboard) && copyable(),
+      run: () => ctx.clipboard?.copy(),
+    },
+    {
+      id: "cut",
+      title: "Cut",
+      group: "Edit",
+      shortcuts: ["Mod+X"],
+      native: true,
+      enabled: () => Boolean(ctx.clipboard) && copyable(),
+      run: () => ctx.clipboard?.cut(),
+    },
+    {
+      id: "paste",
+      title: "Paste",
+      group: "Edit",
+      shortcuts: ["Mod+V"],
+      native: true,
+      enabled: () => Boolean(ctx.clipboard && doc && ctx.pageRoot),
+      run: () => ctx.clipboard?.paste(),
     },
     {
       id: "duplicate",

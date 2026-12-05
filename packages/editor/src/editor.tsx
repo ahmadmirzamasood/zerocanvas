@@ -65,6 +65,7 @@ import { PublishDialog } from "./publish-dialog.tsx";
 import { type EditorView, TopBar } from "./top-bar.tsx";
 import { markTourSeen, tourSeen } from "./tour.ts";
 import { EditorTour } from "./tour-ui.tsx";
+import { useClipboard } from "./use-clipboard.ts";
 import { useCompiled } from "./use-compiled.ts";
 
 export type DesignEditorProps = {
@@ -358,6 +359,23 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     () => (host.comments ? { placing, setPlacing } : undefined),
     [host.comments, placing],
   );
+  const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!clipboardNotice) return;
+    const t = setTimeout(() => setClipboardNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [clipboardNotice]);
+  const clipboard = useClipboard({
+    active: view === "design" && Boolean(doc && page),
+    editable: !viewing && !planLock,
+    doc,
+    pageRoot: main?.root ?? page?.root ?? null,
+    selection: liveSelection,
+    apply,
+    setSelection,
+    assets: host.assets,
+    notify: setClipboardNotice,
+  });
   const commands = useMemo(
     () =>
       editorCommands({
@@ -389,6 +407,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         openPublish: host.publish ? () => setPublishing(true) : undefined,
         playAnimation,
         comments: commentMode,
+        clipboard,
       }),
     [
       doc,
@@ -401,6 +420,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       playAnimation,
       commentMode,
       openTour,
+      clipboard,
     ],
   );
   useCommandKeys(commands);
@@ -644,6 +664,14 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
               >
                 Back to page
               </button>
+            </div>
+          ) : null}
+          {view === "design" && clipboardNotice ? (
+            <div
+              role="status"
+              className="absolute bottom-16 left-1/2 z-20 max-w-md -translate-x-1/2 rounded-md border bg-background px-3 py-1.5 text-xs shadow-sm"
+            >
+              {clipboardNotice}
             </div>
           ) : null}
           {view === "design" ? (
