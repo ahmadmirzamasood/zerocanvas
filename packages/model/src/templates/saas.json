@@ -4,7 +4,7 @@
       "id": "home",
       "name": "Home",
       "path": "/",
-      "description": "The simplest way to run your team. Start a free trial.",
+      "description": "Plan, track and ship your team's work in one place. Try it free.",
       "nodes": [
         {
           "type": "section",

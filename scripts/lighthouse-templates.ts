@@ -136,9 +136,12 @@ type Result = {
   ok: boolean;
 };
 const results: Result[] = [];
-// Lighthouse needs a Chrome; Playwright's Chromium is always there when the repo is installed.
-// biome-ignore lint/suspicious/noUndeclaredEnvVars: a local override, never set in CI
-const env = { ...process.env, CHROME_PATH: process.env.CHROME_PATH ?? chromium.executablePath() };
+// Lighthouse finds an installed Chrome (GitHub's ubuntu runners have one; Playwright's Chromium
+// doesn't start under Lighthouse there). Elsewhere, fall back to Playwright's Chromium.
+// biome-ignore lint/suspicious/noUndeclaredEnvVars: local overrides, not CI inputs
+const chromePath =
+  process.env.CHROME_PATH ?? (process.env.CI ? undefined : chromium.executablePath());
+const env = { ...process.env, ...(chromePath ? { CHROME_PATH: chromePath } : {}) };
 const servers: Server[] = [];
 try {
   for (const fw of frameworks) {
