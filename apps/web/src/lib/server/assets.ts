@@ -61,6 +61,23 @@ async function activeProject(ctx: WorkspaceContext, projectId: string) {
   return project;
 }
 
+/** Files added per workspace and hour, across uploads and photo imports. */
+export const UPLOADS_PER_HOUR = 200;
+
+/**
+ * Abuse limit, not a plan limit (SECURITY "Abuse / cost"): storage quotas cap what is kept,
+ * this caps upload-and-delete churn. One D1 statement, so parallel uploads can't pass it.
+ */
+export async function countUpload(
+  repos: Pick<ReturnType<typeof forWorkspace>, "usage">,
+  now: Date = new Date(),
+  max: number = UPLOADS_PER_HOUR,
+) {
+  const hour = now.toISOString().slice(0, 13);
+  if ((await repos.usage.incrementWithinLimit(hour, "uploads", 1, max)) === null)
+    throw new ApiFailure("RATE_LIMITED", `You can add ${max} files an hour. Try again later.`, 429);
+}
+
 export async function issueUpload(
   server: ServerContext,
   ctx: WorkspaceContext,
@@ -173,6 +190,8 @@ export async function storeFile(
   input: Uint8Array,
   newId: () => string,
 ): Promise<Asset> {
+  // Checked here so uploads, a replayed upload link and photo imports all count.
+  await countUpload(repos);
   let bytes = input;
   const sniffed = sniffUpload(bytes, fileName);
   if (!sniffed.ok)

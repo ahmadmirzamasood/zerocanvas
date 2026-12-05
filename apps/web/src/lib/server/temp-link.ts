@@ -19,6 +19,7 @@ import {
 import { ApiFailure, notFound } from "./api";
 import { jobQueue } from "./jobs";
 import { parseProjectId } from "./projects";
+import { requireVerifiedEmail } from "./verified";
 
 /** Unfinished builds per workspace: an abuse limit, not a plan limit. */
 const MAX_BUILDS = 2;
@@ -95,6 +96,7 @@ export async function publishTempLink(
   id: string,
   input: TempLinkInput,
 ): Promise<TempLinkStatus> {
+  requireVerifiedEmail(ctx, "publish");
   const project = await projectOf(ctx, id);
   const unavailable = () =>
     new ApiFailure(

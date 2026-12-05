@@ -79,7 +79,7 @@ async function key(secret: string, usage: "sign" | "verify") {
   );
 }
 
-type Label = "mcp-consent-request" | "mcp-consent-grant";
+type Label = "mcp-consent-request" | "mcp-consent-grant" | "mcp-connections";
 
 async function sign(label: Label, payload: object, secret: string): Promise<string> {
   const body = b64u(enc.encode(JSON.stringify(payload)));
@@ -146,4 +146,61 @@ export function signMcpConsentGrant(input: GrantInput, secret: string, now = Dat
 
 export function verifyMcpConsentGrant(token: string, secret: string, now = Date.now()) {
   return verify("mcp-consent-grant", token, secret, mcpConsentGrantSchema, now);
+}
+
+/**
+ * Settings → Connections (SECURITY: MCP row, "revoke in Settings"). The app lists and revokes a
+ * user's MCP connections by calling the MCP worker, which holds the grants, with a request
+ * signed like the consent tokens but under its own label and valid for one minute. Revoking is
+ * idempotent, so a replay inside that minute changes nothing more.
+ */
+export const MCP_CONNECTIONS_TTL_SECONDS = 60;
+
+export const mcpConnectionsRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    v: z.literal(1),
+    action: z.literal("list"),
+    sub: z.string().min(1),
+    ws: z.string().min(1),
+    exp: z.number().int(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    action: z.literal("revoke"),
+    sub: z.string().min(1),
+    ws: z.string().min(1),
+    grantId: z.string().min(1).max(512),
+    exp: z.number().int(),
+  }),
+]);
+export type McpConnectionsRequest = z.infer<typeof mcpConnectionsRequestSchema>;
+
+/** One connected client, as the MCP worker reports it (no tokens, no project ids). */
+export const mcpConnectionSchema = z.strictObject({
+  id: z.string(),
+  client: z.string(),
+  scopes: z.array(z.enum(MCP_SCOPES)),
+  projects: z.number().int().nonnegative().nullable(),
+  createdAt: z.string(),
+});
+export type McpConnection = z.infer<typeof mcpConnectionSchema>;
+export const mcpConnectionsResponseSchema = z.strictObject({
+  connections: z.array(mcpConnectionSchema),
+});
+
+type ConnectionsInput =
+  | Omit<Extract<McpConnectionsRequest, { action: "list" }>, "v" | "exp">
+  | Omit<Extract<McpConnectionsRequest, { action: "revoke" }>, "v" | "exp">;
+
+export function signMcpConnectionsRequest(
+  input: ConnectionsInput,
+  secret: string,
+  now = Date.now(),
+) {
+  const exp = Math.floor(now / 1000) + MCP_CONNECTIONS_TTL_SECONDS;
+  return sign("mcp-connections", { v: 1, ...input, exp }, secret);
+}
+
+export function verifyMcpConnectionsRequest(token: string, secret: string, now = Date.now()) {
+  return verify("mcp-connections", token, secret, mcpConnectionsRequestSchema, now);
 }

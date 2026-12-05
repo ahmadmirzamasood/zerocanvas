@@ -48,6 +48,10 @@ ZEROCANVAS_AGENT_URL=ws://127.0.0.1:8788
 # --- MCP (P7-6). The MCP worker (workers/mcp, port 8789): the consent page sends users back there.
 ZEROCANVAS_MCP_URL=http://127.0.0.1:8789
 
+# --- Security contact (P10-4): a mailto: or https: URI for /.well-known/security.txt. Without
+# it, security.txt points to the /security policy page.
+# ZEROCANVAS_SECURITY_CONTACT=mailto:security@example.com
+
 # --- Billing (P10-1, docs/runbooks/billing-setup.md). 1 = local mock Polar: checkout and the
 # portal are local pages that send signed webhooks to /api/billing/webhooks/polar (local only).
 ZEROCANVAS_BILLING_MOCK=1

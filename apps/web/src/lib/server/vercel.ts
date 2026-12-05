@@ -29,6 +29,7 @@ import { ApiFailure, notFound } from "./api";
 import { type GitHubDeps, githubAccount, publishToGitHub, requireGitHubPro } from "./github";
 import { parseProjectId } from "./projects";
 import { cookie, pending, random, redirect, runView } from "./publishing";
+import { requireVerifiedEmail } from "./verified";
 
 export type VercelDeps = GitHubDeps & { vercel: ReturnType<typeof vercel> | null };
 
@@ -182,6 +183,7 @@ export async function publishToVercel(
   id: string,
   input: VercelPublishInput,
 ): Promise<VercelPublishStatus> {
+  requireVerifiedEmail(ctx, "publish");
   const project = await ctx.repos.projects.get(parseProjectId(id));
   if (!project) throw notFound();
   if (!deps.vercel) throw unavailable();

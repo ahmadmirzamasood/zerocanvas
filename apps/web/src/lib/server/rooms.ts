@@ -53,6 +53,7 @@ export async function issueRoomToken(
       plan,
       framework: project.framework,
       templateId: templateId.success ? templateId.data : "blank",
+      ev: ctx.user.emailVerified === true,
     },
     config.ROOM_TOKEN_SECRET,
   );

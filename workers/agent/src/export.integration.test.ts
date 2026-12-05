@@ -6,6 +6,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { compile, initCompilerFromDisk } from "@zerocanvas/compiler-wasm/node";
+import type { D1Binding } from "@zerocanvas/db";
+import { insertTestUser } from "@zerocanvas/db/testing";
 import { googleCssUrl } from "@zerocanvas/integrations";
 import type { ProjectDocument } from "@zerocanvas/model";
 import { type RoomClaims, signRoomToken } from "@zerocanvas/protocol";
@@ -24,9 +26,10 @@ const server = createTestHarness({
     { configPath: "realtime/wrangler.jsonc", secrets },
   ],
 });
+const WS = "0199a0b2-7c3d-7e4f-8a5b-6c7d8e9f0a1b";
 const claims: Omit<RoomClaims, "v" | "iat" | "exp"> = {
   sub: "owner",
-  ws: "0199a0b2-7c3d-7e4f-8a5b-6c7d8e9f0a1b",
+  ws: WS,
   pid: "0199a0b2-7c3d-7e4f-8a5b-6c7d8e9f0a1c",
   role: "owner",
   plan: "free",
@@ -41,6 +44,13 @@ beforeAll(async () => {
   const worker = server.getWorker();
   await worker.applyD1Migrations("DB");
   const env = (await worker.getEnv()) as Env;
+  // The hourly export cap counts per workspace (P10-4), so the workspace must exist.
+  await insertTestUser(env.DB as unknown as D1Binding, { id: "owner", email: "owner@example.com" });
+  await env.DB.prepare(
+    "INSERT INTO workspaces (id, name, personal, owner_user_id, created_at) VALUES (?, 'Owner', 1, 'owner', ?)",
+  )
+    .bind(WS, Date.now())
+    .run();
   const room = env.PROJECT_ROOM.getByName(claims.pid) as unknown as {
     agentDocument(c: unknown): Promise<ProjectDocument>;
   };

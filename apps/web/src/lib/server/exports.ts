@@ -11,7 +11,6 @@ import { parseProjectId } from "./projects";
 import { issueRoomToken } from "./rooms";
 
 /** Browser time costs money, so a workspace can't start exports endlessly. Not a plan limit. */
-const EXPORTS_PER_HOUR = 60;
 
 export function imageExportLimits(ctx: WorkspaceContext): ImageExportLimitsDto {
   return { maxScale: limitFor(planForWorkspace(ctx.workspace), "imageExportMaxScale") };
@@ -40,22 +39,18 @@ export async function exportImage(
     503,
   );
   if (!agentUrl) throw unavailable;
-  const hour = new Date().toISOString().slice(0, 13);
-  if (
-    (await ctx.repos.usage.incrementWithinLimit(hour, "image_exports", 1, EXPORTS_PER_HOUR)) ===
-    null
-  )
-    throw new ApiFailure(
-      "RATE_LIMITED",
-      `You can export ${EXPORTS_PER_HOUR} images an hour. Try again later.`,
-      429,
-    );
   const endpoint = new URL("/exports/image", agentUrl.replace(/^ws/, "http"));
   const res = await fetch(endpoint, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(input),
   }).catch(() => null);
+  if (res?.status === 429)
+    throw new ApiFailure(
+      "RATE_LIMITED",
+      "You can export 60 images an hour in a workspace. Try again later.",
+      429,
+    );
   if (res?.status === 404)
     throw new ApiFailure("NOT_FOUND", "That page doesn't exist anymore. Reload the editor.", 404);
   if (res?.status === 422)

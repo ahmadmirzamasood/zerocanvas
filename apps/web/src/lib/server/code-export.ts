@@ -25,6 +25,12 @@ export async function exportCode(
         headers: { authorization: `Bearer ${token}` },
       }).catch(() => null)
     : null;
+  if (res?.status === 429)
+    throw new ApiFailure(
+      "RATE_LIMITED",
+      "You can export the code 30 times an hour in a workspace. Try again later.",
+      429,
+    );
   if (res?.status === 422)
     throw new ApiFailure(
       "INVALID_INPUT",

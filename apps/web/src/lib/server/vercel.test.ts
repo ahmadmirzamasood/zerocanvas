@@ -66,7 +66,7 @@ beforeEach(async () => {
   await insertTestUser(t.d1, { id, email: `${id}@example.com`, name: id });
   const ws = await workspacesRepo(t.db).ensurePersonal({ userId: id, name: id });
   ctx = {
-    user: { id, name: id, email: `${id}@example.com` },
+    user: { id, name: id, email: `${id}@example.com`, emailVerified: true },
     workspace: { ...ws, plan: "free" },
     repos: forWorkspace(t.db, ws.id),
   } as unknown as WorkspaceContext;

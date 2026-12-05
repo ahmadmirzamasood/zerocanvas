@@ -18,6 +18,7 @@ import { z } from "zod";
 import { ApiFailure, notFound } from "./api";
 import { parseProjectId } from "./projects";
 import { b64u, cookie, pending, random, redirect, runView } from "./publishing";
+import { requireVerifiedEmail } from "./verified";
 
 type GitHub = ReturnType<typeof githubApp>;
 
@@ -176,6 +177,7 @@ export async function publishToGitHub(
   id: string,
   input: GitHubPublishInput,
 ): Promise<GitHubPublishStatus> {
+  requireVerifiedEmail(ctx, "publish");
   const project = await ctx.repos.projects.get(parseProjectId(id));
   if (!project) throw notFound();
   requireGitHubPro(ctx);

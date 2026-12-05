@@ -7,17 +7,23 @@ import { PLANS } from "@zerocanvas/billing";
 import { compile, loadWorkerCompiler } from "@zerocanvas/compiler-wasm/worker";
 import type { ProjectDocument } from "@zerocanvas/model";
 import { type RoomClaims, verifyRoomToken } from "@zerocanvas/protocol";
+import type { ExportGate } from "./export-limit.ts";
 import type { AgentSecrets } from "./session.ts";
 import { zip } from "./zip.ts";
 
 const fail = (status: number, code: string) => Response.json({ code }, { status });
 
-export async function exportCode(request: Request, env: Env & AgentSecrets): Promise<Response> {
+export async function exportCode(
+  request: Request,
+  env: Env & AgentSecrets,
+  allowed: ExportGate,
+): Promise<Response> {
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
   const verified = token ? await verifyRoomToken(token, env.ROOM_TOKEN_SECRET) : null;
   if (!verified?.ok) return fail(401, "UNAUTHENTICATED");
   const { claims } = verified;
   if (!PLANS[claims.plan].features.codeExport) return fail(403, "PLAN_REQUIRED");
+  if (!(await allowed(claims.ws, "code_exports"))) return fail(429, "RATE_LIMITED");
 
   const room = env.PROJECT_ROOM.getByName(claims.pid) as unknown as {
     agentDocument(claims: RoomClaims): Promise<ProjectDocument>;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  signMcpConnectionsRequest,
   signMcpConsentGrant,
   signMcpConsentRequest,
+  verifyMcpConnectionsRequest,
   verifyMcpConsentGrant,
   verifyMcpConsentRequest,
 } from "./mcp.ts";
@@ -56,5 +58,21 @@ describe("MCP consent tokens", () => {
     );
     expect(await verifyMcpConsentGrant(token, SECRET)).toBeNull();
     expect(body).toBeTruthy();
+  });
+});
+
+describe("MCP connections requests", () => {
+  it("round-trip for one minute and can't stand in for consent tokens", async () => {
+    const list = { action: "list" as const, sub: "u1", ws: "w1" };
+    const t = await signMcpConnectionsRequest(list, SECRET, 1_000_000);
+    expect(await verifyMcpConnectionsRequest(t, SECRET, 1_000_000)).toMatchObject(list);
+    expect(await verifyMcpConnectionsRequest(t, SECRET, 1_000_000 + 61_000)).toBeNull();
+    expect(await verifyMcpConnectionsRequest(t, `${SECRET}x`, 1_000_000)).toBeNull();
+    const revoke = { action: "revoke" as const, sub: "u1", ws: "w1", grantId: "g1" };
+    const r = await signMcpConnectionsRequest(revoke, SECRET);
+    expect(await verifyMcpConnectionsRequest(r, SECRET)).toMatchObject(revoke);
+    expect(await verifyMcpConsentGrant(r, SECRET)).toBeNull();
+    const g = await signMcpConsentGrant(grant, SECRET);
+    expect(await verifyMcpConnectionsRequest(g, SECRET)).toBeNull();
   });
 });

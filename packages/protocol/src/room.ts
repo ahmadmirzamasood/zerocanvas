@@ -27,6 +27,11 @@ export const roomClaimsSchema = z.strictObject({
   /** Used once, to seed a new document. */
   framework: z.enum(["nextjs", "astro"]),
   templateId: z.enum(["blank", "landing", "portfolio", "saas"]),
+  /**
+   * The user's email address is verified (SECURITY "Abuse / cost": verification before agent
+   * and publish). The agent refuses turns without it; editing doesn't need it.
+   */
+  ev: z.boolean().optional(),
   /** Issued at / expires at, in Unix seconds. */
   iat: z.number().int(),
   exp: z.number().int(),

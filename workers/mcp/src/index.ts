@@ -20,10 +20,12 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
 import { createDb, workspacesRepo } from "@zerocanvas/db";
 import {
+  type McpConnection,
   type McpGrantProps,
   type McpScope,
   redactLogs,
   signMcpConsentRequest,
+  verifyMcpConnectionsRequest,
   verifyMcpConsentGrant,
 } from "@zerocanvas/protocol";
 import { type AgentToolsRpc, createZeroCanvasServer } from "./server.ts";
@@ -97,7 +99,7 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
     return page(
       403,
       "Too many connected clients",
-      `Your plan allows ${max} connected MCP client${max === 1 ? "" : "s"} per workspace. Disconnect one, then try again.`,
+      `Your plan allows ${max} connected MCP client${max === 1 ? "" : "s"} per workspace. Disconnect one in ZeroCanvas under Settings → Connections, then try again.`,
     );
   const props: McpGrantProps = {
     userId: grant.sub,
@@ -108,11 +110,56 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId: grant.sub,
-    metadata: { workspaceId: grant.ws },
+    // Shown in Settings → Connections; the project ids stay in the encrypted props.
+    metadata: { workspaceId: grant.ws, scopes: grant.scopes, projects: grant.projects.length },
     scope: approved.request.scope,
     props,
   });
   return withHeaders(Response.redirect(redirectTo, 302), approved.headers);
+}
+
+/**
+ * Settings → Connections (SECURITY: MCP row): the app, with a request it signed for one user and
+ * workspace, lists that user's connections there or revokes one. Revoking deletes the grant and
+ * every token issued under it, so the client is cut off at its next call.
+ */
+async function connections(request: Request, env: McpEnv): Promise<Response> {
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+  const req = await verifyMcpConnectionsRequest(token, env.ROOM_TOKEN_SECRET);
+  if (!req) return Response.json({ error: "forbidden" }, { status: 403 });
+  const oauth = env.OAUTH_PROVIDER;
+  const mine = async () => {
+    const items = [];
+    let cursor: string | undefined;
+    do {
+      const page = await oauth.listUserGrants(req.sub, { cursor });
+      items.push(...page.items.filter((g) => g.metadata?.workspaceId === req.ws));
+      cursor = page.cursor;
+    } while (cursor);
+    return items;
+  };
+  const grants = await mine();
+  if (req.action === "revoke") {
+    // Only a grant of this user in this workspace; anything else looks like it's already gone.
+    if (grants.some((g) => g.id === req.grantId)) await oauth.revokeGrant(req.grantId, req.sub);
+    return Response.json({ ok: true });
+  }
+  const list: McpConnection[] = [];
+  for (const g of grants) {
+    const client = await oauth.lookupClient(g.clientId);
+    const scopes = (Array.isArray(g.metadata?.scopes) ? g.metadata.scopes : g.scope).filter(
+      (s: unknown): s is McpScope => s === "read" || s === "write",
+    );
+    list.push({
+      id: g.id,
+      client: (client?.clientName || g.clientId).slice(0, 200),
+      scopes,
+      projects: typeof g.metadata?.projects === "number" ? g.metadata.projects : null,
+      createdAt: new Date(g.createdAt * (g.createdAt < 1e12 ? 1000 : 1)).toISOString(),
+    });
+  }
+  return Response.json({ connections: list });
 }
 
 const defaultHandler = {
@@ -123,6 +170,7 @@ const defaultHandler = {
         return Response.json({ worker: "zerocanvas-mcp", ok: true });
       if (pathname === "/authorize") return await authorize(request, env);
       if (pathname === "/authorize/callback") return await callback(request, env);
+      if (pathname === "/connections") return await connections(request, env);
     } catch (e) {
       if (!(e instanceof AuthorizationError)) throw e;
       if (e.redirectTo) return Response.redirect(e.redirectTo, 302);

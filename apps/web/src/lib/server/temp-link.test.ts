@@ -44,7 +44,7 @@ async function context(userId: string, plan: "free" | "pro"): Promise<WorkspaceC
   await insertTestUser(t.d1, { id: userId, email: `${userId}@example.com`, name: userId });
   const ws = await workspacesRepo(t.db).ensurePersonal({ userId, name: userId });
   return {
-    user: { id: userId, name: userId, email: `${userId}@example.com` },
+    user: { id: userId, name: userId, email: `${userId}@example.com`, emailVerified: true },
     workspace: { ...ws, plan },
     repos: forWorkspace(t.db, ws.id),
   } as unknown as WorkspaceContext;
@@ -120,6 +120,15 @@ describe("temporary links", () => {
 
     await removeTempLink(free, deps, p.id);
     expect(kv.size).toBe(0);
+    expect((await tempLinkStatus(free, deps, p.id)).link).toBeNull();
+  });
+
+  it("needs a verified email address (SECURITY: verification before publish)", async () => {
+    const p = await project(free);
+    const unverified = { ...free, user: { ...free.user, emailVerified: false } };
+    await expect(
+      publishTempLink(unverified, deps, p.id, { revisionId: p.revisionId, days: 7, review: false }),
+    ).rejects.toMatchObject({ code: "EMAIL_NOT_VERIFIED", status: 403 });
     expect((await tempLinkStatus(free, deps, p.id)).link).toBeNull();
   });
 

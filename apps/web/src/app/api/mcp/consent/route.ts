@@ -7,6 +7,7 @@ import { ApiFailure, withWorkspace } from "@/lib/server/api";
 import { getServerContext } from "@/lib/server/context";
 import { mcpEnv } from "@/lib/server/mcp";
 import { parseProjectId } from "@/lib/server/projects";
+import { requireVerifiedEmail } from "@/lib/server/verified";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export const POST = withWorkspace(async (ctx, request) => {
     return back(
       await signMcpConsentGrant({ allow: false, rid: consent.rid }, config.ROOM_TOKEN_SECRET),
     );
+  requireVerifiedEmail(ctx, "connect an MCP client");
   const chosen = [...new Set(form.getAll("project").map(String))].slice(0, MCP_MAX_PROJECTS);
   if (!chosen.length) throw new ApiFailure("INVALID_INPUT", "Pick at least one project.", 400);
   for (const id of chosen) {

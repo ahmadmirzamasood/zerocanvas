@@ -11,7 +11,12 @@ import { join } from "node:path";
 import { createDb, type D1Binding, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import { insertTestUser } from "@zerocanvas/db/testing";
 import type { ProjectDocument } from "@zerocanvas/model";
-import { signMcpConsentGrant, verifyMcpConsentRequest } from "@zerocanvas/protocol";
+import {
+  type McpConnection,
+  signMcpConnectionsRequest,
+  signMcpConsentGrant,
+  verifyMcpConsentRequest,
+} from "@zerocanvas/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
@@ -337,4 +342,57 @@ describe("MCP server (T9)", () => {
     expect(cb.status).toBe(403);
     expect(await cb.text()).toContain("allows 1 connected MCP client");
   });
+
+  it("lists and revokes connections for Settings, only with the app's signature", async () => {
+    const connections = (token: string) =>
+      server.fetch(`${MCP}/connections`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const list = async (user: string, ws: string) => {
+      const res = await connections(
+        await signMcpConnectionsRequest({ action: "list", sub: user, ws }, SECRET),
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { connections: McpConnection[] }).connections;
+    };
+    const revoke = async (user: string, ws: string, grantId: string) =>
+      connections(
+        await signMcpConnectionsRequest({ action: "revoke", sub: user, ws, grantId }, SECRET),
+      );
+
+    // Earlier tests left Alice connected; the list shows it, without project ids or tokens.
+    const before = await list("alice", ids.wsA);
+    expect(before.length).toBeGreaterThan(0);
+    expect(before[0]).toMatchObject({ client: "Test client" });
+    expect(JSON.stringify(before)).not.toContain(ids.x);
+    const bobs = (await list("bob", ids.wsB)).map((c) => c.id);
+    for (const c of before) expect(bobs).not.toContain(c.id);
+
+    // Forged or wrong-label tokens get nothing.
+    expect((await connections("nope.nope")).status).toBe(403);
+    const grantToken = await signMcpConsentGrant({ allow: false, rid: "handle-12345678" }, SECRET);
+    expect((await connections(grantToken)).status).toBe(403);
+
+    // Bob can't revoke Alice's connection, even naming its id.
+    const target = before[0] as McpConnection;
+    await revoke("bob", ids.wsB, target.id);
+    expect((await list("alice", ids.wsA)).map((c) => c.id)).toContain(target.id);
+
+    for (const c of before) expect((await revoke("alice", ids.wsA, c.id)).status).toBe(200);
+    expect(await list("alice", ids.wsA)).toEqual([]);
+
+    // With the slot free, a new client connects on Free; revoking it cuts its token off.
+    const token = await connect({
+      user: "alice",
+      ws: ids.wsA,
+      projects: [ids.x, ids.y],
+      scopes: ["read"],
+    });
+    expect((await rpc(token, "tools/list")).status).toBe(200);
+    const [fresh] = await list("alice", ids.wsA);
+    expect(fresh).toMatchObject({ client: "Test client", scopes: ["read"], projects: 2 });
+    await revoke("alice", ids.wsA, (fresh as McpConnection).id);
+    expect((await rpc(token, "tools/list")).status).toBe(401);
+  }, 60_000);
 });

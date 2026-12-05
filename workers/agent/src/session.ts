@@ -94,6 +94,13 @@ export class AgentSession extends DurableObject<Env> {
         code: "FORBIDDEN",
         message: "You can view this project but not edit it.",
       });
+    // Verified email before the agent spends anything (SECURITY "Abuse / cost").
+    if (msg.t === "turn" && claims.ev !== true)
+      return this.send(ws, {
+        t: "error",
+        code: "EMAIL_NOT_VERIFIED",
+        message: "Verify your email address to use the agent; the link is in your inbox.",
+      });
     if (this.abort)
       return this.send(ws, {
         t: "error",

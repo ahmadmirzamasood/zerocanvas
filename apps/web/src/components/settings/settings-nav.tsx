@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const ITEMS = [
   { href: "/settings/billing", label: "Billing" },
   { href: "/settings/usage", label: "Usage" },
+  { href: "/settings/connections", label: "Connections" },
 ] as const;
 
 export function SettingsNav() {

@@ -102,7 +102,7 @@ test("an MCP client connects through consent and edits only the chosen project",
     index: 0,
     jsx: '<Stack tag="section" padding={48}><Text tag="h2">Written over MCP</Text></Stack>',
   });
-  expect(write.isError ?? false).toBe(false);
+  expect(write.isError ?? false, JSON.stringify(write)).toBe(false);
 
   // The editor, still open in another tab of the same user, shows the change live.
   const editor = await context.newPage();
@@ -111,4 +111,26 @@ test("an MCP client connects through consent and edits only the chosen project",
     editor.locator('[data-zc-frame="desktop"]').getByText("Written over MCP"),
   ).toBeVisible();
   await editor.screenshot({ path: "test-results/mcp/editor-after-mcp-write.png" });
+
+  // P10-4: Settings → Connections lists the client and disconnects it; its token stops working.
+  await editor.goto("/settings/connections");
+  const row = editor.getByTestId("mcp-connection").filter({ hasText: "E2E MCP client" });
+  await expect(row).toContainText("Read and change · 1 project");
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  if (shots) await editor.screenshot({ path: `${shots}/connections.png`, fullPage: true });
+  await expect(async () => {
+    await row.getByRole("button", { name: "Disconnect E2E MCP client" }).click();
+    await expect(row).toHaveCount(0, { timeout: 2_000 });
+  }).toPass();
+  await editor.reload();
+  await expect(editor.getByText("No MCP clients are connected.")).toBeVisible();
+  const after = await request.post(`${MCP}/mcp`, {
+    headers: {
+      authorization: `Bearer ${access_token}`,
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-06-18",
+    },
+    data: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+  });
+  expect(after.status()).toBe(401);
 });

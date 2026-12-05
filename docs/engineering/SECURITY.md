@@ -32,17 +32,17 @@
 ## 3. Required controls checklist
 - [x] Repository layer enforces `workspaceId` on every query (lint rule forbids importing Drizzle tables outside `packages/db/repos`). (P1-1: `forWorkspace()` repos, Biome `noRestrictedImports`; T1 API e2e in P1-7.)
 - [x] Room tokens: HMAC-signed, 5-minute expiry, bound to user + project + role. (P2-5: `packages/protocol/src/room.ts`, verified in `workers/realtime` before the Durable Object; T2 in `workers/realtime/src/room.integration.test.ts`.)
-- [ ] CSP and security headers on app, usercontent and sites origins (separate policies).
-- [ ] Sandboxed iframes for all user code; postMessage origin + schema checks both ways.
+- [x] CSP and security headers on app, usercontent and sites origins (separate policies). (P10-4: app pages get a per-request nonce CSP from `apps/web/src/proxy.ts` and `apps/web/src/lib/csp.ts`, and every response gets `nosniff`, `X-Frame-Options: DENY`, Referrer-Policy, Permissions-Policy, COOP and, outside dev, HSTS; usercontent shells and sites unchanged. `csp.test.ts`, `e2e/security-headers.spec.ts`; details in `docs/engineering/security-review.md`.)
+- [x] Sandboxed iframes for all user code; postMessage origin + schema checks both ways. (P5-7, P6-5; T3. Reviewed in P10-4: the editor's `"*"` target to its own opaque-origin Preview frame is accepted, see `security-review.md`.)
 - [x] Build container: no secrets, egress allowlist, limits, one build per container. (P9-1: `workers/builder`; T5 in `workers/builder/test/sandbox.container.test.ts`, run in CI)
 - [x] Upload pipeline: sniffing, SVG sanitizer, size limits, sandbox CSP on serve. (P5-4: `packages/integrations/src/assets`, `apps/web/src/lib/server/assets.ts`; T4 green. Files are served from the app origin with `sandbox` CSP and `nosniff` until the usercontent domain exists; moving them there is part of the domain setup.)
 - [x] Token encryption with key rotation support; no tokens in logs (log redaction middleware). (P9-6: `packages/integrations/src/secrets`, `packages/protocol/src/redact.ts`; T7 green)
-- [ ] Agent and MCP tool allowlist; no publish/billing/delete-project tools; per-turn budgets.
+- [x] Agent and MCP tool allowlist; no publish/billing/delete-project tools; per-turn budgets. (P7; `packages/agent-tools/src/index.test.ts`, the MCP `tools/list` check in `workers/mcp/src/mcp.integration.test.ts`, `workers/agent/src/loop.test.ts`, T8.)
 - [x] Webhook signature verification + idempotency. (P10-1: `verifyWebhook` in `packages/billing/src/polar.ts`, `handleBillingWebhook` in `apps/web/src/lib/server/billing.ts`; T10 in `apps/web/src/lib/server/billing.test.ts` and `e2e/billing.spec.ts`.)
-- [ ] Rate limits on auth, uploads, agent, MCP, builds, exports.
-- [ ] Turnstile on signup; email verification gating.
+- [x] Rate limits on auth, uploads, agent, MCP, builds, exports. (P10-4 added uploads, 200 files per workspace and hour, and moved the export caps (60 images, 30 code exports per hour) to the agent worker endpoints, which a room token opens directly. Counters are atomic D1 statements; the full map is in `security-review.md`.)
+- [x] Turnstile on signup; email verification gating. (P1 Turnstile; P10-4: publishing, MCP consent and agent turns need a verified email, since an OAuth provider can vouch for an unverified one. `requireVerifiedEmail` in `apps/web/src/lib/server/verified.ts`, `ev` in room tokens.)
 - [x] Temp link takedown switch and abuse reporting. (P9-2: `docs/runbooks/takedown.md`; T6 green. Builds with a password or card field are refused; scanning for other phishing patterns is still to do.)
-- [ ] Audit log for publish, integration connect/disconnect, MCP grants, billing changes, deletions.
+- [x] Audit log for publish, integration connect/disconnect, MCP grants, billing changes, deletions. (Reviewed in P10-4; `mcp.revoke` added with Settings → Connections, which revokes an MCP grant and all its tokens. Account deletion is P10-5.)
 - [x] Backups: D1 Time Travel enabled; R2 snapshots versioned; restore runbook tested. As built (P10-7): D1 Time Travel is always on (30 days on Workers Paid) and DO SQLite has 30-day point-in-time recovery; R2 has no versioning, so the runbook copies the files bucket weekly to a backup bucket with a 35-day lifecycle (`docs/runbooks/backups-and-monitoring.md`). The local restore drill (`node scripts/backup-drill.ts`) passed on 2026-12-05; the staging Time Travel drill and the R2 copy are **blocked** until the Cloudflare account is connected. Spend anomaly alerts run daily in the jobs worker.
 
 ## 4. Test checklist (gates)
@@ -62,4 +62,4 @@
 | T12 | Account deletion removes D1 rows, R2 objects and DO state | P9 |
 
 ## 5. Reporting
-Publish `security.txt` and a disclosure policy before public beta. Until then, report to the owner directly.
+`/.well-known/security.txt` (RFC 9116) and the disclosure policy at `/security` are served by the app (P10-4). The contact is `ZEROCANVAS_SECURITY_CONTACT`; until the owner sets it, `security.txt` points to the policy page.

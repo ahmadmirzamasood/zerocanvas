@@ -15,6 +15,7 @@ import {
 } from "@zerocanvas/protocol";
 import { fontFamilies } from "@zerocanvas/renderer";
 import { browserShooter } from "./browser.ts";
+import type { ExportGate } from "./export-limit.ts";
 import { screenshotHtml } from "./screenshot.ts";
 import type { AgentSecrets } from "./session.ts";
 
@@ -24,7 +25,11 @@ const MAX_ASSET_BYTES = 20 * 1024 * 1024;
 
 const fail = (status: number, code: string) => Response.json({ code }, { status });
 
-export async function exportImage(request: Request, env: Env & AgentSecrets): Promise<Response> {
+export async function exportImage(
+  request: Request,
+  env: Env & AgentSecrets,
+  allowed: ExportGate,
+): Promise<Response> {
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
   const verified = token ? await verifyRoomToken(token, env.ROOM_TOKEN_SECRET) : null;
   if (!verified?.ok) return fail(401, "UNAUTHENTICATED");
@@ -34,6 +39,7 @@ export async function exportImage(request: Request, env: Env & AgentSecrets): Pr
   const input = parsed.data;
   if (input.scale > PLANS[claims.plan].limits.imageExportMaxScale)
     return fail(403, "LIMIT_REACHED");
+  if (!(await allowed(claims.ws, "image_exports"))) return fail(429, "RATE_LIMITED");
 
   const room = env.PROJECT_ROOM.getByName(claims.pid) as unknown as {
     agentDocument(claims: RoomClaims): Promise<ProjectDocument>;

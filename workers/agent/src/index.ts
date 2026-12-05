@@ -1,4 +1,5 @@
 import { redactLogs, roomTokenFromProtocols, verifyRoomToken } from "@zerocanvas/protocol";
+import { exportGate } from "./export-limit.ts";
 import { type AgentSecrets, AgentSession, CLAIMS_HEADER } from "./session.ts";
 import { AgentTools } from "./tools-entry.ts";
 
@@ -33,9 +34,9 @@ export default {
       return new Response(png, { headers: { "content-type": "image/png" } });
     }
     if (url.pathname === "/exports/image" && request.method === "POST")
-      return (await import("./export.ts")).exportImage(request, env);
+      return (await import("./export.ts")).exportImage(request, env, exportGate(env));
     if (url.pathname === "/exports/code" && request.method === "POST")
-      return (await import("./export-code.ts")).exportCode(request, env);
+      return (await import("./export-code.ts")).exportCode(request, env, exportGate(env));
     const match = /^\/sessions\/([A-Za-z0-9-]{1,64})$/.exec(url.pathname);
     if (!match) return new Response("Not found", { status: 404 });
     if (request.method !== "GET" || request.headers.get("Upgrade") !== "websocket")

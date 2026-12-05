@@ -43,8 +43,13 @@ test("upgrade, cancel and downgrade: only signed webhooks change the plan", asyn
     await page.getByRole("button", { name: "Upgrade monthly" }).click();
     await expect(page).toHaveURL(/\/dev\/billing\/checkout/, { timeout: 2_000 });
   }).toPass();
-  await page.getByRole("button", { name: "Pay with test card" }).click();
-  await expect(page).toHaveURL(/\/settings\/billing\?checkout=mock_checkout_/);
+  // A click before the freshly compiled page hydrates does nothing in dev: retry it.
+  await expect(async () => {
+    await page.getByRole("button", { name: "Pay with test card" }).click();
+    await expect(page).toHaveURL(/\/settings\/billing\?checkout=mock_checkout_/, {
+      timeout: 2_000,
+    });
+  }).toPass();
   await expect(page.getByTestId("current-plan")).toHaveText("Pro");
   await expect(page.getByTestId("plan-status")).toContainText("Pro renews on");
   if (shots) await page.screenshot({ path: `${shots}/billing-pro.png`, fullPage: true });
