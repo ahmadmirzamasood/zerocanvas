@@ -39,6 +39,11 @@
 - **Deliverables:** editor shell (top bar, left/right panel tabs); canvas camera; renderer using compiler CSS; breakpoint frames (Desktop 1200 fixed and resizable ≥ 1200; Tablet/Mobile add/remove/resize within ranges); insert tools (Frame, Text, Image placeholder, Link/Button, Icon); selection, multi-select, drag, resize (Fixed/Fill/Fit), snapping, measurements; auto layout Stack/Grid controls; per-breakpoint overrides with "reset to inherited"; Inspector core sections; Layers panel (Desktop/Tablet/Mobile groups); Pages panel; command registry + Cmd+K.
 - **Exit:** e2e builds a 3-section landing page on all three breakpoints using only the UI; generated code matches the design (screenshot parity test between canvas and built site, ≤ 1% pixel diff).
 
+### P4B Canvas editing gaps (added 2026-12-06, runs after P10)
+- **Goal:** close the gaps between the built Design View and `docs/product/PRD.md` F4/F29, and add the editing basics users expect from Figma or Framer.
+- **Deliverables:** copy/cut/paste; align and distribute several selected layers; asset drag and file drop onto the canvas; marquee selection and Select all; arrow-key nudge; ungroup; inline text editing; equal-spacing snapping; zoom-to-selection, hide and lock shortcuts; image crop focal point; rotation and rulers (only once the owner approves).
+- **Exit:** every P4B task's *Done when* is green; the P4 exit e2e (`e2e/exit-landing.spec.ts`) and canvas/preview screenshot parity still pass.
+
 ### P5 Design View II
 - **Goal:** the design system and assets features.
 - **Deliverables:** Variables panel (color, text style, spacing) + binding in inspector; Components panel (create, main/instance, overrides, exposed props); Assets panel (upload to R2 via signed URL, sniffing, SVG sanitizer, Cloudflare Images variants, folders, replace, alt text, Unsplash, Iconify, Google Fonts); "Add auto layout" and "Group into stack" inference; Preview button (Desktop/Tablet/Mobile/side by side) on the usercontent origin.
