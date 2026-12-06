@@ -59,7 +59,8 @@
       ],
       "kv_namespaces": [
         {
-          "binding": "CONFIG"
+          "binding": "CONFIG",
+          "id": "aac588e760884c5f840c74ab50032690"
         }
       ],
       "r2_buckets": [

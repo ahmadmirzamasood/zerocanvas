@@ -85,12 +85,14 @@
         {
           "binding": "DB",
           "database_name": "zerocanvas-staging",
+          "database_id": "4d839a26-6432-4b8c-99da-12bccdf515bd",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
       "kv_namespaces": [
         {
-          "binding": "CONFIG"
+          "binding": "CONFIG",
+          "id": "aac588e760884c5f840c74ab50032690"
         }
       ],
       "services": [

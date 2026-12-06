@@ -64,6 +64,7 @@
         {
           "binding": "DB",
           "database_name": "zerocanvas-staging",
+          "database_id": "4d839a26-6432-4b8c-99da-12bccdf515bd",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
