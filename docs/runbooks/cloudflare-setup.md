@@ -59,15 +59,7 @@ Run from a Linux or macOS shell, or from CI. OpenNext's build does not work on W
 
 ## Custom domains
 
-The app domain is `zerocanvas.app` (bought 2026-12-07). Until its zone is active on the Cloudflare account, staging stays on `workers.dev` and **no wrangler config may contain a `routes` entry for it**: `wrangler deploy` fails for a zone the account doesn't own, and that would break the CI staging deploy.
-
-Owner steps, in order:
-
-1. Cloudflare dashboard → Add a site → `zerocanvas.app` (Free plan is enough). If the registrar has DNSSEC switched on, turn it off first.
-2. At the registrar, replace the nameservers (today the registrar's parking servers) with the two Cloudflare shows. Wait until the zone says Active. Re-enable DNSSEC with Cloudflare's DS record if you want it.
-3. Tell an agent the zone is active. It then adds `routes` with `"custom_domain": true` per worker and env, and moves the env vars below.
-
-Proposed hostnames. Keep them one label deep: Cloudflare's free Universal certificate covers `*.zerocanvas.app` but not `*.staging.zerocanvas.app`.
+The app domain is `zerocanvas.app` (bought 2026-12-07 and moved to Cloudflare's nameservers the same day). The wrangler configs give each public worker a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) (`routes` with `"custom_domain": true`). On deploy, Cloudflare creates the DNS record and the certificate itself, so nothing is added by hand in the DNS tab. A Custom Domain can't be created on a hostname that already has a CNAME record, and the zone must be on the account that deploys.
 
 | Worker | Staging | Production |
 |---|---|---|
@@ -76,7 +68,16 @@ Proposed hostnames. Keep them one label deep: Cloudflare's free Universal certif
 | realtime | `realtime-staging.zerocanvas.app` | `realtime.zerocanvas.app` |
 | agent | `agent-staging.zerocanvas.app` | `agent.zerocanvas.app` |
 
-When a worker moves from `workers.dev` to its custom host, update everything that names it: `BETTER_AUTH_URL`, `ZEROCANVAS_REALTIME_URL`, `ZEROCANVAS_AGENT_URL`, `ZEROCANVAS_MCP_URL` (web); `ZEROCANVAS_APP_URL` and `ZEROCANVAS_MCP_URL` (mcp); `ZEROCANVAS_APP_ORIGIN` (sites); the GitHub variable `STAGING_URL`; and the Google and GitHub OAuth redirect URLs (`docs/runbooks/auth-setup.md`).
+Setting `routes` makes wrangler turn the `workers.dev` URL off unless `workers_dev` is set. Staging sets `"workers_dev": true` so its old URLs keep working; production sets `false`. `scripts/lib/wrangler-config.test.ts` checks that every env with routes sets it, that staging routes are staging hosts, and that no routes sit at the top level (envs inherit them).
+
+The env vars that name these hosts are already set in the configs: `BETTER_AUTH_URL`, `ZEROCANVAS_REALTIME_URL`, `ZEROCANVAS_AGENT_URL`, `ZEROCANVAS_MCP_URL` (web); `ZEROCANVAS_APP_URL` and `ZEROCANVAS_MCP_URL` (mcp); `ZEROCANVAS_APP_ORIGIN` (sites). Outside the repo, before the change that moves an env is deployed, add the new app host next to the old one in:
+
+1. The Google OAuth client: redirect URI `https://staging.zerocanvas.app/api/auth/callback/google` (`docs/runbooks/auth-setup.md`).
+2. The GitHub OAuth app: callback URL `https://staging.zerocanvas.app/api/auth/callback/github`. A GitHub OAuth app has one callback URL, so this replaces the `workers.dev` one.
+3. The Turnstile widget: hostname `staging.zerocanvas.app`.
+4. Optional: the GitHub variable `STAGING_URL` (staging environment), `https://staging.zerocanvas.app`. It was unset on 2026-12-07, so CI skips the smoke e2e after `pnpm deploy:staging`. Once set, the smoke e2e runs against it, and it must be the `BETTER_AUTH_URL` host because sign-in only works there.
+
+Better Auth trusts only `BETTER_AUTH_URL`, so after the move, sign-in through the old `zerocanvas-web-staging.*.workers.dev` URL fails. Its `/api/health` still answers.
 
 Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
 

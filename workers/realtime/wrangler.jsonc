@@ -61,6 +61,9 @@
   "env": {
     "staging": {
       "name": "zerocanvas-realtime-staging",
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "realtime-staging.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "staging"
       },
@@ -97,6 +100,8 @@
     },
     "production": {
       "name": "zerocanvas-realtime-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "realtime.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "production"
       },

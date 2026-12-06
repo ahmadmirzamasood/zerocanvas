@@ -75,20 +75,24 @@
   "env": {
     "staging": {
       "name": "zerocanvas-web-staging",
+      // Custom domains on zerocanvas.app (docs/runbooks/cloudflare-setup.md, "Custom domains").
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "staging.zerocanvas.app", "custom_domain": true }],
       "images": {
         "binding": "IMAGES"
       },
       "vars": {
         "ZEROCANVAS_ENV": "staging",
-        "BETTER_AUTH_URL": "https://zerocanvas-web-staging.truframe-app.workers.dev",
+        "BETTER_AUTH_URL": "https://staging.zerocanvas.app",
         // Resend's shared test sender until staging has its own domain: it delivers only to the
         // Resend account owner's address (docs/runbooks/auth-setup.md §4).
         "EMAIL_FROM": "ZeroCanvas <onboarding@resend.dev>",
-        // The other staging workers, on the account's workers.dev subdomain until staging has a
-        // domain. Preview needs the sites worker on another host than the app: it is.
-        "ZEROCANVAS_REALTIME_URL": "wss://zerocanvas-realtime-staging.truframe-app.workers.dev",
-        "ZEROCANVAS_AGENT_URL": "wss://zerocanvas-agent-staging.truframe-app.workers.dev",
-        "ZEROCANVAS_MCP_URL": "https://zerocanvas-mcp-staging.truframe-app.workers.dev",
+        "ZEROCANVAS_REALTIME_URL": "wss://realtime-staging.zerocanvas.app",
+        "ZEROCANVAS_AGENT_URL": "wss://agent-staging.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp-staging.zerocanvas.app",
+        // User content must be on another registrable domain than the app. Until one is bought,
+        // the sites worker stays on workers.dev (a public suffix, so a different site).
         "ZEROCANVAS_USERCONTENT_URL": "https://zerocanvas-sites-staging.truframe-app.workers.dev"
       },
       "d1_databases": [
@@ -146,11 +150,17 @@
     },
     "production": {
       "name": "zerocanvas-web-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "app.zerocanvas.app", "custom_domain": true }],
       "images": {
         "binding": "IMAGES"
       },
       "vars": {
-        "ZEROCANVAS_ENV": "production"
+        "ZEROCANVAS_ENV": "production",
+        "BETTER_AUTH_URL": "https://app.zerocanvas.app",
+        "ZEROCANVAS_REALTIME_URL": "wss://realtime.zerocanvas.app",
+        "ZEROCANVAS_AGENT_URL": "wss://agent.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.app"
       },
       "d1_databases": [
         {
