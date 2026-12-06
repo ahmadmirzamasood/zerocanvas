@@ -79,7 +79,11 @@
         "binding": "IMAGES"
       },
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "BETTER_AUTH_URL": "https://zerocanvas-web-staging.truframe-app.workers.dev",
+        // Resend's shared test sender until staging has its own domain: it delivers only to the
+        // Resend account owner's address (docs/runbooks/auth-setup.md §4).
+        "EMAIL_FROM": "ZeroCanvas <onboarding@resend.dev>"
       },
       "d1_databases": [
         {
