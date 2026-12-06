@@ -252,7 +252,32 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
     return { kind: "absolute", moves, guides: snapped.guides };
   }
 
-  // Auto layout: find the deepest container under the pointer that can take the layers.
+  const drop = flowDrop(ctx, ids, p);
+  if (!drop) return { kind: "none" };
+  return {
+    kind: "flow",
+    ...drop,
+    ghost: { ...firstBox, x: firstBox.x + dx, y: firstBox.y + dy },
+  };
+}
+
+export type FlowDropContext = Pick<DragContext, "doc" | "pageRoot" | "parents" | "boxes" | "flow">;
+
+/**
+ * Where layers dropped at `p` land in auto layout: the deepest container under the pointer
+ * that can take them (not one of them or inside them), the index among its children and the
+ * insertion line. Shared by layer drags and asset/file drops (P4B-3).
+ */
+export function flowDrop(
+  ctx: FlowDropContext,
+  ids: readonly string[],
+  p: Point,
+): {
+  parentId: string;
+  index: number;
+  line: { x1: number; y1: number; x2: number; y2: number };
+} | null {
+  const { doc, boxes } = ctx;
   const path = hitPath(doc, ctx.pageRoot, boxes, p);
   let parentId: string | null = null;
   for (let i = path.length - 1; i >= 0; i--) {
@@ -263,7 +288,7 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
       break;
     }
   }
-  if (!parentId) return { kind: "none" };
+  if (!parentId) return null;
   // Near a container's leading or trailing edge (along its parent's flow), drop beside it
   // rather than into it, so siblings can be reordered around containers.
   for (;;) {
@@ -283,13 +308,7 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
   const axis = ctx.flow(parentId);
   const index = dropIndex(kidBoxes, axis, p);
   const line = dropLine(kidBoxes, axis, index, boxes.get(parentId) as Rect);
-  return {
-    kind: "flow",
-    parentId,
-    index,
-    line,
-    ghost: { ...firstBox, x: firstBox.x + dx, y: firstBox.y + dy },
-  };
+  return { parentId, index, line };
 }
 
 /** The ops for a finished drag: one transaction, or none when nothing changes. */
