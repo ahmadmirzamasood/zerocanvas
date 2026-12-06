@@ -10,7 +10,8 @@ export default {
     const result = await sandbox.build(request.body as ReadableStream<Uint8Array>, options);
     const { ok, ms, log } = result;
     const info = { ok, ms, log: log.slice(-3000), code: ok ? undefined : result.code };
-    return new Response(result.ok ? result.site : null, {
+    // DIAGNOSTIC: a failed build answers with its whole log.
+    return new Response(result.ok ? result.site : log, {
       headers: { "x-result": encodeURIComponent(JSON.stringify(info)) },
     });
   },
