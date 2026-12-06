@@ -209,7 +209,8 @@ const ALL = {
   publishes: 1,
 };
 
-describe("purgeDeletedProjects (P10-8)", () => {
+// Each test seeds a real local D1; under the full suite a run takes several seconds.
+describe("purgeDeletedProjects (P10-8)", { timeout: 30_000 }, () => {
   it("purges a project deleted more than 30 days ago, and only what is its own", async () => {
     const w = world();
     const expired = await seedProject(w, "ann", "Old", 31 * DAY);
