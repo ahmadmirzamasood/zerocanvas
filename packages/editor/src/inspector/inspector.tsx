@@ -45,6 +45,7 @@ import { measureLayer } from "../measure-dom.ts";
 import { IconPicker, SvgPreview } from "../pickers.tsx";
 import { parentMap } from "../tree.ts";
 import { valueAt } from "../variables.ts";
+import { AlignSection } from "./align-section.tsx";
 import { AnimationSection } from "./animation-section.tsx";
 import { EmbedSection, PageCodeSection } from "./code-sections.tsx";
 import {
@@ -1765,6 +1766,15 @@ export function Inspector(props: InspectorProps) {
     return (
       <div className="grid">
         <Header icon={FrameIcon} name={`${selection.length} layers`} type="Selection" bp={bp} />
+        <AlignSection
+          doc={doc}
+          parents={parents}
+          selection={selection}
+          bp={bp}
+          pageRoot={props.page.root}
+          apply={props.apply}
+          onSelectionChange={props.onSelectionChange}
+        />
         <Section title="Arrange">
           <Button
             variant="outline"
@@ -1848,6 +1858,15 @@ export function Inspector(props: InspectorProps) {
           onSelectionChange={props.onSelectionChange}
         />
         <PositionSize ctx={ctx} parentId={parentId} />
+        <AlignSection
+          doc={doc}
+          parents={parents}
+          selection={selection}
+          bp={bp}
+          pageRoot={props.page.root}
+          apply={props.apply}
+          onSelectionChange={props.onSelectionChange}
+        />
         <LayerSection ctx={ctx} />
         <AnimationSection
           doc={doc}
@@ -1896,6 +1915,15 @@ export function Inspector(props: InspectorProps) {
       {node.type === "icon" ? <IconSection ctx={ctx} /> : null}
       {node.type === "embed" ? <EmbedSection node={node} apply={props.apply} /> : null}
       <PositionSize ctx={ctx} parentId={parentId} text={node.type === "text"} />
+      <AlignSection
+        doc={doc}
+        parents={parents}
+        selection={selection}
+        bp={bp}
+        pageRoot={props.page.root}
+        apply={props.apply}
+        onSelectionChange={props.onSelectionChange}
+      />
       {container ? <Layout ctx={ctx} /> : null}
       {container ? <Padding ctx={ctx} /> : null}
       {node.type === "text" ? <Typography ctx={ctx} /> : null}

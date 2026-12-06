@@ -11,6 +11,7 @@ import {
   type ProjectDocument,
 } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
+import { alignOps, alignState, distributeOps } from "./align.ts";
 import {
   addAutoLayoutOps,
   canAddAutoLayout,
@@ -62,11 +63,25 @@ export type CommandContext = {
   clipboard?: { copy: () => void; cut: () => void; paste: () => void };
 };
 
+/** Align shortcuts (P4B-2): A/D left and right, H/V centres, W/S top and bottom. */
+const ALIGN_COMMANDS = [
+  ["left", "Align left", "Alt+A"],
+  ["center", "Align horizontal centers", "Alt+H"],
+  ["right", "Align right", "Alt+D"],
+  ["top", "Align top", "Alt+W"],
+  ["middle", "Align vertical centers", "Alt+V"],
+  ["bottom", "Align bottom", "Alt+S"],
+] as const;
+
 export function editorCommands(ctx: CommandContext): Command[] {
   const { doc, selection } = ctx;
   const parents = doc ? parentMap(doc) : new Map<string, string>();
   const has = () => Boolean(doc) && selection.length > 0;
   const single = () => (doc && selection.length === 1 ? (selection[0] as string) : null);
+  const align = () =>
+    doc
+      ? alignState(doc, parents, selection, ctx.editing, ctx.pageRoot)
+      : ({ kind: "none" } as const);
   const copyable = () => has() && selection.some((id) => id !== ctx.pageRoot);
 
   const move = (dir: -1 | 1) => {
@@ -256,6 +271,35 @@ export function editorCommands(ctx: CommandContext): Command[] {
         !selection.includes(ctx.pageRoot ?? ""),
       run: () => groupStack(),
     },
+    ...ALIGN_COMMANDS.map(
+      ([mode, title, key]): Command => ({
+        id: `align-${mode}`,
+        title,
+        group: "Arrange",
+        shortcuts: [key],
+        enabled: () => align().kind === "absolute",
+        run: () => {
+          const ops = ctx.measure ? alignOps(align(), ctx.editing, ctx.measure, mode) : null;
+          if (ops?.length) ctx.apply(ops);
+        },
+      }),
+    ),
+    ...(["horizontal", "vertical"] as const).map(
+      (axis): Command => ({
+        id: `distribute-${axis}`,
+        title: `Distribute ${axis}ly`,
+        group: "Arrange",
+        shortcuts: [axis === "horizontal" ? "Alt+Shift+H" : "Alt+Shift+V"],
+        enabled: () => {
+          const s = align();
+          return s.kind === "absolute" && s.canDistribute;
+        },
+        run: () => {
+          const ops = ctx.measure ? distributeOps(align(), ctx.editing, ctx.measure, axis) : null;
+          if (ops?.length) ctx.apply(ops);
+        },
+      }),
+    ),
     {
       id: "toggle-absolute",
       title: "Toggle absolute position",
