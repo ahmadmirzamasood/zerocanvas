@@ -1,6 +1,7 @@
 // ZeroCanvas builder: Cloudflare config for dev (top level, Miniflare), staging and production.
 // This worker holds no D1, R2, KV or secret binding on purpose: it hands a source archive to a
-// container and hands the built site back (docs/engineering/SECURITY.md "Build sandbox").
+// container and hands the built site back (docs/engineering/SECURITY.md "Build sandbox"). Its one
+// store, FONT_CACHE, keeps public Google Fonts answers so builds don't need Google every time.
 // Containers need Docker. `pnpm dev` turns them off (wrangler has no containers on Windows), and
 // the jobs worker uses a stand-in build locally. CI runs the real container.
 {
@@ -20,6 +21,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["BuildSandbox"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["FontCache"]
     }
   ],
   "vars": {
@@ -39,6 +44,10 @@
       {
         "name": "BUILD_SANDBOX",
         "class_name": "BuildSandbox"
+      },
+      {
+        "name": "FONT_CACHE",
+        "class_name": "FontCache"
       }
     ]
   },
@@ -62,6 +71,10 @@
           {
             "name": "BUILD_SANDBOX",
             "class_name": "BuildSandbox"
+          },
+          {
+            "name": "FONT_CACHE",
+            "class_name": "FontCache"
           }
         ]
       }
@@ -85,6 +98,10 @@
           {
             "name": "BUILD_SANDBOX",
             "class_name": "BuildSandbox"
+          },
+          {
+            "name": "FONT_CACHE",
+            "class_name": "FontCache"
           }
         ]
       }

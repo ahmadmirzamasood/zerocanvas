@@ -3,7 +3,7 @@
  * `ZEROCANVAS_CONTAINER_TESTS=1 pnpm exec vitest run workers/builder/test`.
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,7 +26,10 @@ type Result = {
 
 async function build(
   fill: (dir: string) => void,
-  options: { framework: "nextjs" | "astro"; timeoutMs?: number },
+  {
+    google,
+    ...options
+  }: { framework: "nextjs" | "astro"; timeoutMs?: number; google?: "unreachable" },
 ): Promise<Result> {
   const dir = mkdtempSync(join(tmpdir(), "zc-build-"));
   try {
@@ -35,7 +38,7 @@ async function build(
     const res = await harness.fetch("/", {
       method: "POST",
       body: source,
-      headers: { "x-options": JSON.stringify(options) },
+      headers: { "x-options": JSON.stringify(options), ...(google && { "x-google": google }) },
     });
     const site = Buffer.from(await res.arrayBuffer());
     const tar = (...args: string[]) =>
@@ -73,6 +76,17 @@ const fixture = (name: string, framework: "nextjs" | "astro") => (dir: string) =
     join(repo, "crates/compiler/templates", template, "package-lock.json"),
     join(dir, "package-lock.json"),
   );
+};
+
+/** The fonts fixture with Inter swapped for Lora, a font no other build in this run asks for. */
+const unseenFont = (framework: "nextjs" | "astro") => (dir: string) => {
+  fixture("fonts", framework)(dir);
+  const [file, from, to] =
+    framework === "nextjs"
+      ? ["app/layout.tsx", "Inter", "Lora"]
+      : ["astro.config.mjs", '"Inter"', '"Lora"'];
+  const path = join(dir, file);
+  writeFileSync(path, readFileSync(path, "utf8").replaceAll(from, to));
 };
 
 describe.runIf(process.env.ZEROCANVAS_CONTAINER_TESTS === "1")("build container", () => {
@@ -146,5 +160,27 @@ describe.runIf(process.env.ZEROCANVAS_CONTAINER_TESTS === "1")("build container"
       expect(sorted[Math.floor(sorted.length / 2)]).toBeLessThan(90);
     },
     30 * MINUTE,
+  );
+
+  it(
+    "builds Google Fonts without reaching Google, from what earlier builds downloaded (P9-1a)",
+    async () => {
+      for (const framework of ["nextjs", "astro"] as const) {
+        const online = await build(fixture("fonts", framework), { framework });
+        expect(online, online.log).toMatchObject({ ok: true });
+
+        const offline = await build(fixture("fonts", framework), {
+          framework,
+          google: "unreachable",
+        });
+        expect(offline, offline.log).toMatchObject({ ok: true });
+        expect(offline.files.filter((f) => f.endsWith(".woff2")).length).toBeGreaterThan(0);
+
+        // Google really is out of reach: a font no build downloaded yet fails.
+        const unseen = await build(unseenFont(framework), { framework, google: "unreachable" });
+        expect(unseen, unseen.log).toMatchObject({ ok: false, code: "BUILD_FAILED" });
+      }
+    },
+    20 * MINUTE,
   );
 });

@@ -83,7 +83,7 @@ export class BuildSandbox extends DurableObject<Env> {
     };
 
     try {
-      const egress = this.ctx.exports.BuildEgress({ props: {} });
+      const egress = this.egress();
       for (const host of EGRESS_HOSTS) await container.interceptOutboundHttps(host, egress);
       container.start({ enableInternet: false });
       // If this object goes away mid-build, the container doesn't outlive it for long.
@@ -154,6 +154,11 @@ export class BuildSandbox extends DurableObject<Env> {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Where the container's HTTPS goes. The sandbox test points it at an egress without Google. */
+  protected egress(): Fetcher {
+    return this.ctx.exports.BuildEgress({ props: {} });
   }
 
   /** Regular files only: a build can't smuggle links or devices into the archive. */
