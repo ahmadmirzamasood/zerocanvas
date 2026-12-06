@@ -38,6 +38,7 @@ export function projectsRepo(db: Db, workspaceId: string) {
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
+      purgeStartedAt: null,
     };
   };
 
@@ -82,6 +83,7 @@ export function projectsRepo(db: Db, workspaceId: string) {
             eq(projects.workspaceId, workspaceId),
             isNotNull(projects.deletedAt),
             gte(projects.deletedAt, new Date(now.getTime() - RESTORE_WINDOW_MS)),
+            isNull(projects.purgeStartedAt),
           ),
         )
         .orderBy(desc(projects.deletedAt));
@@ -166,8 +168,10 @@ export function projectsRepo(db: Db, workspaceId: string) {
     },
 
     /**
-     * Restores a project deleted less than 30 days ago. Null if not found or too old;
-     * `LIMIT_REACHED` if restoring would exceed `maxActive` (checked inside the update).
+     * Restores a project deleted less than 30 days ago. Null if not found or too old, or once
+     * the purge job has claimed it (P10-8: the claim and this update are single statements, so
+     * only one of them wins); `LIMIT_REACHED` if restoring would exceed `maxActive` (checked
+     * inside the update).
      */
     async restore(
       projectId: string,
@@ -178,6 +182,7 @@ export function projectsRepo(db: Db, workspaceId: string) {
         inWorkspace(projectId),
         isNotNull(projects.deletedAt),
         gte(projects.deletedAt, new Date(now.getTime() - RESTORE_WINDOW_MS)),
+        isNull(projects.purgeStartedAt),
       );
       const limited = maxActive !== undefined && Number.isFinite(maxActive);
       const rows = await db
