@@ -5,17 +5,17 @@ describe("security.txt (RFC 9116)", () => {
   it("has a contact, a future expiry, a canonical URL and the policy", () => {
     const now = new Date("2026-12-05T10:00:00Z");
     const txt = securityTxt({
-      appUrl: "https://app.zerocanvas.com/x",
-      contact: "mailto:security@zerocanvas.com",
+      appUrl: "https://app.zerocanvas.app/x",
+      contact: "mailto:security@zerocanvas.app",
       now,
     });
     expect(txt).toBe(
       [
-        "Contact: mailto:security@zerocanvas.com",
+        "Contact: mailto:security@zerocanvas.app",
         "Expires: 2027-06-01T00:00:00.000Z",
         "Preferred-Languages: en",
-        "Canonical: https://app.zerocanvas.com/.well-known/security.txt",
-        "Policy: https://app.zerocanvas.com/security",
+        "Canonical: https://app.zerocanvas.app/.well-known/security.txt",
+        "Policy: https://app.zerocanvas.app/security",
         "",
       ].join("\n"),
     );

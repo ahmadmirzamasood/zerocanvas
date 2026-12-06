@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { appCsp, originOf, securityHeaders } from "./csp";
 
 const origins = {
-  realtime: "wss://rt.zerocanvas.com/rooms",
-  agent: "wss://agent.zerocanvas.com",
+  realtime: "wss://rt.zerocanvas.app/rooms",
+  agent: "wss://agent.zerocanvas.app",
   usercontent: "https://zerocanvas-usercontent.site/preview",
 };
 
@@ -32,8 +32,8 @@ describe("app CSP (SECURITY: CSRF / XSS in app)", () => {
     const d = directives(appCsp({ nonce: "n", dev: false, origins }));
     expect(d["connect-src"]).toEqual([
       "'self'",
-      "wss://rt.zerocanvas.com",
-      "wss://agent.zerocanvas.com",
+      "wss://rt.zerocanvas.app",
+      "wss://agent.zerocanvas.app",
     ]);
     expect(d["frame-src"]).toEqual([
       "https://zerocanvas-usercontent.site",

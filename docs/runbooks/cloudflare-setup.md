@@ -57,6 +57,31 @@ Run from a Linux or macOS shell, or from CI. OpenNext's build does not work on W
 
 7. Builds (P9-1) run in Cloudflare Containers, which need the Workers Paid plan and Docker on the machine that deploys (`wrangler deploy` builds and pushes the image; GitHub's Ubuntu runners have Docker). Usage is billed per second while a build runs.
 
+## Custom domains
+
+The app domain is `zerocanvas.app` (bought 2026-12-07). Until its zone is active on the Cloudflare account, staging stays on `workers.dev` and **no wrangler config may contain a `routes` entry for it**: `wrangler deploy` fails for a zone the account doesn't own, and that would break the CI staging deploy.
+
+Owner steps, in order:
+
+1. Cloudflare dashboard → Add a site → `zerocanvas.app` (Free plan is enough). If the registrar has DNSSEC switched on, turn it off first.
+2. At the registrar, replace the nameservers (today the registrar's parking servers) with the two Cloudflare shows. Wait until the zone says Active. Re-enable DNSSEC with Cloudflare's DS record if you want it.
+3. Tell an agent the zone is active. It then adds `routes` with `"custom_domain": true` per worker and env, and moves the env vars below.
+
+Proposed hostnames. Keep them one label deep: Cloudflare's free Universal certificate covers `*.zerocanvas.app` but not `*.staging.zerocanvas.app`.
+
+| Worker | Staging | Production |
+|---|---|---|
+| web | `staging.zerocanvas.app` | `app.zerocanvas.app` |
+| mcp | `mcp-staging.zerocanvas.app` | `mcp.zerocanvas.app` |
+| realtime | `realtime-staging.zerocanvas.app` | `realtime.zerocanvas.app` |
+| agent | `agent-staging.zerocanvas.app` | `agent.zerocanvas.app` |
+
+When a worker moves from `workers.dev` to its custom host, update everything that names it: `BETTER_AUTH_URL`, `ZEROCANVAS_REALTIME_URL`, `ZEROCANVAS_AGENT_URL`, `ZEROCANVAS_MCP_URL` (web); `ZEROCANVAS_APP_URL` and `ZEROCANVAS_MCP_URL` (mcp); `ZEROCANVAS_APP_ORIGIN` (sites); the GitHub variable `STAGING_URL`; and the Google and GitHub OAuth redirect URLs (`docs/runbooks/auth-setup.md`).
+
+Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
+
+User content is **not** on this domain. It needs a second registrable domain (`zerocanvas.site` is assumed and not bought yet), see step 6 above.
+
 ## CI secrets (GitHub environments)
 
 The GitHub environments `staging` and `production` already exist. `production` requires the owner's review and accepts deployments from `main` only. The `deploy-staging` CI job is skipped until the repository variable `CLOUDFLARE_DEPLOY_ENABLED` is `true`. Set it after adding the secrets below:

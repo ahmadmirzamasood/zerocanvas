@@ -77,8 +77,8 @@
       "name": "zerocanvas-mcp-production",
       "vars": {
         "ZEROCANVAS_ENV": "production",
-        "ZEROCANVAS_APP_URL": "https://app.zerocanvas.com",
-        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.com"
+        "ZEROCANVAS_APP_URL": "https://app.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.app"
       },
       "d1_databases": [
         {

@@ -3,7 +3,7 @@
 const LAYOUTS = ["app/layout.tsx", "src/layouts/Base.astro"];
 /** Valid in both JSX and Astro. */
 const BADGE = `<a
-        href="https://zerocanvas.com"
+        href="https://zerocanvas.app"
         target="_blank"
         rel="nofollow noopener"
         style={{
