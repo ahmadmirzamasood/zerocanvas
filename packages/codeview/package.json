@@ -22,7 +22,7 @@
     "@lezer/common": "1.5.7",
     "@lezer/highlight": "1.2.5",
     "@zerocanvas/ui": "workspace:*",
-    "lucide-react": "1.77.0"
+    "lucide-react": "1.87.0"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
