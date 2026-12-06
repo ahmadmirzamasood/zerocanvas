@@ -38,7 +38,7 @@ export function useCommandKeys(commands: readonly Command[]) {
       // Menus and dialogs handle their own keys (Escape closes them).
       const inOverlay = Boolean(t?.closest("[role=dialog], [role=menu], [role=listbox]"));
       const command = findCommand(commands, e);
-      if (!command) return;
+      if (!command || command.native) return;
       if ((typing || inOverlay) && !command.inInputs) return;
       e.preventDefault();
       command.run();

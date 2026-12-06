@@ -14,6 +14,12 @@ export type Command = {
   shortcuts?: string[];
   /** Also runs while typing in a field (e.g. the palette itself). */
   inInputs?: boolean;
+  /**
+   * The shortcut is left to the browser, which fires an event the editor handles (copy, cut
+   * and paste, P4B-1: only those events can use the system clipboard without a prompt).
+   * `run` is what the palette calls.
+   */
+  native?: boolean;
   enabled?: () => boolean;
   run: () => void;
 };
