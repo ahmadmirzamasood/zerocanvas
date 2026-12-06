@@ -75,7 +75,7 @@ The env vars that name these hosts are already set in the configs: `BETTER_AUTH_
 1. The Google OAuth client: redirect URI `https://staging.zerocanvas.app/api/auth/callback/google` (`docs/runbooks/auth-setup.md`).
 2. The GitHub OAuth app: callback URL `https://staging.zerocanvas.app/api/auth/callback/github`. A GitHub OAuth app has one callback URL, so this replaces the `workers.dev` one.
 3. The Turnstile widget: hostname `staging.zerocanvas.app`.
-4. Optional: the GitHub variable `STAGING_URL` (staging environment), `https://staging.zerocanvas.app`. It was unset on 2026-12-07, so CI skips the smoke e2e after `pnpm deploy:staging`. Once set, the smoke e2e runs against it, and it must be the `BETTER_AUTH_URL` host because sign-in only works there.
+4. Leave the GitHub variable `STAGING_URL` unset for now. It would make CI run the local e2e suite against staging after `pnpm deploy:staging`, and that suite isn't staging-safe (see P1-2 in `docs/project/TASKS.md`). When a staging-safe smoke check exists, set it to `https://staging.zerocanvas.app`, the `BETTER_AUTH_URL` host, because sign-in only works there.
 
 Better Auth trusts only `BETTER_AUTH_URL`, so after the move, sign-in through the old `zerocanvas-web-staging.*.workers.dev` URL fails. Its `/api/health` still answers.
 
