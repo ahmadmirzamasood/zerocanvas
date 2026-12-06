@@ -7,9 +7,20 @@ export type EmailMessage = { to: string; subject: string; html: string; text: st
 export type AuthEmail =
   | { kind: "verify-email"; to: string; url: string }
   | { kind: "magic-link"; to: string; url: string }
-  | { kind: "reset-password"; to: string; url: string };
+  | { kind: "reset-password"; to: string; url: string }
+  /** Someone signed up with an address that already has an account; `url` is the sign-in page. */
+  | { kind: "account-exists"; to: string; url: string };
 
-const COPY = {
+type Copy = {
+  subject: string;
+  heading: string;
+  intro: string;
+  action: string;
+  expiry?: string;
+  footer?: string;
+};
+
+const COPY: Record<AuthEmail["kind"], Copy> = {
   "verify-email": {
     subject: "Verify your email for ZeroCanvas",
     heading: "Verify your email",
@@ -31,7 +42,16 @@ const COPY = {
     action: "Choose a new password",
     expiry: "1 hour",
   },
-} as const;
+  "account-exists": {
+    subject: "You already have a ZeroCanvas account",
+    heading: "You already have an account",
+    intro:
+      "Someone tried to create a ZeroCanvas account with this email address, but it already has one. Sign in the way you did before: with Google, GitHub, an email link or your password. If you forgot your password, reset it from the sign-in page.",
+    action: "Go to sign-in",
+    footer:
+      "If you didn't try to create an account, you can ignore this email. Nothing about your account has changed.",
+  },
+};
 
 export async function renderAuthEmail(email: AuthEmail): Promise<EmailMessage> {
   const copy = COPY[email.kind];
@@ -43,6 +63,7 @@ export async function renderAuthEmail(email: AuthEmail): Promise<EmailMessage> {
       action={copy.action}
       url={email.url}
       expiry={copy.expiry}
+      footer={copy.footer}
     />,
   );
   return { to: email.to, subject: copy.subject, html, text: toPlainText(html) };
