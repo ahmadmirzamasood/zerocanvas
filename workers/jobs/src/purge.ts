@@ -16,13 +16,18 @@ export async function purgeWorkspaceFiles(
   workspaceId: string,
 ): Promise<PurgeResult> {
   if (await workspaceExists(workspaceId)) return { refused: "WORKSPACE_EXISTS" };
-  const prefix = `ws/${workspaceId}/`;
+  return { deleted: await deletePrefix(bucket, `ws/${workspaceId}/`) };
+}
+
+/** Deletes every object under `prefix` (which must end in `/`), a page at a time. */
+export async function deletePrefix(bucket: PurgeBucket, prefix: string): Promise<number> {
+  if (!prefix.endsWith("/")) throw new Error("deletePrefix: the prefix must end in /");
   let deleted = 0;
   // Deleting while listing shifts the pages, so list from the start until nothing is left.
   for (;;) {
     const page = await bucket.list({ prefix, limit: PAGE });
     const keys = page.objects.map((o) => o.key);
-    if (keys.length === 0) return { deleted };
+    if (keys.length === 0) return deleted;
     await bucket.delete(keys);
     deleted += keys.length;
   }

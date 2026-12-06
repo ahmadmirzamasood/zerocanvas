@@ -9,6 +9,11 @@ import { buildsRepo } from "./builds.ts";
 import { commentsRepo } from "./comments.ts";
 import { integrationsRepo } from "./integrations.ts";
 import { platformStatsRepo } from "./platform.ts";
+import {
+  type ExpiredProject,
+  type ProjectPurgeInventory,
+  projectPurgeRepo,
+} from "./project-purge.ts";
 import { projectsRepo } from "./projects.ts";
 import { publishesRepo } from "./publishes.ts";
 import { revisionsRepo } from "./revisions.ts";
@@ -86,7 +91,10 @@ export {
   type AuthUser,
   accountRepo,
   authUsersRepo,
+  type ExpiredProject,
+  type ProjectPurgeInventory,
   platformStatsRepo,
+  projectPurgeRepo,
   trialUsed,
   webhookEventsRepo,
   workspacesRepo,

@@ -27,7 +27,7 @@
 | Billing | Webhook spoofing, plan bypass | Verify provider signature; idempotent by event id; plan limits enforced server-side in the ops validator, job enqueuers and agent/MCP meters, never only in the UI |
 | Abuse / cost | Free-tier farming, build or agent abuse, DoS | Cloudflare Rate Limiting bindings per user/IP; Turnstile on signup; email verification before agent and publish; per-plan concurrency limits; Browser Rendering and build quotas; anomaly alerts on spend |
 | Supply chain | Malicious or vulnerable dependencies | Lockfiles; `pnpm audit` and `cargo audit` in CI; Renovate with review; license allowlist (see `AGENTS.md`); pinned template dependencies for generated projects |
-| Privacy | Leaking customer data | Data stays in Cloudflare (R2/D1/DO); model provider receives only what the user's agent run needs; no training on customer data; telemetry without content; data export and account deletion (hard delete within 30 days) |
+| Privacy | Leaking customer data | Data stays in Cloudflare (R2/D1/DO); model provider receives only what the user's agent run needs; no training on customer data; telemetry without content; data export and account deletion (hard delete within 30 days); deleted projects purged once their 30-day restore window ends (P10-8, `workers/jobs/src/project-purge.test.ts`) |
 
 ## 3. Required controls checklist
 - [x] Repository layer enforces `workspaceId` on every query (lint rule forbids importing Drizzle tables outside `packages/db/repos`). (P1-1: `forWorkspace()` repos, Biome `noRestrictedImports`; T1 API e2e in P1-7.)

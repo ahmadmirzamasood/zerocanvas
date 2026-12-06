@@ -60,8 +60,18 @@ export const projects = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
     /** Soft delete: restorable for 30 days, then purged. */
     deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+    /**
+     * Set when the purge job (P10-8) claims an expired project, and never cleared: from then
+     * on restore refuses it, so a restore racing the purge can't bring back a half-purged
+     * project. The row goes last, so a failed run leaves it here for the next one to finish.
+     */
+    purgeStartedAt: integer("purge_started_at", { mode: "timestamp_ms" }),
   },
-  (t) => [index("projects_workspace_id_idx").on(t.workspaceId, t.deletedAt)],
+  (t) => [
+    index("projects_workspace_id_idx").on(t.workspaceId, t.deletedAt),
+    // The daily purge looks for expired deletions across every workspace.
+    index("projects_deleted_at_idx").on(t.deletedAt),
+  ],
 );
 
 /** Usage counters per workspace, billing period (e.g. `2026-11` or `all`) and metric. */

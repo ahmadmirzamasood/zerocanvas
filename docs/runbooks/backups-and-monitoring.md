@@ -55,6 +55,15 @@ Settings → Account deletes an account at once (P10-5): its D1 rows in one batc
 
 The purge job deletes nothing while the workspace still exists in D1, so resending is always safe. Check these logs weekly, so that everything is gone within 30 days.
 
+## Deleted projects: purge
+
+A project deleted from the dashboard can be restored for 30 days. After that, the jobs worker's daily cron (`17 3 * * *`) purges it: the temporary link record, its ProjectRoom and AgentSessions, its snapshots and builds in R2, then its D1 rows (P10-8). Images stay, since other projects of the workspace may use the same file. The worker logs `Deleted projects purged` with counts every day.
+
+- `[project-purge-failed]` with a `projectId` and `workspaceId`: that project is claimed (it can no longer be restored) but not finished. Nothing to do at once: the next run starts again from the top, and every step is safe to repeat. If the same id fails for three days in a row, look at the worker's errors for that run (the log has only the error's name); the usual cause is a binding to the realtime or agent worker that isn't deployed.
+- More than 500 expired projects in one day: the rest wait for the next run. To catch up sooner, trigger the cron again from the dashboard (Workers → zerocanvas-jobs-<env> → Settings → Triggers).
+
+D1 Time Travel and Durable Object recovery keep a purged project for 30 more days, and the weekly R2 copies for 28.
+
 ## Restore drill
 
 Run it locally after each schema migration, and at least once a month:

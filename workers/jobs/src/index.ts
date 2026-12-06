@@ -5,6 +5,7 @@ import { redactLogs } from "@zerocanvas/protocol";
 import "loro-crdt";
 import { compactHistory } from "./history.ts";
 import { goLive } from "./live.ts";
+import { type ProjectPurgeDeps, purgeDeletedProjects } from "./project-purge.ts";
 import { purgeWorkspaceFiles } from "./purge.ts";
 import { handleMessage, type Jobs } from "./queue.ts";
 import { resealIntegrations } from "./reseal.ts";
@@ -13,6 +14,21 @@ import { type SpendEnv, watchSpend } from "./spend.ts";
 redactLogs();
 
 const workerName = "zerocanvas-jobs" as const;
+
+type Purgeable = { getByName(name: string): { purge(): Promise<void> } };
+
+/** The project purge reaches the other workers' Durable Objects through RPC (`purge()`). */
+const projectPurgeDeps = (env: Env): ProjectPurgeDeps => {
+  const rooms = env.PROJECT_ROOM as unknown as Purgeable;
+  const sessions = env.AGENT_SESSION as unknown as Purgeable;
+  return {
+    db: createDb(env.DB),
+    files: env.FILES,
+    kv: { delete: (key) => env.CONFIG.delete(key) },
+    rooms: { purge: (projectId) => rooms.getByName(projectId).purge() },
+    sessions: { purge: (name) => sessions.getByName(name).purge() },
+  };
+};
 
 const jobs = (env: Env): Jobs => ({
   async run(job) {
@@ -65,10 +81,18 @@ export default {
   async queue(batch, env): Promise<void> {
     await Promise.all(batch.messages.map((m) => handleMessage(m, jobs(env))));
   },
-  /** Daily: history retention by plan (P8-3), spend watch (P10-7) and key rotation (P9-6). */
+  /**
+   * Daily: history retention by plan (P8-3), the purge of projects deleted over 30 days ago
+   * (P10-8), spend watch (P10-7) and key rotation (P9-6).
+   */
   async scheduled(_controller, env, ctx): Promise<void> {
     ctx.waitUntil(
       compactHistory(createDb(env.DB), env.FILES).then((r) => console.info("History retention", r)),
+    );
+    ctx.waitUntil(
+      purgeDeletedProjects(projectPurgeDeps(env)).then((r) =>
+        console.info("Deleted projects purged", { ...r, failed: r.failed.length }),
+      ),
     );
     ctx.waitUntil(
       watchSpend(createDb(env.DB), env.CONFIG, env as Env & SpendEnv).then((r) =>
