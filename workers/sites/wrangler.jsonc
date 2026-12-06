@@ -46,8 +46,10 @@
   "env": {
     "staging": {
       "name": "zerocanvas-sites-staging",
+      // No ZEROCANVAS_SITES_DOMAIN yet: temporary links need a wildcard on an owned domain.
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "ZEROCANVAS_APP_ORIGIN": "https://zerocanvas-web-staging.truframe-app.workers.dev"
       },
       // Password tries per link and visitor.
       "ratelimits": [

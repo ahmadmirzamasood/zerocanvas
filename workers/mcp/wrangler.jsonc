@@ -49,8 +49,8 @@
       "name": "zerocanvas-mcp-staging",
       "vars": {
         "ZEROCANVAS_ENV": "staging",
-        "ZEROCANVAS_APP_URL": "https://staging.zerocanvas.com",
-        "ZEROCANVAS_MCP_URL": "https://mcp.staging.zerocanvas.com"
+        "ZEROCANVAS_APP_URL": "https://zerocanvas-web-staging.truframe-app.workers.dev",
+        "ZEROCANVAS_MCP_URL": "https://zerocanvas-mcp-staging.truframe-app.workers.dev"
       },
       "d1_databases": [
         {
