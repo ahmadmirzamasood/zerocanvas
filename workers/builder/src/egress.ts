@@ -1,12 +1,13 @@
 /**
  * What a build may download (SECURITY "Build sandbox", T5): npm packages, and the Google Fonts
- * files `next/font` and Astro Fonts fetch at build time. Read-only, no query on the registry and
+ * files `next/font` and Astro Fonts fetch at build time (Astro reads Google's font list first). Read-only, no query on the registry and
  * a short URL, so a build has nowhere to send data.
  */
 export const EGRESS_HOSTS = [
   "registry.npmjs.org",
   "fonts.googleapis.com",
   "fonts.gstatic.com",
+  "fonts.google.com",
 ] as const;
 
 const MAX_URL = 4096;
@@ -19,6 +20,8 @@ export function mayFetch(method: string, href: string): boolean {
   if (url.hostname === "fonts.googleapis.com") return url.pathname === "/css2";
   if (url.hostname === "fonts.gstatic.com")
     return (url.pathname.startsWith("/s/") && url.search === "") || isFontKit(url);
+  if (url.hostname === "fonts.google.com")
+    return url.pathname === "/metadata/fonts" && url.search === "";
   return false;
 }
 
@@ -72,16 +75,20 @@ export type FontStore = {
   write(key: string, value: CachedFont): Promise<void>;
 };
 
-/** Stylesheets name the current font versions, so they are asked for again after a week. */
+/**
+ * Stylesheets name the current font versions and the font list grows, so both are asked for
+ * again after a week.
+ */
 const STYLESHEET_MS = 7 * 86_400_000;
-/** A Durable Object row holds up to 2 MB; font files are far smaller. */
-const MAX_CACHED = 1_500_000;
+/** Held in memory while it's kept; Google's font list, the largest answer, is 2.7 MB. */
+const MAX_CACHED = 8_000_000;
 
 /** Null for what isn't kept: npm, partial or HEAD requests. */
 function fontKey(request: Request): string | null {
   if (request.method !== "GET" || request.headers.has("range")) return null;
   const url = new URL(request.url);
   if (url.hostname === "fonts.gstatic.com") return `file ${url.href}`;
+  if (url.hostname === "fonts.google.com") return `list ${url.href}`;
   if (url.hostname !== "fonts.googleapis.com") return null;
   // Google writes a different stylesheet for each browser, so the key has what it was sent.
   const sent = outboundHeaders(request.headers);
@@ -124,4 +131,27 @@ export async function viaFontCache(
       .write(key, { type: res.headers.get("content-type"), body, at: now })
       .catch(() => {});
   return new Response(body, { headers: res.headers });
+}
+
+/** A Durable Object row holds up to 2 MB. */
+const MAX_ROW = 1_900_000;
+
+const through = (body: ArrayBuffer, stream: CompressionStream | DecompressionStream) =>
+  new Response(new Blob([body]).stream().pipeThrough(stream)).arrayBuffer();
+
+/**
+ * Keeps bodies gzipped: Google's font list is 2.7 MB as JSON and about 150 KB compressed. What
+ * doesn't fit in a row even then isn't kept.
+ */
+export function gzipped(rows: FontStore): FontStore {
+  return {
+    async read(key) {
+      const row = await rows.read(key);
+      return row && { ...row, body: await through(row.body, new DecompressionStream("gzip")) };
+    },
+    async write(key, font) {
+      const body = await through(font.body, new CompressionStream("gzip"));
+      if (body.byteLength <= MAX_ROW) await rows.write(key, { ...font, body });
+    },
+  };
 }

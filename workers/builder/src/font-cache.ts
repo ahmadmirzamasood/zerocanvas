@@ -5,11 +5,12 @@
  * every workspace.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { CachedFont, FontStore } from "./egress.ts";
+import { type CachedFont, type FontStore, gzipped } from "./egress.ts";
 
 export class FontCache extends DurableObject<Env> {
   private readonly sql: SqlStorage;
 
+  /** `body` is gzipped (`gzipped` in egress.ts). */
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -46,8 +47,8 @@ export function fontStore(ns: DurableObjectNamespace<FontCache>): FontStore {
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return ns.getByName(`fonts-${(new Uint8Array(hash)[0] ?? 0) % SHARDS}`);
   };
-  return {
+  return gzipped({
     read: async (key) => (await shard(key)).read(key),
     write: async (key, font) => (await shard(key)).write(key, font),
-  };
+  });
 }

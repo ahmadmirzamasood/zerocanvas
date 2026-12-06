@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CachedFont,
   type FontStore,
+  gzipped,
   mayFetch,
   outboundHeaders,
   viaFontCache,
@@ -20,6 +21,8 @@ describe("build egress allowlist", () => {
       "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap",
       "https://fonts.gstatic.com/s/inter/v18/a.woff2",
       KIT,
+      // Astro's Google provider reads the font list first (P9-1a).
+      "https://fonts.google.com/metadata/fonts",
     ])
       expect(mayFetch("GET", url), url).toBe(true);
   });
@@ -54,6 +57,10 @@ describe("build egress allowlist", () => {
       ["PUT", "https://registry.npmjs.org/evil"],
       ["GET", "https://fonts.googleapis.com/other"],
       ["GET", "https://fonts.gstatic.com/s/x.woff2?leak=1"],
+      ["GET", "https://fonts.google.com/"],
+      ["GET", "https://fonts.google.com/metadata/fonts?leak=1"],
+      ["GET", "https://fonts.google.com/metadata/icons?key=material_symbols"],
+      ["POST", "https://fonts.google.com/metadata/fonts"],
       ["GET", `https://registry.npmjs.org/${"a".repeat(5000)}`],
       ["GET", "http://169.254.169.254/latest/meta-data"],
     ] as const)
@@ -151,15 +158,19 @@ describe("viaFontCache", () => {
     expect(offline.calls()).toBe(0);
   });
 
-  it("keeps a stylesheet for a week, then refreshes it", async () => {
-    const { store } = memory();
-    await viaFontCache(request(CSS), store, google(font("v1", "text/css")).get, 0);
-    const cached = google();
-    expect(await (await viaFontCache(request(CSS), store, cached.get, 6 * DAY)).text()).toBe("v1");
-    expect(cached.calls()).toBe(0);
-    const later = google(font("v2", "text/css"));
-    expect(await (await viaFontCache(request(CSS), store, later.get, 8 * DAY)).text()).toBe("v2");
-    expect(later.calls()).toBe(1);
+  it("keeps a stylesheet or the font list for a week, then refreshes it", async () => {
+    for (const url of [CSS, "https://fonts.google.com/metadata/fonts"]) {
+      const { store } = memory();
+      await viaFontCache(request(url), store, google(font("v1", "text/css")).get, 0);
+      const cached = google();
+      expect(await (await viaFontCache(request(url), store, cached.get, 6 * DAY)).text()).toBe(
+        "v1",
+      );
+      expect(cached.calls()).toBe(0);
+      const later = google(font("v2", "text/css"));
+      expect(await (await viaFontCache(request(url), store, later.get, 8 * DAY)).text()).toBe("v2");
+      expect(later.calls()).toBe(1);
+    }
   });
 
   it("answers from an old copy when Google is unreachable, busy or limiting", async () => {
@@ -190,7 +201,7 @@ describe("viaFontCache", () => {
       0,
     );
     await viaFontCache(request(FILE, { method: "HEAD" }), store, google(font("")).get, 0);
-    await viaFontCache(request(KIT), store, google(font("x".repeat(3_000_000))).get, 0);
+    await viaFontCache(request(KIT), store, google(font("x".repeat(8_000_001))).get, 0);
     expect(entries.size).toBe(0);
   });
 
@@ -219,5 +230,43 @@ describe("viaFontCache", () => {
     await viaFontCache(request(url), store, npm.get, 0);
     await viaFontCache(request(url), store, npm.get, 0);
     expect([entries.size, npm.calls()]).toEqual([0, 2]);
+  });
+});
+
+describe("gzipped", () => {
+  const rows = () => {
+    const entries = new Map<string, CachedFont>();
+    const store: FontStore = {
+      read: async (key) => entries.get(key) ?? null,
+      write: async (key, value) => void entries.set(key, value),
+    };
+    return { store, entries };
+  };
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+
+  it("keeps Google's 2.7 MB font list in one row and gives back the same bytes", async () => {
+    const { store, entries } = rows();
+    const text = JSON.stringify({ familyMetadataList: Array(150_000).fill({ family: "Inter" }) });
+    const list = bytes(text);
+    expect(list.byteLength).toBeGreaterThan(2_000_000);
+    await gzipped(store).write("meta", { type: "application/json", body: list, at: 5 });
+    expect(entries.get("meta")?.body.byteLength).toBeLessThan(100_000);
+    const back = await gzipped(store).read("meta");
+    // Compared as text: a deep comparison of 2.7 MB of bytes takes seconds.
+    expect(back && { ...back, body: new TextDecoder().decode(back.body) === text }).toEqual({
+      type: "application/json",
+      body: true,
+      at: 5,
+    });
+    expect(await gzipped(store).read("missing")).toBeNull();
+  });
+
+  it("skips what doesn't fit in a row even compressed", async () => {
+    const { store, entries } = rows();
+    const noise = new Uint8Array(2_500_000);
+    for (let i = 0; i < noise.length; i += 65_536)
+      crypto.getRandomValues(noise.subarray(i, i + 65_536));
+    await gzipped(store).write("noise", { type: null, body: noise.buffer, at: 0 });
+    expect(entries.size).toBe(0);
   });
 });

@@ -237,10 +237,12 @@
   - **Why it broke the build.** The egress allowed only `/s/` with no query, so it answered 403. Turbopack (Next.js 16.4.6) retries only connection errors, timeouts and 5xx. It reports any other failure as a warning, and the `next/font` import then fails as "Module not found". Variable fonts give 400 and 700 the same URL, so one refusal breaks both weights.
   - **Evidence.** A probe in CI got 480 of 480 direct downloads. Through the egress it got 28 refusals, every one a `/l/font` URL.
   - **Fix, part 1.** `mayFetch` allows `/l/font` with only `kit`, `skey` and `v`: each at most once, values in `[\w.-]`, `kit` required.
-  - **Fix, part 2.** `BuildEgress` keeps Google's whole 200 answers (up to 1.5 MB) in the `FontCache` Durable Object, 16 shards by the SHA-256 of the key (`workers/builder/src/font-cache.ts`; the policy is `viaFontCache` in `egress.ts`).
+  - **Fix, part 2.** `BuildEgress` keeps Google's whole 200 answers in the `FontCache` Durable Object, 16 shards by the SHA-256 of the key (`workers/builder/src/font-cache.ts`; the policy is `viaFontCache` in `egress.ts`).
     - Font files are kept for good.
     - A stylesheet is kept for 7 days per user agent and accept header. Past that it is still used when Google throws, answers 5xx or answers 429.
+    - Bodies are stored gzipped (`gzipped`), because a row holds 2 MB.
     - A failing cache is skipped.
+  - **Astro had no Google fonts in the sandbox at all (found by the new test).** Astro's Google provider (unifont) first loads `https://fonts.google.com/metadata/fonts`, a 2.7 MB JSON list, about 150 KB gzipped. That host wasn't on the egress list, so the container couldn't resolve it (ENOTFOUND). Astro then logs "No data found for font family …" and builds **without the font**, and the build still passes. So since P9-1, every Astro site built in the sandbox shipped without its Google fonts, and the build-time test didn't notice. The egress now allows `fonts.google.com/metadata/fonts` (no query), kept like a stylesheet. The test checks that the built site contains `.woff2` files.
   - **What builds still need.** Google only for a font, or a browser's stylesheet, that no build has fetched yet.
   - **Test.** The container test builds the `fonts` fixture with Google taken away (`x-google: unreachable`; `test/worker.ts` replaces `BuildEgress.upstream`). A font no build has fetched still fails there, which shows the block is real.
   - **Same cause elsewhere.** The editor's font proxy (`FONT_FILE_PATH` in `packages/integrations/src/fonts`) and image export (`isGoogleFontUrl`) still accept only `/s/` paths, so those faces fall back to another font there now and then.
