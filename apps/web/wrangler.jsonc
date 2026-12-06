@@ -83,7 +83,13 @@
         "BETTER_AUTH_URL": "https://zerocanvas-web-staging.truframe-app.workers.dev",
         // Resend's shared test sender until staging has its own domain: it delivers only to the
         // Resend account owner's address (docs/runbooks/auth-setup.md §4).
-        "EMAIL_FROM": "ZeroCanvas <onboarding@resend.dev>"
+        "EMAIL_FROM": "ZeroCanvas <onboarding@resend.dev>",
+        // The other staging workers, on the account's workers.dev subdomain until staging has a
+        // domain. Preview needs the sites worker on another host than the app: it is.
+        "ZEROCANVAS_REALTIME_URL": "wss://zerocanvas-realtime-staging.truframe-app.workers.dev",
+        "ZEROCANVAS_AGENT_URL": "wss://zerocanvas-agent-staging.truframe-app.workers.dev",
+        "ZEROCANVAS_MCP_URL": "https://zerocanvas-mcp-staging.truframe-app.workers.dev",
+        "ZEROCANVAS_USERCONTENT_URL": "https://zerocanvas-sites-staging.truframe-app.workers.dev"
       },
       "d1_databases": [
         {
