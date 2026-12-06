@@ -16,15 +16,16 @@ vi.mock("./api", () => ({
   notFound: () => new Error("not found"),
 }));
 
-const { countUpload, UPLOADS_PER_HOUR } = await import("./assets.ts");
+const { countUpload, issueUpload, UPLOADS_PER_HOUR } = await import("./assets.ts");
 
 let t: TestDb;
 let repos: ReturnType<typeof forWorkspace>;
+let ws: Awaited<ReturnType<ReturnType<typeof workspacesRepo>["ensurePersonal"]>>;
 
 beforeAll(async () => {
   t = await createTestDb();
   await insertTestUser(t.d1, { id: "u1", email: "u1@example.com" });
-  const ws = await workspacesRepo(t.db).ensurePersonal({ userId: "u1", name: "U1" });
+  ws = await workspacesRepo(t.db).ensurePersonal({ userId: "u1", name: "U1" });
   repos = forWorkspace(t.db, ws.id);
 }, 60_000);
 
@@ -43,5 +44,51 @@ describe("upload rate limit (SECURITY: rate limits on uploads)", () => {
     const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(refused.reason).toMatchObject({ code: "RATE_LIMITED", status: 429 });
     await expect(countUpload(repos, new Date("2026-12-05T11:00:00Z"), 5)).resolves.toBeUndefined();
+  });
+});
+
+describe("a file dropped on the canvas (P4B-3) is checked against the plan before it uploads", () => {
+  const MB = 1024 * 1024;
+  const server = { authEnv: { BETTER_AUTH_SECRET: "s".repeat(32) } } as unknown as Parameters<
+    typeof issueUpload
+  >[0];
+  const ctx = () =>
+    ({ user: { id: "u1" }, workspace: ws, role: "owner", repos }) as unknown as Parameters<
+      typeof issueUpload
+    >[1];
+
+  it("refuses a file over the plan's size and then a full storage, with the plan error", async () => {
+    const project = await repos.projects.create({
+      name: "Drops",
+      framework: "nextjs",
+      templateId: "blank",
+      createdBy: "u1",
+    });
+    const ticket = await issueUpload(server, ctx(), project.id, { name: "photo.png", bytes: MB });
+    expect(ticket.maxBytes).toBe(5 * MB);
+
+    await expect(
+      issueUpload(server, ctx(), project.id, { name: "huge.png", bytes: 6 * MB }),
+    ).rejects.toMatchObject({ code: "LIMIT_REACHED", status: 403 });
+
+    // Fill the Free plan's 250 MB, then a small drop is refused too.
+    await repos.assets.createWithinLimits(
+      {
+        id: "a-full",
+        projectId: project.id,
+        r2Key: "assets/full.png",
+        name: "full.png",
+        mime: "image/png",
+        bytes: 250 * MB,
+        width: 1,
+        height: 1,
+        sha256: "f".repeat(64),
+        createdBy: "u1",
+      },
+      { maxFiles: 100, maxBytes: 250 * MB },
+    );
+    const full = issueUpload(server, ctx(), project.id, { name: "dot.png", bytes: 100 });
+    await expect(full).rejects.toMatchObject({ code: "LIMIT_REACHED", status: 403 });
+    await expect(full).rejects.toThrow(/storage is full/);
   });
 });

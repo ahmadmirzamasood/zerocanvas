@@ -1,6 +1,12 @@
 "use client";
 
-import { type BreakpointId, type EmbedNode, newId, type ProjectDocument } from "@zerocanvas/model";
+import {
+  type Asset,
+  type BreakpointId,
+  type EmbedNode,
+  newId,
+  type ProjectDocument,
+} from "@zerocanvas/model";
 import { diffOps, type Op } from "@zerocanvas/ops";
 import type { CommentAnchor, RevisionView } from "@zerocanvas/protocol";
 import { fontFamilies, RenderedFrame } from "@zerocanvas/renderer";
@@ -16,6 +22,7 @@ import {
   useState,
 } from "react";
 import { AgentPanel } from "./agent-panel.tsx";
+import { ASSET_DRAG_TYPE, dropInsertOps, FILE_DROP_SIZE, type InsertDrop } from "./asset-drop.ts";
 import { imageNodeFor } from "./assets.ts";
 import { AssetsPanel } from "./assets-panel.tsx";
 import { Canvas, type CanvasApi } from "./canvas.tsx";
@@ -215,6 +222,57 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       if (!failure && nodes[0]) setSelection([nodes[0].id]);
     },
     [doc, page, liveSelection, apply, main],
+  );
+
+  /** An asset being dragged from the Assets panel (its size shapes the drop ghost). */
+  const [draggedAsset, setDraggedAsset] = useState<Asset | null>(null);
+  const [dropError, setDropError] = useState<string | null>(null);
+  /**
+   * An asset or image files dropped on the canvas (P4B-3). Files upload first (sniffing, the
+   * SVG sanitizer and plan limits run server-side); each lands as one transaction with its
+   * asset, so a refused file inserts nothing.
+   */
+  const dropImage = useCallback(
+    async (drop: InsertDrop, bp: BreakpointId, data: DataTransfer) => {
+      setDraggedAsset(null);
+      setDropError(null);
+      const assetId = data.getData(ASSET_DRAG_TYPE);
+      const files = [...data.files];
+      const placed: string[] = [];
+      const place = (asset: Asset, extra: Op[], i: number) => {
+        const node = imageNodeFor(asset, newId());
+        // Several files go in one after another (flow) or offset down and right (Free).
+        const at: InsertDrop =
+          drop.kind === "flow"
+            ? { ...drop, index: drop.index + i }
+            : drop.kind === "absolute"
+              ? {
+                  ...drop,
+                  index: drop.index + i,
+                  point: { x: drop.point.x + i * 24, y: drop.point.y + i * 24 },
+                }
+              : drop;
+        const failure = apply([...extra, ...dropInsertOps(at, node, bp)]);
+        if (failure) setDropError(failure.message);
+        else placed.push(node.id);
+        return !failure;
+      };
+      const known = assetId ? realDoc?.assets[assetId] : undefined;
+      if (known) place(known, [], 0);
+      else if (files.length && host.assets) {
+        let i = 0;
+        for (const file of files) {
+          const r = await host.assets.upload(file);
+          if (!r.ok) {
+            setDropError(`${file.name}: ${r.message}`);
+            continue;
+          }
+          if (place(r.asset, [{ op: "upsertAsset", asset: r.asset }], i)) i++;
+        }
+      }
+      if (placed.length) setSelection(placed);
+    },
+    [apply, realDoc, host.assets],
   );
 
   const canvasApi = useRef<CanvasApi | null>(null);
@@ -517,6 +575,22 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
           That change couldn't be saved: {host.sync.lastError.message}
         </p>
       ) : null}
+      {dropError ? (
+        <div
+          role="alert"
+          data-testid="drop-error"
+          className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-sm text-destructive"
+        >
+          <span className="min-w-0 flex-1">Nothing was added. {dropError}</span>
+          <button
+            type="button"
+            onClick={() => setDropError(null)}
+            className="rounded px-1.5 text-xs underline underline-offset-2 hover:bg-destructive/10"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
       <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)_280px]">
         <aside aria-label="Left panel" data-tour="left-panel" className="min-h-0 border-r">
           <LeftPanel
@@ -579,6 +653,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                   host={host.assets}
                   pickers={host.pickers}
                   apply={host.apply}
+                  onDragAsset={setDraggedAsset}
                   onInsert={(asset) => {
                     if (!doc || !page) return;
                     const node = imageNodeFor(asset, newId());
@@ -697,6 +772,22 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     guides={guides}
                     locked={locks.locked}
                     highlight={agentTouching}
+                    imageDrop={
+                      viewing || planLock
+                        ? undefined
+                        : {
+                            size: draggedAsset
+                              ? (() => {
+                                  const w = Math.min(draggedAsset.width, 480);
+                                  return {
+                                    width: w,
+                                    height: (w * draggedAsset.height) / draggedAsset.width,
+                                  };
+                                })()
+                              : FILE_DROP_SIZE,
+                            onDrop: (drop, bp, data) => void dropImage(drop, bp, data),
+                          }
+                    }
                     comments={
                       host.comments
                         ? {

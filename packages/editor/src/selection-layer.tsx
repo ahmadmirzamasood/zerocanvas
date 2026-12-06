@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ASSET_DRAG_TYPE, type InsertDrop, insertDropAt } from "./asset-drop.ts";
 import { type Camera, screenToWorld, worldRectToScreen } from "./camera.ts";
 import { offsetIn, pinPoint } from "./comments.ts";
 import type { FrameBox } from "./frames.ts";
@@ -123,6 +124,14 @@ export type SelectionLayerProps = {
   highlight?: readonly string[];
   /** Comment pins on this page (P8-1), and placing a new one. */
   comments?: CanvasComments;
+  /** Dropping an asset or image files on the canvas (P4B-3); absent where it isn't allowed. */
+  imageDrop?: ImageDrop;
+};
+
+export type ImageDrop = {
+  /** The ghost's size while an image is over a Free container. */
+  size: { width: number; height: number };
+  onDrop: (drop: InsertDrop, bp: BreakpointId, data: DataTransfer) => void;
 };
 
 export type CommentPin = {
@@ -151,6 +160,10 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const [hover, setHover] = useState<{ bp: BreakpointId; id: string } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [alt, setAlt] = useState(false);
+  const [dropping, setDropping] = useState<{
+    bp: BreakpointId;
+    drop: Exclude<InsertDrop, { kind: "none" }>;
+  } | null>(null);
   const parents = useMemo(() => parentMap(doc), [doc]);
 
   // Re-measure after every render that could move layers, and when frames resize.
@@ -295,6 +308,39 @@ export function SelectionLayer(props: SelectionLayerProps) {
     // One gesture, one transaction.
     const ops = s.kind === "drag" ? dragOps(s.ctx, s.preview) : resizeEndOps(s.ctx, s.rect);
     if (ops.length) props.apply(ops);
+  };
+
+  /** An asset from the Assets panel or files from the OS: both go through `imageDrop`. */
+  const dropAt = (e: React.DragEvent) => {
+    const types = [...e.dataTransfer.types];
+    if (!props.imageDrop || !(types.includes(ASSET_DRAG_TYPE) || types.includes("Files")))
+      return null;
+    e.preventDefault();
+    const at = locate(e);
+    const drop = at?.bp
+      ? insertDropAt(
+          {
+            doc,
+            bp: at.bp,
+            pageRoot,
+            parents,
+            boxes: boxesOf(at.bp),
+            flow: (id) => measured.get(at.bp as BreakpointId)?.flows.get(id) ?? "column",
+            locked: props.locked,
+          },
+          at.local,
+        )
+      : ({ kind: "none" } as const);
+    e.dataTransfer.dropEffect = drop.kind === "none" ? "none" : "copy";
+    return at?.bp && drop.kind !== "none" ? { bp: at.bp as BreakpointId, drop } : null;
+  };
+  const onDragOver = (e: React.DragEvent) => setDropping(dropAt(e));
+  const onDrop = (e: React.DragEvent) => {
+    const d = dropAt(e);
+    setDropping(null);
+    if (!d) return;
+    if (d.bp !== editing) props.onEditingChange(d.bp);
+    props.imageDrop?.onDrop(d.drop, d.bp, e.dataTransfer);
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
@@ -494,27 +540,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
         toScreen(bp, p.ghost),
         "outline outline-1 outline-dashed outline-[#0d99ff] bg-[#0d99ff]/5",
       );
-      const { x1, y1, x2, y2 } = p.line;
-      const r = toScreen(bp, {
-        x: Math.min(x1, x2),
-        y: Math.min(y1, y2),
-        width: Math.abs(x2 - x1),
-        height: Math.abs(y2 - y1),
-      });
-      if (r)
-        overlays.push(
-          <div
-            key="drop"
-            data-testid="drop-indicator"
-            className="pointer-events-none absolute bg-[#0d99ff]"
-            style={{
-              left: r.x - (r.width ? 0 : 1),
-              top: r.y - (r.height ? 0 : 1),
-              width: Math.max(2, r.width),
-              height: Math.max(2, r.height),
-            }}
-          />,
-        );
+      overlays.push(dropIndicator(p.line, (r) => toScreen(bp, r)));
       const target = boxesOf(bp).get(p.parentId);
       if (target)
         outline("drop-target", toScreen(bp, target), "outline outline-1 outline-[#0d99ff]");
@@ -525,6 +551,26 @@ export function SelectionLayer(props: SelectionLayerProps) {
           toScreen(bp, m.rect),
           "outline outline-1 outline-[#0d99ff] bg-[#0d99ff]/5",
         );
+    }
+  }
+
+  if (dropping) {
+    const { bp, drop } = dropping;
+    const target = boxesOf(bp).get(drop.parentId);
+    if (target) outline("drop-target", toScreen(bp, target), "outline outline-1 outline-[#0d99ff]");
+    if (drop.kind === "flow") overlays.push(dropIndicator(drop.line, (r) => toScreen(bp, r)));
+    else if (drop.kind === "absolute" && target && props.imageDrop) {
+      const { width, height } = props.imageDrop.size;
+      outline(
+        "drop-ghost",
+        toScreen(bp, {
+          x: target.x + drop.point.x - width / 2,
+          y: target.y + drop.point.y - height / 2,
+          width,
+          height,
+        }),
+        "outline outline-1 outline-dashed outline-[#0d99ff] bg-[#0d99ff]/5",
+      );
     }
   }
 
@@ -588,9 +634,42 @@ export function SelectionLayer(props: SelectionLayerProps) {
       onPointerCancel={() => setSession(null)}
       onPointerLeave={() => setHover(null)}
       onDoubleClick={onDoubleClick}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(null);
+      }}
+      onDrop={onDrop}
     >
       {overlays}
     </div>
+  );
+}
+
+/** The blue insertion line of an auto-layout drop (layer drags and image drops). */
+function dropIndicator(
+  line: { x1: number; y1: number; x2: number; y2: number },
+  toScreen: (r: Rect) => Rect | null,
+): ReactNode {
+  const { x1, y1, x2, y2 } = line;
+  const r = toScreen({
+    x: Math.min(x1, x2),
+    y: Math.min(y1, y2),
+    width: Math.abs(x2 - x1),
+    height: Math.abs(y2 - y1),
+  });
+  if (!r) return null;
+  return (
+    <div
+      key="drop"
+      data-testid="drop-indicator"
+      className="pointer-events-none absolute bg-[#0d99ff]"
+      style={{
+        left: r.x - (r.width ? 0 : 1),
+        top: r.y - (r.height ? 0 : 1),
+        width: Math.max(2, r.width),
+        height: Math.max(2, r.height),
+      }}
+    />
   );
 }
 
