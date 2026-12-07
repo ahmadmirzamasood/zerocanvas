@@ -4,7 +4,10 @@
   "main": "worker.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BuildSandbox"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["BuildSandbox"] },
+    { "tag": "v2", "new_sqlite_classes": ["FontCache"] }
+  ],
   "containers": [
     {
       "class_name": "BuildSandbox",
@@ -15,6 +18,9 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "BUILD_SANDBOX", "class_name": "BuildSandbox" }]
+    "bindings": [
+      { "name": "BUILD_SANDBOX", "class_name": "BuildSandbox" },
+      { "name": "FONT_CACHE", "class_name": "FontCache" }
+    ]
   }
 }
