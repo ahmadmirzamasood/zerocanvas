@@ -57,6 +57,32 @@ Run from a Linux or macOS shell, or from CI. OpenNext's build does not work on W
 
 7. Builds (P9-1) run in Cloudflare Containers, which need the Workers Paid plan and Docker on the machine that deploys (`wrangler deploy` builds and pushes the image; GitHub's Ubuntu runners have Docker). Usage is billed per second while a build runs.
 
+## Custom domains
+
+The app domain is `zerocanvas.app` (bought 2026-12-07 and moved to Cloudflare's nameservers the same day). The wrangler configs give each public worker a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) (`routes` with `"custom_domain": true`). On deploy, Cloudflare creates the DNS record and the certificate itself, so nothing is added by hand in the DNS tab. A Custom Domain can't be created on a hostname that already has a CNAME record, and the zone must be on the account that deploys.
+
+| Worker | Staging | Production |
+|---|---|---|
+| web | `staging.zerocanvas.app` | `app.zerocanvas.app` |
+| mcp | `mcp-staging.zerocanvas.app` | `mcp.zerocanvas.app` |
+| realtime | `realtime-staging.zerocanvas.app` | `realtime.zerocanvas.app` |
+| agent | `agent-staging.zerocanvas.app` | `agent.zerocanvas.app` |
+
+Setting `routes` makes wrangler turn the `workers.dev` URL off unless `workers_dev` is set. Staging sets `"workers_dev": true` so its old URLs keep working; production sets `false`. `scripts/lib/wrangler-config.test.ts` checks that every env with routes sets it, that staging routes are staging hosts, and that no routes sit at the top level (envs inherit them).
+
+The env vars that name these hosts are already set in the configs: `BETTER_AUTH_URL`, `ZEROCANVAS_REALTIME_URL`, `ZEROCANVAS_AGENT_URL`, `ZEROCANVAS_MCP_URL` (web); `ZEROCANVAS_APP_URL` and `ZEROCANVAS_MCP_URL` (mcp); `ZEROCANVAS_APP_ORIGIN` (sites). Outside the repo, before the change that moves an env is deployed, add the new app host next to the old one in:
+
+1. The Google OAuth client: redirect URI `https://staging.zerocanvas.app/api/auth/callback/google` (`docs/runbooks/auth-setup.md`).
+2. The GitHub OAuth app: callback URL `https://staging.zerocanvas.app/api/auth/callback/github`. A GitHub OAuth app has one callback URL, so this replaces the `workers.dev` one.
+3. The Turnstile widget: hostname `staging.zerocanvas.app`.
+4. Leave the GitHub variable `STAGING_URL` unset for now. It would make CI run the local e2e suite against staging after `pnpm deploy:staging`, and that suite isn't staging-safe (see P1-2 in `docs/project/TASKS.md`). When a staging-safe smoke check exists, set it to `https://staging.zerocanvas.app`, the `BETTER_AUTH_URL` host, because sign-in only works there.
+
+Better Auth trusts only `BETTER_AUTH_URL`, so after the move, sign-in through the old `zerocanvas-web-staging.*.workers.dev` URL fails. Its `/api/health` still answers.
+
+Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
+
+User content is **not** on this domain. It needs a second registrable domain (`zerocanvas.site` is assumed and not bought yet), see step 6 above.
+
 ## CI secrets (GitHub environments)
 
 The GitHub environments `staging` and `production` already exist. `production` requires the owner's review and accepts deployments from `main` only. The `deploy-staging` CI job is skipped until the repository variable `CLOUDFLARE_DEPLOY_ENABLED` is `true`. Set it after adding the secrets below:

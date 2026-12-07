@@ -75,10 +75,10 @@ describe("appOrigin", () => {
       "http://localhost:3000",
     ],
     [
-      { ZEROCANVAS_ENV: "production", ZEROCANVAS_APP_ORIGIN: "https://app.zerocanvas.com" },
-      "https://app.zerocanvas.com",
+      { ZEROCANVAS_ENV: "production", ZEROCANVAS_APP_ORIGIN: "https://app.zerocanvas.app" },
+      "https://app.zerocanvas.app",
     ],
-    [{ ZEROCANVAS_ENV: "production", ZEROCANVAS_APP_ORIGIN: "http://app.zerocanvas.com" }, null],
+    [{ ZEROCANVAS_ENV: "production", ZEROCANVAS_APP_ORIGIN: "http://app.zerocanvas.app" }, null],
     [{ ZEROCANVAS_ENV: "local", ZEROCANVAS_APP_ORIGIN: "http://localhost:3000/" }, null],
     [{ ZEROCANVAS_ENV: "local", ZEROCANVAS_APP_ORIGIN: "*" }, null],
     [{ ZEROCANVAS_ENV: "local" }, null],

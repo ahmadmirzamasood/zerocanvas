@@ -47,10 +47,13 @@
   "env": {
     "staging": {
       "name": "zerocanvas-mcp-staging",
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "mcp-staging.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "staging",
-        "ZEROCANVAS_APP_URL": "https://zerocanvas-web-staging.truframe-app.workers.dev",
-        "ZEROCANVAS_MCP_URL": "https://zerocanvas-mcp-staging.truframe-app.workers.dev"
+        "ZEROCANVAS_APP_URL": "https://staging.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp-staging.zerocanvas.app"
       },
       "d1_databases": [
         {
@@ -75,10 +78,12 @@
     },
     "production": {
       "name": "zerocanvas-mcp-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "mcp.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "production",
-        "ZEROCANVAS_APP_URL": "https://app.zerocanvas.com",
-        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.com"
+        "ZEROCANVAS_APP_URL": "https://app.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.app"
       },
       "d1_databases": [
         {

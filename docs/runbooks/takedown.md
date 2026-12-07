@@ -19,4 +19,4 @@ pnpm --filter @zerocanvas/worker-sites exec wrangler kv key delete --binding CON
 
 A user who removes a link and publishes again gets a new address, so for repeated abuse also look at the workspace. Its id is in the `temp_links` table, next to the address.
 
-Reports come to `abuse@zerocanvas.com` from the badge on Free links. That mailbox has to exist before launch.
+Reports come to `abuse@zerocanvas.app` from the badge on Free links. That mailbox has to exist before launch.

@@ -22,6 +22,8 @@ const ENVS = ["staging", "production"] as const;
 type Named = { binding?: string; name?: string };
 type EnvConfig = {
   name: string;
+  workers_dev?: boolean;
+  routes?: { pattern: string; custom_domain?: boolean }[];
   vars?: Record<string, string>;
   d1_databases?: (Named & { database_name: string; database_id?: string })[];
   r2_buckets?: (Named & { bucket_name: string })[];
@@ -91,5 +93,23 @@ describe.each(CONFIGS)("%s/wrangler.jsonc", (dir) => {
     const c = config.env[env] as EnvConfig;
     expect(c.vars?.ZEROCANVAS_ENV).toBe(env);
     for (const name of resourceNames(c)) expect(name).toMatch(new RegExp(`-${env}($|-)`));
+  });
+
+  // routes and workers_dev are inherited by envs, so top-level routes would land in both.
+  it("has no routes at the top level", () => {
+    expect(config.routes).toBeUndefined();
+  });
+
+  // With routes, wrangler quietly turns workers.dev off unless workers_dev is set.
+  it.each(ENVS)("sets workers_dev explicitly when %s has routes", (env) => {
+    const c = config.env[env] as EnvConfig;
+    if (c.routes) expect(typeof c.workers_dev).toBe("boolean");
+  });
+
+  it.each(ENVS)("claims only %s hostnames", (env) => {
+    for (const { pattern } of config.env[env]?.routes ?? []) {
+      if (env === "staging") expect(pattern).toMatch(/(^|[.-])staging[.-]/);
+      else expect(pattern).not.toMatch(/staging/);
+    }
   });
 });

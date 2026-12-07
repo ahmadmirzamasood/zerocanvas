@@ -7,11 +7,11 @@ describe("usercontentOrigin", () => {
     ["http://127.0.0.1:8791", app, "local", "http://127.0.0.1:8791"],
     [
       "https://usercontent.zerocanvas.site",
-      "https://app.zerocanvas.com",
+      "https://app.zerocanvas.app",
       "production",
       "https://usercontent.zerocanvas.site",
     ],
-    ["http://usercontent.zerocanvas.site", "https://app.zerocanvas.com", "production", null],
+    ["http://usercontent.zerocanvas.site", "https://app.zerocanvas.app", "production", null],
     ["http://localhost:8791", app, "local", null],
     ["http://127.0.0.1:8791/", app, "local", null],
     ["http://127.0.0.1:8791/preview", app, "local", null],

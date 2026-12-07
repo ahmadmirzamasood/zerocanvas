@@ -26,7 +26,7 @@
 
 Three origins, three policies:
 
-- **App** (`app.zerocanvas.com`), new:
+- **App** (`app.zerocanvas.app`), new:
   - `apps/web/src/proxy.ts` gives every page a fresh nonce and a CSP from `apps/web/src/lib/csp.ts`.
   - **Scripts:** only nonce'd scripts run, plus what they load (`'strict-dynamic'`), and `'wasm-unsafe-eval'` for the compiler. There is no `unsafe-inline`, and `unsafe-eval` is allowed only under `next dev`.
   - **Other directives:** `object-src 'none'`, `base-uri 'self'` and `frame-ancestors 'none'`. Frames are allowed only from the usercontent origin and Turnstile. Connections are allowed only to the app, realtime and agent origins. `upgrade-insecure-requests` is set outside dev.
@@ -100,5 +100,5 @@ Evidence: `workers/mcp/src/mcp.integration.test.ts` ("lists and revokes connecti
 ## Blocked (owner)
 
 - **Security contact:** set `ZEROCANVAS_SECURITY_CONTACT` (a `mailto:` or `https:` URI) on staging and production once the mailbox exists. Until then, `security.txt` points to the `/security` policy page.
-- **Production headers:** check them on the deployed app once it exists, for example with `curl -I https://app.zerocanvas.com/sign-in` and an outside header scanner. Cloudflare isn't connected, so they're checked only under `next dev`.
+- **Production headers:** check them on the deployed app once it exists, for example with `curl -I https://app.zerocanvas.app/sign-in` and an outside header scanner. Cloudflare isn't connected, so they're checked only under `next dev`.
 - **Usercontent domain:** uploaded files move to the usercontent domain when it is set up (already noted in P5-4).

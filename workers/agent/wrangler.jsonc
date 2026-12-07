@@ -57,6 +57,9 @@
   "env": {
     "staging": {
       "name": "zerocanvas-agent-staging",
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "agent-staging.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "staging"
       },
@@ -93,6 +96,8 @@
     },
     "production": {
       "name": "zerocanvas-agent-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "agent.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "production"
       },
