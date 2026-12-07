@@ -20,13 +20,11 @@ type Purgeable = { getByName(name: string): { purge(): Promise<void> } };
 /** The project purge reaches the other workers' Durable Objects through RPC (`purge()`). */
 const projectPurgeDeps = (env: Env): ProjectPurgeDeps => {
   const rooms = env.PROJECT_ROOM as unknown as Purgeable;
-  const sessions = env.AGENT_SESSION as unknown as Purgeable;
   return {
     db: createDb(env.DB),
     files: env.FILES,
     kv: { delete: (key) => env.CONFIG.delete(key) },
     rooms: { purge: (projectId) => rooms.getByName(projectId).purge() },
-    sessions: { purge: (name) => sessions.getByName(name).purge() },
   };
 };
 

@@ -16,8 +16,8 @@ import {
 import { fontFamilies } from "@zerocanvas/renderer";
 import { browserShooter } from "./browser.ts";
 import type { ExportGate } from "./export-limit.ts";
+import type { WorkerSecrets } from "./index.ts";
 import { screenshotHtml } from "./screenshot.ts";
-import type { AgentSecrets } from "./session.ts";
 
 /** Never resolved: the browser's request for it is answered from R2. */
 const ASSETS = "https://assets.invalid/";
@@ -27,7 +27,7 @@ const fail = (status: number, code: string) => Response.json({ code }, { status 
 
 export async function exportImage(
   request: Request,
-  env: Env & AgentSecrets,
+  env: Env & WorkerSecrets,
   allowed: ExportGate,
 ): Promise<Response> {
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];

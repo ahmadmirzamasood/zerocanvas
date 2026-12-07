@@ -4,7 +4,7 @@
 
 ## 1. Pitch
 
-ZeroCanvas is a hosted visual website builder for people who want **real code**. You design on a canvas like Framer or Figma, and ZeroCanvas writes a clean **Next.js or Astro** project as you go. Every design change shows up live in Code View (one way: design → code). Preview on every breakpoint, share a temporary link for client approval, then publish to Vercel (through GitHub if connected). An agent can design and code with you.
+ZeroCanvas is a hosted visual website builder for people who want **real code**. You design on a canvas like Framer or Figma, and ZeroCanvas writes a clean **Next.js or Astro** project as you go. Every design change shows up live in Code View (one way: design → code). Preview on every breakpoint, share a temporary link for client approval, then publish to Vercel (through GitHub if connected). Your own agent (Claude Code, Codex, Cursor or any MCP client) can design with you over MCP.
 
 ## 2. Users
 
@@ -20,7 +20,7 @@ ZeroCanvas is a hosted visual website builder for people who want **real code**.
 2. **Design drives code.** Design View is where you edit; Code View shows the generated code live and is read-only. Code never flows back into the design.
 3. **Desktop-first, responsive by default.** Every breakpoint uses auto layout (flex or grid) so designs adapt.
 4. **Every change is undoable and recoverable** through history.
-5. **Agents are first-class.** Everything the UI can do, the agent and MCP can do, with limits per plan.
+5. **Agents are first-class.** Everything the UI can do, an agent can do over MCP, with limits per plan. ZeroCanvas runs no model of its own (decided 2026-12-07); people bring their own agent.
 6. **Honest limits.** Code that the design model can't represent is kept as code and shown clearly, never silently dropped.
 
 ## 4. Features
@@ -37,7 +37,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 ### Editor layout
 ```
 ┌ Top bar: Pages ▾ | Design View / Code View | Breakpoint bar | Preview | Publish ┐
-├ Left panel tabs: Pages · Layers · Components · Variables · Assets ─┬ Canvas ─┬ Right panel tabs: Inspect · Agent · History · Comments ┤
+├ Left panel tabs: Pages · Layers · Components · Variables · Assets ─┬ Canvas ─┬ Right panel tabs: Inspect · Agents · History · Comments ┤
 ```
 
 **F4. Design View.** Infinite canvas, pan/zoom (10% to 800%), frames per breakpoint shown side by side for the active page. Insert tools: Frame (stack), Text, Image, Link/Button, Icon, Embed, Component instance. Select, multi-select, drag, resize, duplicate, group into stack, copy/paste, align/distribute, snapping and measurements. Keyboard shortcuts and Cmd+K command palette.
@@ -65,9 +65,9 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 
 **F15. Inspector.** Context-sensitive properties for the selection: position/size, auto layout, spacing, typography, fill, border, radius, shadow, opacity, effects (blur), link, visibility per breakpoint, variable bindings, component props, accessibility (alt, aria-label, semantic tag: section/header/nav/footer/h1–h6/p/button/a). **Must include every option listed in F29**; accessibility per F28. This also adds: Overflow (Visible/Clip), Display (Grid/Stack/Free), an Align dropdown with separate Distribute buttons (Space between / around / evenly), blend modes, image fit (Fill/Fit/Crop/Tile) and aspect ratio, **Accessibility Checks** (contrast at every breakpoint, missing alt text), and for pages **Selection colors** (change a color everywhere), **Guides** and **Export**.
 
-**F16. Agent tab.** Chat with an agent that can see the current page, selection and screenshots, and can make design changes and code changes through ZeroCanvas tools. User chooses **Skills** (F17) before or during a chat. Changes appear live and are grouped as one history entry per agent turn with "undo turn". Stop anytime. Usage limited per plan.
+**F16. Agents tab.** Explains how to connect your own agent (Claude Code, Codex, Cursor or any MCP client) to the project through the MCP server (F24) and points to Settings → Connections. There is no built-in chat: ZeroCanvas pays for no model tokens (decided 2026-12-07). Agent changes appear live and show in History as agent edits that can be undone.
 
-**F17. Skills.** Selectable skill packs that shape the agent: built-in (e.g. Landing page, Portfolio, SaaS pricing, SEO pass, Accessibility review, Copywriting, Brand from logo) and user-created (Pro). A skill = instructions + optional starter components/variables. Multiple skills can be active.
+**F17. Skills.** Skill packs that shape an agent: built-in (e.g. Landing page, Portfolio, SaaS pricing, SEO pass, Accessibility review, Copywriting, Brand from logo) and user-created (Pro). A skill = instructions + optional starter components/variables. Multiple skills can be active. External agents get them over MCP: `list_skills` shows what's available and `get_skill` loads one (user skills on Pro only).
 
 **F18. Comments tab.** Comments pinned to an element or canvas point, threads, @mentions, resolve. Clients viewing a temporary link can comment (name + email, no account) when the owner allows. Email notification via the email integration.
 
@@ -87,7 +87,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 ### Platform
 **F24. MCP server.** Remote MCP endpoint so external agents can read and edit projects with OAuth consent per workspace, metered per `docs/product/BILLING.md`.
 
-**F25. Billing.** Free and Pro plans (`docs/product/BILLING.md`), checkout, upgrade/downgrade, invoices, usage meters (agent, MCP, storage, temporary links) visible in settings.
+**F25. Billing.** Free and Pro plans (`docs/product/BILLING.md`), checkout, upgrade/downgrade, invoices, usage meters (weekly MCP calls, projects, storage, files) visible in settings.
 
 **F26. Integrations.** See `docs/product/INTEGRATIONS.md`.
 
@@ -133,7 +133,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 1. **Start:** sign up → New project → pick Next.js or Astro → pick template → editor opens on Desktop 1200 with Tablet and Mobile.
 2. **Design:** add stacks and text, bind colors to variables, make a component, upload a hero image, check Tablet and Mobile overrides.
 3. **Code:** switch to Code View, see `app/page.tsx` update as you move things; click a line to select its layer in the design.
-4. **Agent:** pick skills "Landing page" + "SEO pass" → "Add a pricing section with 3 tiers using our brand colors" → watch it build → undo turn or keep.
+4. **Agent:** connect Claude Code over MCP → "Add a pricing section with 3 tiers using our brand colors" → watch it build on the canvas → undo or keep.
 5. **Client approval:** Publish → Temporary link → password → send → client comments → owner fixes → client clicks Approve.
 6. **Ship:** Publish → Vercel → (GitHub connected) commit to repo → Vercel deploys → live URL.
 

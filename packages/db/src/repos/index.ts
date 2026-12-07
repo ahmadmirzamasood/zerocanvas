@@ -1,6 +1,5 @@
 import type { Db } from "../client.ts";
 import { type AccountInventory, accountRepo } from "./account.ts";
-import { AGENT_RUN_LEASE_MS, agentRunsRepo } from "./agent-runs.ts";
 import { assetsRepo } from "./assets.ts";
 import { auditRepo } from "./audit.ts";
 import { type AuthUser, authUsersRepo } from "./auth-users.ts";
@@ -79,11 +78,9 @@ export function forWorkspace(db: Db, workspaceId: string) {
     tempLinks: tempLinksRepo(db, workspaceId),
     publishes: publishesRepo(db, workspaceId),
     billing: billingRepo(db, workspaceId),
-    agentRuns: agentRunsRepo(db, workspaceId),
   };
 }
 
-export { AGENT_RUN_LEASE_MS };
 export type WorkspaceRepos = ReturnType<typeof forWorkspace>;
 
 export {

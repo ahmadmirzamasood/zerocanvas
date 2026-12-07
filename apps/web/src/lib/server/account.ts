@@ -10,12 +10,11 @@ export type AccountDeps = {
   db: Db;
   /** Temporary link site records. */
   kv: { delete(key: string): Promise<void> };
-  /** ProjectRoom (one per project) and AgentSession (one per project and person). */
+  /** ProjectRoom, one per project. */
   rooms: {
     purge(projectId: string): Promise<void>;
     document(project: ExportProject, workspaceId: string): Promise<ProjectDocument | null>;
   };
-  sessions: { purge(name: string): Promise<void> };
   /** Revokes every MCP grant of this user in a workspace (and the tokens issued under them). */
   revokeMcp(workspaceId: string): Promise<void>;
   queue(job: JobMessage): Promise<void>;
@@ -71,16 +70,12 @@ export async function deleteAccount(
   // fails at once) still counts as a failed purge instead of failing the whole request.
   const attempt = (purge: () => Promise<void>) => (async () => purge())();
   const purges = await Promise.allSettled(
-    inventory.projectIds.flatMap((id) => [
-      attempt(() => deps.rooms.purge(id)),
-      attempt(() => deps.sessions.purge(`${id}:${ctx.user.id}`)),
-    ]),
+    inventory.projectIds.map((id) => attempt(() => deps.rooms.purge(id))),
   );
-  // "room:<id>" or "session:<id>", so the operator knows which state to delete (runbook).
-  const failed = inventory.projectIds.flatMap((id, i) => [
-    ...(purges[2 * i]?.status === "rejected" ? [`room:${id}`] : []),
-    ...(purges[2 * i + 1]?.status === "rejected" ? [`session:${id}`] : []),
-  ]);
+  // "room:<id>", so the operator knows which state to delete (runbook).
+  const failed = inventory.projectIds.flatMap((id, i) =>
+    purges[i]?.status === "rejected" ? [`room:${id}`] : [],
+  );
   const unqueued: string[] = [];
   for (const workspaceId of inventory.workspaceIds) {
     await attempt(() => deps.queue({ type: "purge", workspaceId })).catch(() =>

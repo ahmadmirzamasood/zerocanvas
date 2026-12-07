@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../client.ts";
 import { integrations } from "../schema/index.ts";
 
-export type IntegrationProvider = "anthropic" | "github" | "vercel";
+export type IntegrationProvider = "github" | "vercel";
 export type IntegrationRow = typeof integrations.$inferSelect;
 
 /** Sealed third-party credentials of one workspace. Every statement filters on `workspaceId`. */

@@ -1,4 +1,3 @@
-import { TOPUPS } from "@zerocanvas/billing";
 import { MOCK_PRODUCTS } from "@/lib/server/billing";
 import { requireWorkspace } from "@/lib/server/session";
 import { requireBillingMock, sameOrigin } from "../guard";
@@ -27,17 +26,9 @@ export default async function MockCheckoutPage({ searchParams }: { searchParams:
       <p className="text-xs font-medium uppercase tracking-wide text-amber-600">
         Local test checkout, no real payment
       </p>
-      <h1 className="text-2xl font-semibold">
-        {product === "topup-credits" || product === "topup-mcp"
-          ? `ZeroCanvas top-up: ${TOPUPS[product].label}`
-          : "ZeroCanvas Pro"}
-      </h1>
+      <h1 className="text-2xl font-semibold">ZeroCanvas Pro</h1>
       <p className="text-sm text-muted-foreground">
-        {product === "topup-credits" || product === "topup-mcp"
-          ? `${TOPUPS[product].price}, once`
-          : product === "pro-yearly"
-            ? "$228 billed yearly"
-            : "$24 billed monthly"}
+        {product === "pro-yearly" ? "$228 billed yearly" : "$24 billed monthly"}
       </p>
       <MockActions
         back={success}

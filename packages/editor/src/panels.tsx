@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 
 export const LEFT_TABS = ["pages", "layers", "components", "variables", "assets"] as const;
 export type LeftTab = (typeof LEFT_TABS)[number];
-export const RIGHT_TABS = ["inspect", "agent", "history", "comments"] as const;
+export const RIGHT_TABS = ["inspect", "agents", "history", "comments"] as const;
 export type RightTab = (typeof RIGHT_TABS)[number];
 
 const LEFT: Record<LeftTab, { label: string; icon: LucideIcon }> = {
@@ -26,10 +26,30 @@ const LEFT: Record<LeftTab, { label: string; icon: LucideIcon }> = {
 
 const RIGHT: Record<RightTab, string> = {
   inspect: "Inspect",
-  agent: "Agent",
+  agents: "Agents",
   history: "History",
   comments: "Comments",
 };
+
+/**
+ * ZeroCanvas has no built-in agent: people bring the one they already use (Claude Code, Codex,
+ * Cursor and others) and connect it over MCP, so this tab says how.
+ */
+export function AgentsPanel() {
+  return (
+    <div className="grid gap-2 p-4 text-sm">
+      <p className="font-medium">Use your own agent</p>
+      <p className="text-muted-foreground">
+        Connect Claude Code, Codex, Cursor or any MCP client to this project. It can read the
+        design, make changes you can undo, and take screenshots.
+      </p>
+      <p className="text-muted-foreground">
+        Add a connection in Settings → Connections. Your agent's model usage is billed by its own
+        provider; ZeroCanvas counts MCP calls, which reset every Monday.
+      </p>
+    </div>
+  );
+}
 
 /** Placeholder for panels that later phases fill in. */
 export function ComingSoon({ title, children }: { title: string; children: ReactNode }) {

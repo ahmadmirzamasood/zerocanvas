@@ -1,7 +1,7 @@
 /**
- * `AgentTools`: one tool call at a time over RPC, for the MCP Worker (P7-6). It runs the same
- * tools, with the same compiler and screenshot context, as AgentSession, and commits a write
- * call's ops to ProjectRoom as one transaction. Callers (only ZeroCanvas workers hold the service
+ * `AgentTools`: one tool call at a time over RPC, for the MCP Worker (P7-6). It runs the shared
+ * tools with the compiler and screenshot context, and commits a write call's ops to
+ * ProjectRoom as one transaction. Callers (only ZeroCanvas workers hold the service
  * binding) pass room claims they have already authorized; the room checks them again.
  */
 import { WorkerEntrypoint } from "cloudflare:workers";

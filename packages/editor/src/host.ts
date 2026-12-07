@@ -124,8 +124,6 @@ export type EditorHost = {
   code?: CodeAccess;
   /** Saves the generated project as a ZIP (Pro, P9-8). */
   downloadCode?: () => Promise<{ ok: true } | { ok: false; message: string }>;
-  /** Absent where the agent isn't configured (no agent worker URL). */
-  agent?: AgentHost;
   /** Absent where comments aren't available (tests, previews). */
   comments?: CommentsHost;
   /** Absent where History isn't available (tests, previews). */
@@ -198,20 +196,6 @@ export type CommentsHost = {
   remove: (threadId: string, commentId: string) => Promise<Result<object>>;
   /** Someone else changed comments, or the connection came back: refetch. */
   subscribe: (onChange: () => void) => () => void;
-};
-
-/** A skill the Agent tab's picker offers (P7-5): built-in packs, plus user skills on Pro. */
-export type SkillOption = {
-  id: string;
-  name: string;
-  description: string;
-  source: "builtin" | "user";
-};
-
-/** The design agent (P7-4): a WebSocket to the project's AgentSession, opened with a room token. */
-export type AgentHost = {
-  connect: () => Promise<WebSocket>;
-  skills: () => Promise<SkillOption[]>;
 };
 
 export type CodeAccess = { copy: boolean; export: boolean; githubPush: boolean };

@@ -7,7 +7,7 @@ P10-3, 2026-12-05. Every limit and feature in `packages/billing/src/plans.ts` is
 ## Where the plan comes from
 
 - **Web API:** `planForWorkspace(workspace)` reads the workspace row on every request. A webhook change applies to the next request.
-- **Workers** (realtime, agent, MCP, exports): the plan is in the signed room token (`claims.plan`, 5-minute TTL) or in the MCP access check. A connection that is already open keeps its plan until it reconnects. After a downgrade, an open editor keeps editing until it reconnects (at most until the browser reloads or the socket drops); new connections get a viewer token for read-only projects (P10-1).
+- **Workers** (realtime, MCP, exports): the plan is in the signed room token (`claims.plan`, 5-minute TTL) or in the MCP access check. A connection that is already open keeps its plan until it reconnects. After a downgrade, an open editor keeps editing until it reconnects (at most until the browser reloads or the socket drops); new connections get a viewer token for read-only projects (P10-1).
 - **Jobs:** the build and publish jobs check the workspace's plan when they run, not when they were queued.
 
 ## Limits
@@ -22,14 +22,11 @@ P10-3, 2026-12-05. Every limit and feature in `packages/billing/src/plans.ts` is
 | `assetStorageBytes` | Inside the asset insert (`packages/db/src/repos/assets.ts`), from `apps/web/src/lib/server/assets.ts` | `packages/db/src/repos/repos.test.ts` (file count and storage inside the write), `e2e/assets-upload.spec.ts` |
 | `assetFiles` | Same statement as storage (`packages/db/src/repos/assets.ts`) | `packages/db/src/repos/repos.test.ts` |
 | `assetFileBytes` | Upload URL and upload (`apps/web/src/lib/server/assets.ts`), and photo imports (`apps/web/src/lib/server/pickers.ts`) | `e2e/assets-upload.spec.ts` (5 MB plan limit over HTTP) |
-| `agentCreditsPerMonth` | Reserved atomically before the first model call (`workers/agent/src/meter.ts`, `workers/agent/src/session.ts`) | `workers/agent/src/loop.test.ts` ("refuses to start without credits, and stops once they run out"), `workers/agent/src/session.integration.test.ts` |
-| `agentToolCallsPerTurn` | The turn loop (`workers/agent/src/loop.ts`) | `workers/agent/src/loop.test.ts` ("pauses at the tool-call and op budgets") |
-| `concurrentAgentRuns` | A per-workspace lease taken in one statement before a turn starts, released when it ends and expiring after 15 minutes (`packages/db/src/repos/agent-runs.ts`, `workers/agent/src/session.ts`). **Added in P10-3:** before this, only one run per project and person was enforced | `packages/db/src/repos/agent-runs.test.ts` (8 concurrent starts get 3 slots on Pro), `workers/agent/src/session.integration.test.ts` ("runs one agent at a time per Free workspace") |
-| `mcpCallsPerMonth` | One D1 statement per call (`workers/mcp/src/meter.ts`) | `workers/mcp/src/index.test.ts`, `workers/mcp/src/mcp.integration.test.ts` |
+| `mcpCallsPerWeek` | One D1 statement per call, counted in the week that starts Monday 00:00 UTC (`workers/mcp/src/meter.ts`) | `workers/mcp/src/index.test.ts` ("starts a new quota on Monday"), `workers/mcp/src/mcp.integration.test.ts` |
 | `mcpCallsPerMinute` | Per client and minute (`workers/mcp/src/meter.ts`) | `workers/mcp/src/index.test.ts`, `workers/mcp/src/mcp.integration.test.ts` |
 | `mcpClients` | At consent (`workers/mcp/src/index.ts`) | `workers/mcp/src/mcp.integration.test.ts` ("allows one connected client per workspace on Free") |
 | `mcpScreenshotCost` | `workers/mcp/src/meter.ts` | `workers/mcp/src/index.test.ts` (5 on Free, 2 on Pro) |
-| `customSkills` | Inside the insert (`apps/web/src/lib/server/user-skills.ts`). The agent loads user skills only on plans that include them (`workers/agent/src/session.ts`) | `apps/web/src/lib/server/user-skills.test.ts` ("stop at the plan's limit, atomically"), `workers/agent/src/session.integration.test.ts` |
+| `customSkills` | Inside the insert (`apps/web/src/lib/server/user-skills.ts`); MCP lists and loads the workspace's skills only on plans that include them (`workers/mcp/src/server.ts`, `workers/mcp/src/skills.ts`) | `apps/web/src/lib/server/user-skills.test.ts` ("stop at the plan's limit, atomically"), `workers/mcp/src/mcp.integration.test.ts` (hidden and refused after a downgrade) |
 | `historyDays` | Listing (`apps/web/src/lib/server/history.ts`) and the daily retention job (`workers/jobs/src/history.ts`) | `workers/jobs/src/history.test.ts` ("keeps 7 days plus the 3 newest named versions per project on Free"), `apps/web/src/lib/server/history.test.ts` |
 | `namedVersions` | Inside the update (`apps/web/src/lib/server/history.ts`, `packages/db/src/repos/revisions.ts`) | `packages/db/src/repos/repos.test.ts` ("names within the plan's limit atomically"), `apps/web/src/lib/server/history.test.ts` |
 | `imageExportMaxScale` | Web API (`apps/web/src/lib/server/exports.ts`) and again in the renderer (`workers/agent/src/export.ts`) | `workers/agent/src/export.integration.test.ts` ("enforces the plan's largest scale"), `e2e/editor-page-extras.spec.ts` |
@@ -43,11 +40,10 @@ P10-3, 2026-12-05. Every limit and feature in `packages/billing/src/plans.ts` is
 | `githubPush` | `apps/web/src/lib/server/github.ts`, and Vercel through GitHub in `apps/web/src/lib/server/vercel.ts` | `apps/web/src/lib/server/github.test.ts` ("is part of Pro"), `apps/web/src/lib/server/vercel.test.ts` ("no GitHub") |
 | `clientReview` | `apps/web/src/lib/server/temp-link.ts` | `apps/web/src/lib/server/temp-link.test.ts` (review on Free is `PLAN_REQUIRED`), `apps/web/src/lib/server/review.test.ts` (a link without review refuses comments) |
 | `tempLinkPassword` | `apps/web/src/lib/server/temp-link.ts` | `apps/web/src/lib/server/temp-link.test.ts` (password on Free is `PLAN_REQUIRED`) |
-| `byoAnthropicKey` | Saving the key (`apps/web/src/lib/server/anthropic-key.ts`) and using it (`workers/agent/src/session.ts` only opens it on plans with the feature) | `apps/web/src/lib/server/anthropic-key.test.ts` ("is Pro only") |
 | `badge` | Written by the server into temp links and deploys (`apps/web/src/lib/server/temp-link.ts`, `workers/jobs/src/publish.ts`) and served by `workers/sites/src/site.ts` | `workers/jobs/src/badge.test.ts`, `workers/sites/src/site.integration.test.ts`, `apps/web/src/lib/server/vercel.test.ts` |
 
 ## Findings
 
-1. **Fixed:** `concurrentAgentRuns` wasn't enforced. Each AgentSession is one project and one person, so a Free workspace could run an agent in every project at once. There is now a workspace lease (`agent_runs` table, migration `0013_agent_runs`).
+1. **Removed (2026-12-07):** the built-in agent and its limits (`agentCreditsPerMonth`, `agentToolCallsPerTurn`, `concurrentAgentRuns`, `byoAnthropicKey`). ZeroCanvas pays for no model tokens; people use their own agent over MCP. Migration `0015_remove_builtin_agent` drops `agent_runs` and `topups` and deletes saved Anthropic keys.
 2. **Accepted:** `codeCopy` is a client convenience (see above).
-3. **Accepted:** an open editor or agent socket keeps the plan it connected with until it reconnects (room tokens live 5 minutes; reconnects get a fresh token). Downgrades take effect for new connections at once. Payments only ever move a workspace up through a verified webhook, so this can't grant anything that wasn't paid for at connect time.
+3. **Accepted:** an open editor socket keeps the plan it connected with until it reconnects (room tokens live 5 minutes; reconnects get a fresh token). Downgrades take effect for new connections at once. Payments only ever move a workspace up through a verified webhook, so this can't grant anything that wasn't paid for at connect time.

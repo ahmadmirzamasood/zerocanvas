@@ -128,8 +128,3 @@ export async function openSecret(
 export function needsReseal(sealed: string, secret: string): boolean {
   return !sealed.startsWith(`v2.${masterKeys(secret)[0].version}.`);
 }
-
-/** Anthropic API keys look like `sk-ant-…`; checked before storing. */
-export function looksLikeAnthropicKey(key: string): boolean {
-  return /^sk-ant-[A-Za-z0-9_-]{20,200}$/.test(key);
-}

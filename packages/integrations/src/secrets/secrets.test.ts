@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { looksLikeAnthropicKey, needsReseal, openSecret, sealSecret } from "./index.ts";
+import { needsReseal, openSecret, sealSecret } from "./index.ts";
 
 const KEY = "test-integrations-key-0123456789abcdef";
 const NEXT = "another-integrations-key-0123456789abc";
-const bind = { workspaceId: "ws1", provider: "anthropic" };
+const bind = { workspaceId: "ws1", provider: "github" };
 
 describe("integration secrets", () => {
   it("round-trips and never stores plaintext", async () => {
@@ -28,9 +28,11 @@ describe("integration secrets", () => {
   });
 
   it("opens values sealed before envelope encryption", async () => {
+    // This fixture was sealed for the provider it was written for; the binding is part of the AAD.
+    const legacy = { workspaceId: "ws1", provider: "anthropic" };
     const old = "v1.DRdt-X888VGJZJCb.X-5B0DZkuO8dR0LRkDV9XhoLHVeCMFcYRblI_XaHwRIrNmg";
-    expect(await openSecret(old, KEY, bind)).toBe("sk-ant-secret-value");
-    expect(await openSecret(old, `2:${NEXT} 1:${KEY}`, bind)).toBe("sk-ant-secret-value");
+    expect(await openSecret(old, KEY, legacy)).toBe("sk-ant-secret-value");
+    expect(await openSecret(old, `2:${NEXT} 1:${KEY}`, legacy)).toBe("sk-ant-secret-value");
     expect(needsReseal(old, KEY)).toBe(true);
   });
 
@@ -44,10 +46,5 @@ describe("integration secrets", () => {
     expect(needsReseal(after, both)).toBe(false);
     expect(await openSecret(after, `2:${NEXT}`, bind)).toBe("token");
     expect(await openSecret(before, `2:${NEXT}`, bind)).toBeNull();
-  });
-
-  it("checks the shape of Anthropic keys", () => {
-    expect(looksLikeAnthropicKey("sk-ant-api03-abcdefghijklmnopqrstuvwxyz")).toBe(true);
-    expect(looksLikeAnthropicKey("sk-proj-abc")).toBe(false);
   });
 });

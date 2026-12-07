@@ -25,22 +25,15 @@ export type BillingStatus = {
   products: { key: (typeof BILLING_PRODUCT_KEYS)[number]; label: string; detail: string }[];
 };
 
-/** Top-up packs (P10-2). */
-export const TOPUP_PACK_KEYS = ["topup-credits", "topup-mcp"] as const;
-
-export const topupRequest = z.strictObject({ pack: z.enum(TOPUP_PACK_KEYS) });
-
 export type UsageMeter = {
-  id: "agent-credits" | "mcp-calls" | "projects" | "storage" | "files";
+  id: "mcp-calls" | "projects" | "storage" | "files";
   label: string;
   used: number;
-  /** The plan's limit plus this month's top-ups; null when unlimited. */
+  /** The plan's limit; null when unlimited. */
   limit: number | null;
-  /** Extra allowance bought this month (agent credits and MCP calls only). */
-  topups: number;
   level: "ok" | "warn" | "full";
-  /** Monthly meters reset; projects, storage and files don't. */
-  monthly: boolean;
+  /** Weekly meters reset every Monday 00:00 UTC; projects, storage and files don't. */
+  weekly: boolean;
   unit: "count" | "bytes";
 };
 
@@ -48,11 +41,8 @@ export type UsageMeter = {
 export type UsageStatus = {
   plan: "free" | "pro";
   planName: string;
+  /** The usage week, keyed by its Monday (`2026-12-07`). */
   period: string;
   resetsAt: string;
   meters: UsageMeter[];
-  /** Packs this workspace can buy now (Pro, owner, payments set up); empty otherwise. */
-  topups: { key: (typeof TOPUP_PACK_KEYS)[number]; label: string; price: string }[];
-  /** Why packs aren't offered, in plain words, when `topups` is empty. */
-  topupsNote: string | null;
 };

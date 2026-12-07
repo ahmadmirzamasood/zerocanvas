@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../client.ts";
-import { subscriptions, topups, trials, webhookEvents, workspaces } from "../schema/index.ts";
+import { subscriptions, trials, webhookEvents, workspaces } from "../schema/index.ts";
 
 export type Subscription = typeof subscriptions.$inferSelect;
 export type Trial = typeof trials.$inferSelect;
@@ -47,47 +47,6 @@ export function billingRepo(db: Db, workspaceId: string) {
   return {
     subscription,
     trial,
-
-    /**
-     * Records a paid top-up order. Returns false when the order was already granted (a
-     * redelivered or second event for it), so nothing is added twice.
-     */
-    async grantTopup(input: {
-      orderId: string;
-      metric: string;
-      amount: number;
-      period: string;
-      now?: Date;
-    }): Promise<boolean> {
-      const rows = await db
-        .insert(topups)
-        .values({
-          orderId: input.orderId,
-          workspaceId,
-          metric: input.metric,
-          amount: input.amount,
-          period: input.period,
-          createdAt: input.now ?? new Date(),
-        })
-        .onConflictDoNothing()
-        .returning({ id: topups.orderId });
-      return rows.length > 0;
-    },
-
-    /** Extra allowance bought for a metric in a usage period (0 when none). */
-    async topupTotal(period: string, metric: string): Promise<number> {
-      const [row] = await db
-        .select({ n: sql<number>`coalesce(sum(${topups.amount}), 0)` })
-        .from(topups)
-        .where(
-          and(
-            eq(topups.workspaceId, workspaceId),
-            eq(topups.period, period),
-            eq(topups.metric, metric),
-          ),
-        );
-      return Number(row?.n ?? 0);
-    },
 
     /**
      * Stores a subscription event unless a newer one is already stored (events can arrive out

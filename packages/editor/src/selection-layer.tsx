@@ -120,8 +120,6 @@ export type SelectionLayerProps = {
   guides?: Guides;
   /** Locked layers (and everything inside them) can't be picked on the canvas. */
   locked?: ReadonlySet<string>;
-  /** Layers the agent is working on (P7-4), outlined in violet on every breakpoint. */
-  highlight?: readonly string[];
   /** Comment pins on this page (P8-1), and placing a new one. */
   comments?: CanvasComments;
   /** Dropping an asset or image files on the canvas (P4B-3); absent where it isn't allowed. */
@@ -438,18 +436,6 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const resizing = session?.kind === "resize" ? session : null;
   const dragging = session?.kind === "drag" ? session : null;
 
-  for (const id of props.highlight ?? []) {
-    for (const f of frames) {
-      const b = boxesOf(f.breakpoint).get(id);
-      if (b)
-        outline(
-          `agent-${f.breakpoint}-${id}`,
-          toScreen(f.breakpoint, b),
-          "outline-2 outline-dashed outline-violet-500 transition-[outline-color] duration-200",
-          "agent-highlight",
-        );
-    }
-  }
   if (hover && !selection.includes(hover.id) && !session) {
     const b = boxesOf(hover.bp).get(hover.id);
     if (b) outline("hover", toScreen(hover.bp, b), "outline outline-1 outline-[#0d99ff]");

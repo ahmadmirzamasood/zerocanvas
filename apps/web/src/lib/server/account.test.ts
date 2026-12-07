@@ -66,7 +66,6 @@ function deps(over: Partial<Deps> = {}) {
       purge: async (id) => void calls.push(`room:${id}`),
       document: async (p) => ({ id: p.id, pages: [] }) as never,
     },
-    sessions: { purge: async (name) => void calls.push(`session:${name}`) },
     revokeMcp: async (ws) => void calls.push(`mcp:${ws}`),
     queue: async (job: JobMessage) => void calls.push(`queue:${job.type}:${job.workspaceId}`),
     log: (_m, data) => void logs.push(data),
@@ -120,7 +119,7 @@ describe("deleteAccount (T12)", () => {
     expect(calls).toEqual([]);
   });
 
-  it("revokes, deletes the rows, then purges rooms, sessions and files; logs no personal data", async () => {
+  it("revokes, deletes the rows, then purges rooms and files; logs no personal data", async () => {
     const { ctx, project } = await account("leaver");
     const ws = ctx.workspace.id;
     const { d, calls, logs } = deps();
@@ -133,7 +132,6 @@ describe("deleteAccount (T12)", () => {
       `mcp:${ws}`,
       "kv:site:site-leaver",
       `room:${project.id}`,
-      `session:${project.id}:leaver`,
       `queue:purge:${ws}`,
     ]);
     expect((await userRow("leaver"))?.n).toBe(0);

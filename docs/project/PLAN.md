@@ -61,7 +61,7 @@
 
 ### P7 Agent, Skills, MCP
 - **Goal:** agents design and code through the same ops, within plan limits.
-- **Deliverables:** `packages/agent-tools` schemas; AgentSession DO (Anthropic SDK, streaming, stop, per-turn transaction and "undo turn", budgets, credit metering, BYO key for Pro); Agent tab UI; Skills (built-in packs, picker, user skills for Pro); Browser Rendering screenshot tool; MCP Worker with OAuth + metering + rate limits; eval harness (≥ 30 tasks).
+- **Deliverables:** `packages/agent-tools` schemas; ~~AgentSession DO and Agent chat UI~~ (removed 2026-12-07: no built-in agent; the Agents tab explains how to connect an MCP client); Skills (built-in packs, picker, user skills for Pro); Browser Rendering screenshot tool; MCP Worker with OAuth + metering + rate limits; eval harness (≥ 30 tasks).
 - **Exit:** eval pass rate ≥ 80%; external Claude Code completes ≥ 70% via MCP; T8 and T9 green.
 
 ### P8 Collaboration and history
@@ -89,6 +89,6 @@ Teams/roles and live multiplayer cursors; component variants; variable modes (da
 | Canvas ≠ generated site | Renderer uses the compiler's CSS; screenshot parity test in CI |
 | Cloudflare platform limits (Worker size, DO memory, Containers availability, Browser Rendering quotas) | Size budgets; snapshot compaction; quotas per plan; keep platform code behind adapters so hosting can change |
 | Desktop-first output vs Tailwind's mobile-first defaults | Custom `tablet`/`mobile` variants declared in generated CSS; documented in generated README |
-| Agent cost vs pricing | Credit sizing in `docs/product/BILLING.md`; BYO key for Pro; monitor cost per credit in beta |
+| Agent cost vs pricing | No built-in agent (2026-12-07): ZeroCanvas pays for no model tokens; MCP calls are capped per week (`docs/product/BILLING.md` §3) |
 | Abuse of free builds and temp links | Quotas, Turnstile, email verification, takedown switch, phishing scan |
 | AGPL contamination | Clean-room rule; no Doop repo in agent context |

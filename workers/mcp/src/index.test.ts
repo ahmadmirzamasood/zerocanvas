@@ -40,7 +40,7 @@ describe("MCP metering", () => {
     ).toBe(true);
   });
 
-  it("counts screenshots as 5 calls on Free and 2 on Pro, and stops at the monthly quota", async () => {
+  it("counts screenshots as 5 calls on Free and 2 on Pro, and stops at the weekly quota", async () => {
     const s = store();
     const now = new Date("2026-11-29T10:15:00Z");
     expect(await meterMcpCall(s, { plan: "free", clientId: "a", tool: "screenshot", now })).toEqual(
@@ -50,34 +50,27 @@ describe("MCP metering", () => {
       ok: true,
       cost: 2,
     });
-    s.rows.set("2026-11|mcp_calls", 499);
+    // 2026-11-29 is a Sunday: its usage week started on Monday 2026-11-23.
+    s.rows.set("2026-11-23|mcp_calls", 149);
     expect(
       (await meterMcpCall(s, { plan: "free", clientId: "c", tool: "get_project", now })).ok,
     ).toBe(true);
     const out = await meterMcpCall(s, { plan: "free", clientId: "c", tool: "get_project", now });
-    expect(out).toMatchObject({ ok: false, message: expect.stringContaining("500 MCP calls") });
+    expect(out).toMatchObject({ ok: false, message: expect.stringContaining("150 MCP calls") });
+    expect(out).toMatchObject({ message: expect.stringContaining("Monday") });
   });
 
-  it("uses this month's top-ups once the plan's quota is used up", async () => {
+  it("starts a new quota on Monday", async () => {
     const s = store();
-    const now = new Date("2026-12-05T10:15:00Z");
-    const topups = {
-      calls: 0,
-      async topupTotal(period: string, metric: string) {
-        this.calls++;
-        return period === "2026-12" && metric === "mcp_calls" ? 10_000 : 0;
-      },
-    };
-    const call = (clientId: string) =>
-      meterMcpCall(s, { plan: "pro", clientId, tool: "get_project", now, topups });
-    expect((await call("a")).ok).toBe(true);
-    expect(topups.calls).toBe(0);
-    s.rows.set("2026-12|mcp_calls", 20_000);
-    expect((await call("b")).ok).toBe(true);
-    expect(s.rows.get("2026-12|mcp_calls")).toBe(20_001);
-    s.rows.set("2026-12|mcp_calls", 30_000);
-    const out = await call("c");
-    expect(out).toMatchObject({ ok: false, message: expect.stringContaining("30000 MCP calls") });
-    expect(out).toMatchObject({ message: expect.stringContaining("top-ups included") });
+    s.rows.set("2026-11-23|mcp_calls", 150);
+    const sunday = new Date("2026-11-29T23:59:00Z");
+    const monday = new Date("2026-11-30T00:00:00Z");
+    expect(
+      (await meterMcpCall(s, { plan: "free", clientId: "a", tool: "get_project", now: sunday })).ok,
+    ).toBe(false);
+    expect(
+      (await meterMcpCall(s, { plan: "free", clientId: "a", tool: "get_project", now: monday })).ok,
+    ).toBe(true);
+    expect(s.rows.get("2026-11-30|mcp_calls")).toBe(1);
   });
 });

@@ -123,10 +123,10 @@ describe("usage and audit", () => {
   it("increments counters per workspace", async () => {
     const ws = await workspacesRepo(t.db).ensurePersonal({ userId: "user-b", name: "B" });
     const repos = forWorkspace(t.db, ws.id);
-    expect(await repos.usage.get("2026-11", "agent_credits")).toBe(0);
-    expect(await repos.usage.increment("2026-11", "agent_credits", 3)).toBe(3);
-    expect(await repos.usage.increment("2026-11", "agent_credits")).toBe(4);
-    expect(await repos.usage.get("2026-11", "agent_credits")).toBe(4);
+    expect(await repos.usage.get("2026-11-23", "mcp_calls")).toBe(0);
+    expect(await repos.usage.increment("2026-11-23", "mcp_calls", 3)).toBe(3);
+    expect(await repos.usage.increment("2026-11-23", "mcp_calls")).toBe(4);
+    expect(await repos.usage.get("2026-11-23", "mcp_calls")).toBe(4);
   });
 
   it("records audit entries for the workspace", async () => {

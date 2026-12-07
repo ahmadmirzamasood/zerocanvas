@@ -21,7 +21,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { AgentPanel } from "./agent-panel.tsx";
 import { ASSET_DRAG_TYPE, dropInsertOps, FILE_DROP_SIZE, type InsertDrop } from "./asset-drop.ts";
 import { imageNodeFor } from "./assets.ts";
 import { AssetsPanel } from "./assets-panel.tsx";
@@ -53,7 +52,14 @@ import { CanvasPaint, Inspector } from "./inspector/inspector.tsx";
 import { LayersPanel, useLocks } from "./layers-panel.tsx";
 import { measureLayer } from "./measure-dom.ts";
 import { PagesPanel } from "./pages-panel.tsx";
-import { ComingSoon, LeftPanel, type LeftTab, RightPanel, type RightTab } from "./panels.tsx";
+import {
+  AgentsPanel,
+  ComingSoon,
+  LeftPanel,
+  type LeftTab,
+  RightPanel,
+  type RightTab,
+} from "./panels.tsx";
 import { PreviewOverlay } from "./preview.tsx";
 import { type CommentPin, SelectionLayer } from "./selection-layer.tsx";
 import { shareDoc } from "./share-doc.ts";
@@ -160,8 +166,6 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   );
   /** Selected layer ids; the last one is the focus (P4-6 adds pointer selection). */
   const [selection, setSelection] = useState<string[]>([]);
-  /** Layers the agent is touching in its current turn (canvas highlight). */
-  const [agentTouching, setAgentTouching] = useState<string[]>([]);
   /** Column guides per breakpoint: a design aid, not part of the site. */
   const [guides, setGuides] = useGuides(realDoc?.id);
   // Web fonts the design uses, loaded through the app's proxy so the canvas matches the site.
@@ -771,7 +775,6 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     apply={apply}
                     guides={guides}
                     locked={locks.locked}
-                    highlight={agentTouching}
                     imageDrop={
                       viewing || planLock
                         ? undefined
@@ -886,20 +889,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     />
                   </CanvasPaint.Provider>
                 ) : null,
-              agent:
-                host.agent && realDoc && page ? (
-                  <AgentPanel
-                    host={host.agent}
-                    doc={realDoc}
-                    pageId={page.id}
-                    selection={liveSelection}
-                    onTouching={setAgentTouching}
-                  />
-                ) : (
-                  <ComingSoon title="Agent">
-                    The design agent isn't set up on this server yet.
-                  </ComingSoon>
-                ),
+              agents: <AgentsPanel />,
               history: liveHost.history ? (
                 <HistoryPanel
                   revisions={history.revisions}
