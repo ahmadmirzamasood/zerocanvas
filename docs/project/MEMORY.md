@@ -67,6 +67,7 @@
 - **Credit:** unit of built-in agent usage (`docs/product/BILLING.md §3`). **MCP call:** one external tool call.
 
 ## Gotchas
+- 2026-12-07: A Vercel connectable-account integration that has not been submitted and approved is invisible: both `vercel.com/integrations/<slug>` and `/new` show a 404, even to the account that created it. Submitting needs public EULA, privacy and documentation URLs, so `/terms`, `/privacy` and `/docs/vercel` exist (P10-9). Until approval, Vercel publishing cannot be checked live; GitHub publishing can.
 - Next.js `output: 'export'` can't use server features; temp links for Next.js projects are static in v1.
 - Workers bundle size limits: keep compiler WASM < 2.5 MB gz.
 - Loro and the Rust model types must stay in parity with `packages/model`; CI parity test is mandatory.
