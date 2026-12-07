@@ -8,6 +8,7 @@
 - **Repo:** https://github.com/ahmadmirzamasood/zerocanvas (public, default branch `main`). Work on `zc/<task-id>-<slug>` branches and open PRs. `archive/v1-local-first/` is not in this repo.
 
 ## Decisions log
+- 2026-12-08: User content moves to `zerocanvas.site` (bought by the owner). The free Universal certificate covers only one wildcard level, so the owner chose: staging temporary links use `*.zerocanvas.site` now, and at production launch production takes it and staging moves to `*.staging.zerocanvas.site` (Advanced Certificate Manager, about $10/month) or turns links off. `scripts/lib/wrangler-config.test.ts` allows that one shared route, in one env at a time.
 | Date | Decision | Why | Alternatives |
 |---|---|---|---|
 | 2026-11-23 | Take **ideas only** from Doop (AGPL-3.0), never code or spec text | AGPL would force ZeroCanvas's source open | Commercial license from Doop's maintainer |

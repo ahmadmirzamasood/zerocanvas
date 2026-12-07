@@ -46,11 +46,19 @@
   "env": {
     "staging": {
       "name": "zerocanvas-sites-staging",
-      // No ZEROCANVAS_SITES_DOMAIN yet: temporary links need a wildcard on an owned domain.
+      // Until production launches, staging's temporary links use the free one-level wildcard
+      // certificate on zerocanvas.site. The wildcard route needs a proxied `*` DNS record;
+      // usercontent-staging (Preview, Embed) is a Custom Domain, which takes precedence.
       "vars": {
         "ZEROCANVAS_ENV": "staging",
-        "ZEROCANVAS_APP_ORIGIN": "https://staging.zerocanvas.app"
+        "ZEROCANVAS_APP_ORIGIN": "https://staging.zerocanvas.app",
+        "ZEROCANVAS_SITES_DOMAIN": "zerocanvas.site"
       },
+      "routes": [
+        { "pattern": "usercontent-staging.zerocanvas.site", "custom_domain": true },
+        { "pattern": "*.zerocanvas.site/*", "zone_name": "zerocanvas.site" }
+      ],
+      "workers_dev": true,
       // Password tries per link and visitor.
       "ratelimits": [
         {
