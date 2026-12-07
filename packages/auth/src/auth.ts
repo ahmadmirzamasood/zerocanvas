@@ -118,6 +118,9 @@ export function createAuth(options: CreateAuthOptions) {
                   github: {
                     clientId: env.GITHUB_CLIENT_ID,
                     clientSecret: env.GITHUB_CLIENT_SECRET,
+                    // Without it GitHub skips its screen for an app the user already approved,
+                    // so signing out of ZeroCanvas and back in never offers another account.
+                    prompt: "select_account" as const,
                   },
                 }
               : {}),

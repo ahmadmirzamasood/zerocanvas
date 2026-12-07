@@ -207,6 +207,42 @@ describe("OAuth (mock provider) and account linking", () => {
   });
 });
 
+describe("OAuth (real providers)", () => {
+  // Signing out of ZeroCanvas doesn't sign anyone out of Google or GitHub, and GitHub skips its
+  // own screen for an app the user already approved. Ask both for the account picker, so the next
+  // person at a shared computer isn't signed straight into the last person's account.
+  it("asks Google and GitHub to show the account picker every time", async () => {
+    const real = createAuth({
+      db: t.db,
+      env: parseAuthEnv({
+        ZEROCANVAS_ENV: "local",
+        BETTER_AUTH_URL: BASE,
+        BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+        GOOGLE_CLIENT_ID: "google-client",
+        GOOGLE_CLIENT_SECRET: "google-secret",
+        GITHUB_CLIENT_ID: "github-client",
+        GITHUB_CLIENT_SECRET: "github-secret",
+      }),
+      email: { send: async () => {} },
+    });
+    for (const provider of ["google", "github"] as const) {
+      const res = await real.handler(
+        new Request(`${BASE}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: {
+            origin: BASE,
+            "content-type": "application/json",
+            "x-forwarded-for": "10.9.9.9",
+          },
+          body: JSON.stringify({ provider, callbackURL: "/dashboard" }),
+        }),
+      );
+      const { url } = (await res.json()) as { url: string };
+      expect(new URL(url).searchParams.get("prompt"), provider).toBe("select_account");
+    }
+  });
+});
+
 describe("rate limits", () => {
   it("limits sign-up attempts per IP", async () => {
     const c = client();
