@@ -15,6 +15,8 @@ import {
   measureBetween,
   type Point,
   type Rect,
+  rectFromPoints,
+  rectsTouch,
 } from "@zerocanvas/layout";
 import type { BreakpointId, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
@@ -41,7 +43,16 @@ import {
   resizeEndOps,
   resizePreview,
 } from "./gestures.ts";
-import { type Boxes, clickTarget, drillTarget, hitPath } from "./hit.ts";
+import {
+  type Boxes,
+  clickTarget,
+  drillTarget,
+  hitPath,
+  marqueeBox,
+  marqueeHits,
+  marqueeSelection,
+  selectionLevel,
+} from "./hit.ts";
 import type { Guides } from "./inspector/inspector.tsx";
 import { parentMap } from "./tree.ts";
 
@@ -100,6 +111,21 @@ type Session =
       rect: Rect;
       guides: Guide[];
       frame: Rect;
+    }
+  | {
+      /** A press on the canvas or a frame's background: a click, or a drag-a-box (P4B-4). */
+      kind: "marquee";
+      /** World points (not frame-local): the box may start outside every frame. */
+      start: Point;
+      end: Point;
+      screenStart: Point;
+      moved: boolean;
+      /** The one frame the box is limited to: where it started, or the first it reaches. */
+      bp: BreakpointId | null;
+      /** Shift: add to the selection. */
+      additive: boolean;
+      /** The selection if this turns out to be a click. */
+      click: string[];
     };
 
 export type SelectionLayerProps = {
@@ -205,6 +231,29 @@ export function SelectionLayer(props: SelectionLayerProps) {
     return cut >= 0 ? path.slice(0, cut) : path;
   };
 
+  /** The marquee's frame-local box and the selection it makes, as it stands. */
+  const marqueeState = (s: Extract<Session, { kind: "marquee" }>) => {
+    const frame = s.bp ? frameRect(s.bp) : null;
+    const box = s.bp && frame ? marqueeBox(s.start, s.end, frame) : null;
+    const hits =
+      s.bp && box
+        ? marqueeHits(
+            {
+              doc,
+              parents,
+              pageRoot,
+              selection,
+              boxes: boxesOf(s.bp),
+              bp: s.bp,
+              locked: props.locked,
+            },
+            box,
+          )
+        : [];
+    return { box, selection: marqueeSelection(selection, hits, s.additive, pageRoot) };
+  };
+  const marqueeResult = (s: Extract<Session, { kind: "marquee" }>) => marqueeState(s).selection;
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || props.panning) return;
     const at = locate(e);
@@ -221,16 +270,38 @@ export function SelectionLayer(props: SelectionLayerProps) {
       props.comments.onPlace({ nodeId, breakpoint: at.bp, ...offset });
       return;
     }
-    if (!at.bp) {
-      props.onSelectionChange([]);
-      return;
-    }
+    const startMarquee = (bp: BreakpointId | null, click: string[]) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const w = screenToWorld(camera, at.screen);
+      setSession({
+        kind: "marquee",
+        start: w,
+        end: w,
+        screenStart: at.screen,
+        moved: false,
+        bp,
+        additive: e.shiftKey,
+        click,
+      });
+    };
+    if (!at.bp) return startMarquee(null, e.shiftKey ? selection : []);
     const path = pick(at.bp, at.local);
     const target = clickTarget(path, parents, selection.at(-1) ?? null, e.ctrlKey || e.metaKey);
     if (at.bp !== editing) props.onEditingChange(at.bp);
-    if (!target) {
-      props.onSelectionChange([]);
-      return;
+    // The page body, or the container of the selection: its background starts a marquee.
+    const level = selectionLevel(parents, pageRoot, selection);
+    if (!target || target === pageRoot || (target === level && selection.length > 0)) {
+      const toggled = target && selection.includes(target);
+      const click = !target
+        ? []
+        : e.shiftKey
+          ? toggled
+            ? selection.filter((s) => s !== target)
+            : [...selection, target]
+          : toggled
+            ? selection
+            : [target];
+      return startMarquee(at.bp, click);
     }
     if (e.shiftKey) {
       props.onSelectionChange(
@@ -259,6 +330,17 @@ export function SelectionLayer(props: SelectionLayerProps) {
       const path = pick(at.bp, at.local);
       const id = clickTarget(path, parents, selection.at(-1) ?? null, e.ctrlKey || e.metaKey);
       setHover(id ? { bp: at.bp, id } : null);
+      return;
+    }
+    if (session.kind === "marquee") {
+      const end = screenToWorld(camera, at.screen);
+      const moved =
+        session.moved ||
+        Math.hypot(at.screen.x - session.screenStart.x, at.screen.y - session.screenStart.y) >=
+          DRAG_START;
+      const box = rectFromPoints(session.start, end);
+      const bp = session.bp ?? frames.find((f) => rectsTouch(f.rect, box))?.breakpoint ?? null;
+      setSession({ ...session, end, moved, bp });
       return;
     }
     if (session.kind === "press") {
@@ -303,6 +385,11 @@ export function SelectionLayer(props: SelectionLayerProps) {
     const s = session;
     setSession(null);
     if (!s || s.kind === "press") return;
+    if (s.kind === "marquee") {
+      if (!s.moved) return props.onSelectionChange(s.click);
+      if (s.bp && s.bp !== editing) props.onEditingChange(s.bp);
+      return props.onSelectionChange(marqueeResult(s));
+    }
     // One gesture, one transaction.
     const ops = s.kind === "drag" ? dragOps(s.ctx, s.preview) : resizeEndOps(s.ctx, s.rect);
     if (ops.length) props.apply(ops);
@@ -435,12 +522,16 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const editingBoxes = boxesOf(editing);
   const resizing = session?.kind === "resize" ? session : null;
   const dragging = session?.kind === "drag" ? session : null;
+  const marquee = session?.kind === "marquee" && session.moved ? session : null;
+  // While a box is drawn, the outlines show the selection it will make.
+  const marqueeNow = marquee ? marqueeState(marquee) : null;
+  const shown = marqueeNow?.selection ?? selection;
 
   if (hover && !selection.includes(hover.id) && !session) {
     const b = boxesOf(hover.bp).get(hover.id);
     if (b) outline("hover", toScreen(hover.bp, b), "outline outline-1 outline-[#0d99ff]");
   }
-  for (const id of selection) {
+  for (const id of shown) {
     for (const f of frames) {
       const b = boxesOf(f.breakpoint).get(id);
       if (!b) continue;
@@ -457,7 +548,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const single = selection.length === 1 && selection[0] !== pageRoot ? selection[0] : null;
   const singleBox = single ? (resizing?.rect ?? editingBoxes.get(single)) : undefined;
   const singleScreen = singleBox ? toScreen(editing, singleBox) : null;
-  if (singleScreen && !dragging) {
+  if (singleScreen && !dragging && !marquee) {
     for (const h of HANDLES) {
       const x =
         singleScreen.x +
@@ -515,6 +606,18 @@ export function SelectionLayer(props: SelectionLayerProps) {
           }}
         />,
       );
+  }
+
+  if (marquee) {
+    const box = marqueeNow?.box;
+    outline(
+      "marquee",
+      marquee.bp && box
+        ? toScreen(marquee.bp, box)
+        : worldRectToScreen(camera, rectFromPoints(marquee.start, marquee.end)),
+      "rounded-[1px] border border-[#0d99ff] bg-[#0d99ff]/10",
+      "marquee",
+    );
   }
 
   if (dragging) {

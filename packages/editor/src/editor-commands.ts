@@ -22,6 +22,7 @@ import {
 import type { CanvasApi } from "./canvas.tsx";
 import type { Command } from "./commands.ts";
 import { deleteOps, duplicateOps, isAbsolute, reorderOps } from "./gestures.ts";
+import { selectAllTargets } from "./hit.ts";
 import { INSERT_LABEL, INSERT_SHORTCUT, INSERT_TOOLS, type InsertTool } from "./insert.ts";
 import { BREAKPOINT_LABEL } from "./labels.ts";
 import { addPageOps } from "./pages.ts";
@@ -61,6 +62,8 @@ export type CommandContext = {
   comments?: { placing: boolean; setPlacing: (on: boolean) => void };
   /** Copy, cut and paste (P4B-1); the shortcuts reach them through clipboard events. */
   clipboard?: { copy: () => void; cut: () => void; paste: () => void };
+  /** Layers locked on the canvas; Select all skips them (P4B-4). */
+  locked?: ReadonlySet<string>;
 };
 
 /** Align shortcuts (P4B-2): A/D left and right, H/V centres, W/S top and bottom. */
@@ -99,6 +102,18 @@ export function editorCommands(ctx: CommandContext): Command[] {
     const r = groupIntoStackOps(doc, selection, ctx.editing, ctx.measure, newId);
     if (r && !ctx.apply(r.ops)) ctx.setSelection([r.stackId]);
   };
+
+  const selectAll = () =>
+    doc && ctx.pageRoot
+      ? selectAllTargets({
+          doc,
+          parents,
+          pageRoot: ctx.pageRoot,
+          selection,
+          bp: ctx.editing,
+          locked: ctx.locked,
+        })
+      : [];
 
   const commands: Command[] = [
     // Before "Select parent", which also uses Escape: leaving comment mode comes first.
@@ -209,6 +224,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
         return Boolean(id && doc && childrenOf(doc.nodes[id] as Node).length);
       },
       run: () => ctx.setSelection([...childrenOf(doc?.nodes[single() as string] as Node)]),
+    },
+    {
+      id: "select-all",
+      title: "Select all",
+      group: "Select",
+      shortcuts: ["Mod+A"],
+      enabled: () => selectAll().length > 0,
+      run: () => ctx.setSelection(selectAll()),
     },
     {
       id: "select-none",
