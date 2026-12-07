@@ -66,6 +66,10 @@ The app domain is `zerocanvas.app` (bought 2026-12-07 and moved to Cloudflare's 
 | mcp | `mcp-staging.zerocanvas.app` | `mcp.zerocanvas.app` |
 | realtime | `realtime-staging.zerocanvas.app` | `realtime.zerocanvas.app` |
 | agent | `agent-staging.zerocanvas.app` | `agent.zerocanvas.app` |
+| sites (Preview, Embed) | `usercontent-staging.zerocanvas.site` | `usercontent.zerocanvas.site` (not set yet) |
+| sites (temporary links) | `*.zerocanvas.site` (route) | not set yet |
+
+**User content (`zerocanvas.site`).** Bought 2026-12-08; it must be a zone on the same Cloudflare account before the change that uses it deploys. Cloudflare's free Universal certificate covers `zerocanvas.site` and one level of wildcard, `*.zerocanvas.site`, and nothing deeper. So staging's temporary links use `*.zerocanvas.site` until production launches (owner decision, 2026-12-08). Then production takes that wildcard, and staging's links move to `*.staging.zerocanvas.site` (needs Advanced Certificate Manager) or are switched off. The wildcard is a plain route, not a Custom Domain, so add its DNS record by hand: in the `zerocanvas.site` zone, **AAAA**, name `*`, `100::`, **Proxied**. `usercontent-staging` is a Custom Domain, which wins over the route. The config test allows `*.zerocanvas.site/*` as staging's one shared route, on the sites worker only and in one env at a time.
 
 Setting `routes` makes wrangler turn the `workers.dev` URL off unless `workers_dev` is set. Staging sets `"workers_dev": true` so its old URLs keep working; production sets `false`. `scripts/lib/wrangler-config.test.ts` checks that every env with routes sets it, that staging routes are staging hosts, and that no routes sit at the top level (envs inherit them).
 

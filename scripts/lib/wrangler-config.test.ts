@@ -108,8 +108,39 @@ describe.each(CONFIGS)("%s/wrangler.jsonc", (dir) => {
 
   it.each(ENVS)("claims only %s hostnames", (env) => {
     for (const { pattern } of config.env[env]?.routes ?? []) {
+      if (env === "staging" && pattern === SHARED_SITES_ROUTE) continue;
       if (env === "staging") expect(pattern).toMatch(/(^|[.-])staging[.-]/);
       else expect(pattern).not.toMatch(/staging/);
+    }
+  });
+});
+
+/**
+ * Cloudflare's free certificate covers one level of wildcard, so until production launches,
+ * staging's temporary links use `*.zerocanvas.site` (owner decision, 2026-12-08). Only the
+ * sites worker may claim it, and never staging and production at once.
+ */
+const SHARED_SITES_ROUTE = "*.zerocanvas.site/*";
+
+describe("the shared temporary-link wildcard", () => {
+  const claims = CONFIGS.flatMap((dir) =>
+    ENVS.flatMap((env) =>
+      (readConfig(dir).env[env]?.routes ?? [])
+        .filter((r) => r.pattern === SHARED_SITES_ROUTE)
+        .map(() => `${dir}:${env}`),
+    ),
+  );
+
+  it("is claimed by one sites worker env at most", () => {
+    expect(claims.length).toBeLessThanOrEqual(1);
+    for (const claim of claims) expect(claim).toMatch(/^workers\/sites:/);
+  });
+
+  it("matches the sites domain that env serves links on", () => {
+    const sites = readConfig("workers/sites");
+    for (const claim of claims) {
+      const env = claim.split(":")[1] as (typeof ENVS)[number];
+      expect(sites.env[env]?.vars?.ZEROCANVAS_SITES_DOMAIN).toBe("zerocanvas.site");
     }
   });
 });

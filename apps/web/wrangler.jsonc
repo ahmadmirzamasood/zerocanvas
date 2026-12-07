@@ -86,9 +86,11 @@
         "ZEROCANVAS_REALTIME_URL": "wss://realtime-staging.zerocanvas.app",
         "ZEROCANVAS_AGENT_URL": "wss://agent-staging.zerocanvas.app",
         "ZEROCANVAS_MCP_URL": "https://mcp-staging.zerocanvas.app",
-        // User content must be on another registrable domain than the app. Until one is bought,
-        // the sites worker stays on workers.dev (a public suffix, so a different site).
-        "ZEROCANVAS_USERCONTENT_URL": "https://zerocanvas-sites-staging.truframe-app.workers.dev",
+        // User content is on another registrable domain than the app (zerocanvas.site).
+        "ZEROCANVAS_USERCONTENT_URL": "https://usercontent-staging.zerocanvas.site",
+        // Temporary links: `*` is the link's host. Staging uses the one-level wildcard until
+        // production launches (docs/runbooks/cloudflare-setup.md, "Custom domains").
+        "ZEROCANVAS_SITES_URL": "https://*.zerocanvas.site",
         // Published in /.well-known/security.txt. Cloudflare Email Routing forwards it to the
         // owner's inbox (docs/runbooks/cloudflare-setup.md, "Mail").
         "ZEROCANVAS_SECURITY_CONTACT": "mailto:security@zerocanvas.app"
