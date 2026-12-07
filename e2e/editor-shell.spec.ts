@@ -37,9 +37,12 @@ test("editor shell shows the top bar and both panels", async ({ page, context })
   }
   await expect(left.getByRole("tab", { name: "Layers" })).toHaveAttribute("aria-selected", "true");
 
-  // Right tabs: Inspect, Agent, History, Comments.
+  // Right tabs: Inspect, Agents, History, Comments.
   const right = page.getByRole("tablist", { name: "Right panel tabs" });
-  await expect(right.getByRole("tab")).toHaveText(["Inspect", "Agent", "History", "Comments"]);
+  await expect(right.getByRole("tab")).toHaveText(["Inspect", "Agents", "History", "Comments"]);
+  // No built-in chat: the Agents tab says how to connect your own agent over MCP.
+  await right.getByRole("tab", { name: "Agents" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Agents" })).toContainText("Use your own agent");
   await right.getByRole("tab", { name: "History" }).click();
   await expect(page.getByRole("tabpanel", { name: "History" })).toBeVisible();
 
