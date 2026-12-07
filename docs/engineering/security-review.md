@@ -99,6 +99,6 @@ Evidence: `workers/mcp/src/mcp.integration.test.ts` ("lists and revokes connecti
 
 ## Blocked (owner)
 
-- **Security contact:** set `ZEROCANVAS_SECURITY_CONTACT` (a `mailto:` or `https:` URI) on staging and production once the mailbox exists. Until then, `security.txt` points to the `/security` policy page.
+- **Security contact:** done 2026-12-07. `ZEROCANVAS_SECURITY_CONTACT` is `mailto:security@zerocanvas.app` in the staging and production web configs, and Cloudflare Email Routing forwards that address to the owner. Without the setting, `security.txt` falls back to the `/security` policy page.
 - **Production headers:** check them on the deployed app once it exists, for example with `curl -I https://app.zerocanvas.app/sign-in` and an outside header scanner. Cloudflare isn't connected, so they're checked only under `next dev`.
 - **Usercontent domain:** uploaded files move to the usercontent domain when it is set up (already noted in P5-4).

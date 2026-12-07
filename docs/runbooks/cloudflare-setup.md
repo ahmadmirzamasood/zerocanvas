@@ -86,7 +86,7 @@ The env vars that name these hosts are already set in the configs: `BETTER_AUTH_
 
 Better Auth trusts only `BETTER_AUTH_URL`, so after the move, sign-in through the old `zerocanvas-web-staging.*.workers.dev` URL fails. Its `/api/health` still answers.
 
-Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. This was done on 2026-12-07 and the domain is verified. Staging sends from `noreply@mail.zerocanvas.app` (`EMAIL_FROM` in the web and jobs configs). `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
+Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. This was done on 2026-12-07 and the domain is verified. Staging sends from `noreply@mail.zerocanvas.app` (`EMAIL_FROM` in the web and jobs configs). `security@` and `abuse@zerocanvas.app` exist as of 2026-12-07: Cloudflare Email Routing forwards them to the owner's inbox. To enable it, the registrar's default Hostinger MX and SPF records had to be deleted first, because Email Routing refuses to activate alongside another provider's MX records. Resend's records on `mail.` and `send.mail.` are separate and stay. Both the staging and production web configs publish `mailto:security@zerocanvas.app` as `ZEROCANVAS_SECURITY_CONTACT` in `security.txt`. A real mailbox on the apex later (to send as `info@`, for example) would replace Email Routing, and `security@` and `abuse@` would become aliases there.
 
 User content is **not** on this domain. It needs a second registrable domain (`zerocanvas.site` is assumed and not bought yet), see step 6 above.
 
