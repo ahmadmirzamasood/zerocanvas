@@ -15,6 +15,17 @@ export default function HomePage() {
           <a href="/status">Check platform status</a>
         </Button>
       </div>
+      <nav aria-label="Legal" className="flex gap-4 text-sm text-muted-foreground">
+        <a className="hover:underline" href="/terms">
+          Terms
+        </a>
+        <a className="hover:underline" href="/privacy">
+          Privacy
+        </a>
+        <a className="hover:underline" href="/security">
+          Security
+        </a>
+      </nav>
     </main>
   );
 }
