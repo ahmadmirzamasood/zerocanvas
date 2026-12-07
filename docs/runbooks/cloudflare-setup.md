@@ -75,11 +75,18 @@ The env vars that name these hosts are already set in the configs: `BETTER_AUTH_
 1. The Google OAuth client: redirect URI `https://staging.zerocanvas.app/api/auth/callback/google` (`docs/runbooks/auth-setup.md`).
 2. The GitHub OAuth app: callback URL `https://staging.zerocanvas.app/api/auth/callback/github`. A GitHub OAuth app has one callback URL, so this replaces the `workers.dev` one.
 3. The Turnstile widget: hostname `staging.zerocanvas.app`.
-4. Leave the GitHub variable `STAGING_URL` unset for now. It would make CI run the local e2e suite against staging after `pnpm deploy:staging`, and that suite isn't staging-safe (see P1-2 in `docs/project/TASKS.md`). When a staging-safe smoke check exists, set it to `https://staging.zerocanvas.app`, the `BETTER_AUTH_URL` host, because sign-in only works there.
+4. The GitHub App for repo pushes, which is separate from the sign-in OAuth app (`docs/runbooks/github-app-setup.md`):
+   - Callback URL: `https://staging.zerocanvas.app/api/integrations/github/callback`
+   - Setup URL: `https://staging.zerocanvas.app/api/integrations/github/connect`
+
+   The app builds both from `BETTER_AUTH_URL`, so connecting GitHub fails until they match.
+5. The Vercel integration's Redirect URL: `https://staging.zerocanvas.app/api/integrations/vercel/callback` (`docs/runbooks/vercel-setup.md`). It is also built from `BETTER_AUTH_URL`.
+6. The Polar webhook URL: `https://staging.zerocanvas.app/api/billing/webhooks/polar` (`docs/runbooks/billing-setup.md`). The old `workers.dev` host still receives it while staging keeps `workers_dev`, but don't rely on that.
+7. Leave the GitHub variable `STAGING_URL` unset for now. It would make CI run the local e2e suite against staging after `pnpm deploy:staging`, and that suite isn't staging-safe (see P1-2 in `docs/project/TASKS.md`). When a staging-safe smoke check exists, set it to `https://staging.zerocanvas.app`, the `BETTER_AUTH_URL` host, because sign-in only works there.
 
 Better Auth trusts only `BETTER_AUTH_URL`, so after the move, sign-in through the old `zerocanvas-web-staging.*.workers.dev` URL fails. Its `/api/health` still answers.
 
-Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
+Mail: add the Resend DNS records for `mail.zerocanvas.app` in the zone. This was done on 2026-12-07 and the domain is verified. Staging sends from `noreply@mail.zerocanvas.app` (`EMAIL_FROM` in the web and jobs configs). `security@` and `abuse@zerocanvas.app` must exist before launch (Cloudflare Email Routing can forward them to you).
 
 User content is **not** on this domain. It needs a second registrable domain (`zerocanvas.site` is assumed and not bought yet), see step 6 above.
 

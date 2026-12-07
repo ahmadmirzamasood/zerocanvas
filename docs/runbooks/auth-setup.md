@@ -60,7 +60,7 @@ pnpm --filter @zerocanvas/web exec wrangler d1 migrations apply DB --remote --en
 - "Continue with Google" and "Continue with GitHub" each land on `/dashboard`.
 - Sign in with Google using the same email as the password account: you get the same account, not a new one.
 - Sign up with email + password using an address that already has an account. The form answers exactly as for a new address, and that inbox gets "You already have a ZeroCanvas account" with a link to `/sign-in`, never a verification link.
-- With Resend's shared test sender (`onboarding@resend.dev`), only the Resend account's own address receives email. If an email doesn't arrive, look in Resend → Logs for a 403.
+- Staging sends from `noreply@mail.zerocanvas.app`. An environment still on Resend's shared test sender (`onboarding@resend.dev`) only delivers to the Resend account's own address. If an email doesn't arrive, look in Resend → Logs for a 403.
 
 ## Local development
 `apps/web/.dev.vars.example` (copied to `.dev.vars`) is ready to use:

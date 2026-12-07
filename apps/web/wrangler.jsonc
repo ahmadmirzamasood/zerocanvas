@@ -85,9 +85,9 @@
       "vars": {
         "ZEROCANVAS_ENV": "staging",
         "BETTER_AUTH_URL": "https://staging.zerocanvas.app",
-        // Resend's shared test sender until staging has its own domain: it delivers only to the
-        // Resend account owner's address (docs/runbooks/auth-setup.md §4).
-        "EMAIL_FROM": "ZeroCanvas <onboarding@resend.dev>",
+        // mail.zerocanvas.app is verified in Resend (docs/runbooks/auth-setup.md §4), so this
+        // reaches any address. Resend's shared test sender only reached the account owner.
+        "EMAIL_FROM": "ZeroCanvas <noreply@mail.zerocanvas.app>",
         "ZEROCANVAS_REALTIME_URL": "wss://realtime-staging.zerocanvas.app",
         "ZEROCANVAS_AGENT_URL": "wss://agent-staging.zerocanvas.app",
         "ZEROCANVAS_MCP_URL": "https://mcp-staging.zerocanvas.app",

@@ -85,8 +85,11 @@
   "env": {
     "staging": {
       "name": "zerocanvas-jobs-staging",
+      // Spend alerts send from here (docs/runbooks/backups-and-monitoring.md). They also need the
+      // RESEND_API_KEY and ZEROCANVAS_ALERT_EMAIL secrets; without them the alert is only logged.
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "EMAIL_FROM": "ZeroCanvas <noreply@mail.zerocanvas.app>"
       },
       "triggers": {
         "crons": ["17 3 * * *"]
