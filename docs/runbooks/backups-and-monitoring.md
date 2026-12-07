@@ -1,6 +1,6 @@
 # Backups, restore, spend alerts and status
 
-Owner runbook (P10-7). Everything below needs the Cloudflare account, which isn't connected yet: each live step is **blocked** until the owner runs it. Only the local restore drill has been run (see "Drill log").
+Owner runbook (P10-7). The staging Time Travel drill and the staging uptime monitor were done on 2026-12-08 (see "Drill log"). Still to do on the live account: the weekly R2 copy and the provider alerts below.
 
 ## What holds data, and how it's backed up
 
@@ -74,14 +74,14 @@ node scripts/backup-drill.ts
 
 The drill exports the local D1 database, restores it into an empty database in a temporary folder, and checks that every table has the same row count. `wrangler d1 export` writes each CREATE TABLE next to its rows, so a plain re-import fails with "no such table". The script moves every CREATE TABLE ahead of the rows first. Use the same approach to import any production export by hand.
 
-In staging (**blocked**: needs the account), run the drill for real. Note the time, create a test project, restore D1 to the noted time with Time Travel, check that the project is gone, then restore the printed bookmark and check that it's back. Record each run below.
+In staging, run the drill for real. Save the current bookmark (`wrangler d1 time-travel info DB --env staging --json`), create a test project (or a throwaway marker table), restore D1 to the noted time with Time Travel, check that the project is gone, then restore the printed bookmark and check that it's back. Record each run below.
 
 ### Drill log
 
 | Date | Where | Result |
 | --- | --- | --- |
 | 2026-12-05 | Local (Miniflare), `node scripts/backup-drill.ts` | 22 tables, 4,923 rows, every count matched; 1.6 MB export; 55 s |
-| — | Staging, Time Travel restore and undo | Blocked: Cloudflare account not connected |
+| 2026-12-08 | Staging D1, Time Travel restore and undo (`wrangler d1 time-travel`) | Saved bookmark B0, created a `drill_marker` table, saved B1. Restore to B0: 6 s, marker gone, users/projects/subscriptions unchanged (4/2/2). Restore to B1: 5 s, marker back, counts unchanged. Dropped the marker; `/api/status` all up |
 
 ## Spend alerts
 
@@ -108,7 +108,7 @@ The cost estimate uses rough unit costs in `workers/jobs/src/spend.ts` (`DEFAULT
 - `/api/status` gives the same report as JSON. It answers 200 when nothing is down and 503 otherwise, with no error details.
 - Each check times out after 2 seconds. Worker checks call `<worker>/health` using the `ZEROCANVAS_*_URL` vars of the web app.
 
-The page can't report its own outage. Add an outside monitor (**blocked**: owner's account), such as Better Stack, UptimeRobot, or Cloudflare Health Checks on a Pro zone:
+The page can't report its own outage. Add an outside monitor, such as Better Stack, UptimeRobot, or Cloudflare Health Checks on a Pro zone:
 
-- Check `https://<app>/api/status` every minute and alert on anything other than 200.
+- Check `https://<app>/api/status` every minute and alert on anything other than 200. Staging: an UptimeRobot monitor (free plan, every 5 minutes) watches `https://staging.zerocanvas.app/api/status` since 2026-12-08.
 - Check `https://<app>/` as well, so a broken status route doesn't hide an outage.
