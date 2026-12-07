@@ -77,7 +77,7 @@ async function seed(userId: string, email: string): Promise<string> {
   });
   await r.skills.createWithinLimit({ name: "S", description: "", body: "b", createdBy: userId }, 5);
   await r.integrations.put("github", { encryptedToken: "sealed" });
-  await r.usage.increment("2026-12", "agent_credits");
+  await r.usage.increment("2026-12-07", "mcp_calls");
   await r.audit.record({ actorUserId: userId, action: "x", targetType: "project", targetId: p.id });
   const build = await r.builds.create(
     { projectId: p.id, revisionId: rev?.id ?? "", createdBy: userId },
@@ -119,17 +119,10 @@ async function seed(userId: string, email: string): Promise<string> {
     },
     resolve,
   );
-  await r.billing.grantTopup({
-    orderId: `o-${userId}`,
-    metric: "agent_credits",
-    amount: 5,
-    period: "2026-12",
-  });
   await r.billing.startTrial(
     { emailHash: `h-${userId}`, userId, startedAt: new Date(), endsAt: new Date(now + 1e6) },
     resolve,
   );
-  await r.agentRuns.acquire(`run-${userId}`, 3);
   await t.d1
     .prepare(
       "insert into webhook_events (id, provider, type, workspace_id, outcome, received_at) values (?, 'polar', 't', ?, 'applied', ?)",

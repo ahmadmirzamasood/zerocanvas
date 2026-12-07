@@ -45,11 +45,6 @@
       "name": "path-scurry",
       "license": "BlueOak-1.0.0",
       "reason": "APPROVED by owner 2026-11-24. Permissive Blue Oak license; transitive build tooling."
-    },
-    {
-      "name": "fast-sha256",
-      "license": "Unlicense",
-      "reason": "PENDING owner approval (asked in the P7-2 PR, 2026-11-28). Public-domain dedication (permissive, like CC0/0BSD). Transitive: @anthropic-ai/sdk 1.14.0 -> standardwebhooks -> fast-sha256 (webhook signature helper the agent never calls). Default if declined: drop the SDK for raw fetch to the Messages API."
     }
   ]
 }

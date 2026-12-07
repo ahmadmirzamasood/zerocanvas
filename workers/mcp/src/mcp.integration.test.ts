@@ -8,6 +8,7 @@
  * can't write; the per-minute rate limit and the monthly quota hold; every write is audited.
  */
 import { join } from "node:path";
+import { usagePeriod } from "@zerocanvas/billing";
 import { createDb, type D1Binding, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import { insertTestUser } from "@zerocanvas/db/testing";
 import type { ProjectDocument } from "@zerocanvas/model";
@@ -296,6 +297,62 @@ describe("MCP server (T9)", () => {
     });
   });
 
+  it("offers built-in skills on every plan and the workspace's own skills on Pro only (P7-8)", async () => {
+    const setPlan = (planId: "free" | "pro") =>
+      env.DB.prepare("update workspaces set plan_id = ?, plan_expires_at = null where id = ?")
+        .bind(planId, ids.wsA)
+        .run();
+    // Pro first: a second client is allowed, so Alice's first client keeps its minute budget.
+    await setPlan("pro");
+    const skill = await forWorkspace(db, ids.wsA).skills.createWithinLimit(
+      {
+        name: "Our voice",
+        description: "Short, warm copy",
+        body: "Write like us.",
+        createdBy: "alice",
+      },
+      50,
+    );
+    if (!("id" in skill)) throw new Error("skill not created");
+    const grants = async (action: "list" | "revoke", grantId = "") => {
+      const signed =
+        action === "list"
+          ? await signMcpConnectionsRequest({ action, sub: "alice", ws: ids.wsA }, SECRET)
+          : await signMcpConnectionsRequest({ action, sub: "alice", ws: ids.wsA, grantId }, SECRET);
+      const res = await server.fetch(`${MCP}/connections`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${signed}` },
+      });
+      return action === "list"
+        ? ((await res.json()) as { connections: McpConnection[] }).connections.map((c) => c.id)
+        : [];
+    };
+    const before = await grants("list");
+    const token = await connect(
+      { user: "alice", ws: ids.wsA, projects: [ids.x], scopes: ["read"] },
+      await register(),
+    );
+    const listed = await call(token, "list_skills", {});
+    expect(listed.text).toContain("[landing-page]");
+    expect(listed.text).toContain(`[user:${skill.id}] Our voice`);
+    const own = await call(token, "get_skill", { skillId: `user:${skill.id}` });
+    expect(own).toMatchObject({ isError: false });
+    expect(own.text).toContain("Write like us.");
+
+    // After a downgrade the workspace's skills are hidden and refused; built-in packs still load.
+    await setPlan("free");
+    expect((await call(token, "list_skills", {})).text).not.toContain(`user:${skill.id}`);
+    const refused = await call(token, "get_skill", { skillId: `user:${skill.id}` });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.text).toContain("need Pro");
+    const pack = await call(token, "get_skill", { skillId: "landing-page" });
+    expect(pack).toMatchObject({ isError: false });
+    expect(pack.text).toContain('source="built-in"');
+
+    // Disconnect this client again: later tests expect Alice's one client on Free.
+    for (const id of await grants("list")) if (!before.includes(id)) await grants("revoke", id);
+  }, 60_000);
+
   it("keeps read-only connections read-only", async () => {
     const reader = await connect(
       { user: "alice", ws: ids.wsA, projects: [ids.x], scopes: ["read"] },
@@ -307,28 +364,29 @@ describe("MCP server (T9)", () => {
     expect(out.text).toContain("read-only");
   });
 
-  it("enforces the per-minute rate limit and the monthly quota", async () => {
+  it("enforces the per-minute rate limit and the weekly quota", async () => {
     const bobClient = await register();
     const token = await connect(
       { user: "bob", ws: ids.wsB, projects: [ids.z], scopes: ["read"] },
       bobClient,
     );
     let blocked = "";
-    for (let i = 0; i < 25 && !blocked; i++) {
+    // The window is the calendar minute: 45 calls can straddle at most one boundary, so one
+    // minute still sees more than 20 even when the suite runs slowly.
+    for (let i = 0; i < 45 && !blocked; i++) {
       const out = await call(token, "get_project", { projectId: ids.z });
       if (out.isError) blocked = out.text;
     }
     expect(blocked).toContain("20 calls a minute");
-    // The monthly quota is per workspace: fill Alice's (her client is under its minute limit).
-    const month = new Date().toISOString().slice(0, 7);
-    await forWorkspace(db, ids.wsA).usage.increment(month, "mcp_calls", 500);
+    // The weekly quota is per workspace: fill Alice's (her client is under its minute limit).
+    await forWorkspace(db, ids.wsA).usage.increment(usagePeriod(), "mcp_calls", 150);
     const again = await connect(
       { user: "alice", ws: ids.wsA, projects: [ids.x], scopes: ["read"] },
       aliceClient,
     );
     const out = await call(again, "get_project", { projectId: ids.x });
     expect(out).toMatchObject({ isError: true });
-    expect(out.text).toContain("500 MCP calls");
+    expect(out.text).toContain("150 MCP calls");
   }, 60_000);
 
   it("allows one connected client per workspace on Free", async () => {

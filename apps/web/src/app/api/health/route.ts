@@ -24,7 +24,6 @@ export async function GET(): Promise<Response> {
     kv: await probe(Boolean(env.CONFIG), () => env.CONFIG.get("health:probe")),
     queue: (env.JOBS ? "ok" : "missing") satisfies Probe,
     projectRoom: (env.PROJECT_ROOM ? "ok" : "missing") satisfies Probe,
-    agentSession: (env.AGENT_SESSION ? "ok" : "missing") satisfies Probe,
   };
   const ok = Object.values(checks).every((c) => c === "ok");
   return Response.json(

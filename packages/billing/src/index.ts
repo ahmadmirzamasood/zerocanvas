@@ -1,8 +1,6 @@
 /** Plans, limits, usage counters, and the payments provider (Polar). */
 export {
   assertWithinLimit,
-  CREDIT_INPUT_TOKENS,
-  CREDIT_OUTPUT_TOKENS,
   codeAccess,
   type FeatureKey,
   featureFor,
@@ -17,9 +15,9 @@ export {
   type PlanLimits,
   type PlanState,
   planForWorkspace,
-  turnCredits,
   UNLIMITED,
   usagePeriod,
+  weekStart,
 } from "./plans.ts";
 export {
   type BillingEvent,
@@ -51,9 +49,6 @@ export {
 } from "./subscription.ts";
 export {
   nextPeriodStart,
-  TOPUP_KEYS,
-  TOPUPS,
-  type TopupKey,
   type UsageLevel,
   usageLevel,
   WARN_AT,

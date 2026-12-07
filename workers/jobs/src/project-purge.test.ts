@@ -1,6 +1,6 @@
 /**
  * P10-8 done-when: soft-deleted projects past their 30-day restore window are purged (D1 rows,
- * ProjectRoom, AgentSessions, temporary link record, the project's own R2 files); younger ones
+ * ProjectRoom, temporary link record, the project's own R2 files); younger ones
  * stay restorable; nothing else is touched; reruns are safe; a failure is finished by the next
  * run; and a restore racing the purge either wins whole or loses whole.
  */
@@ -36,7 +36,6 @@ function world() {
   const files = new Set<string>();
   const kv = new Set<string>();
   const rooms: string[] = [];
-  const sessions: string[] = [];
   const faults = {
     room: null as ((projectId: string) => void | Promise<void>) | null,
     deleteCalls: 0,
@@ -67,10 +66,9 @@ function world() {
         rooms.push(projectId);
       },
     },
-    sessions: { purge: async (name) => void sessions.push(name) },
     log: () => {},
   });
-  return { files, kv, rooms, sessions, faults, deps };
+  return { files, kv, rooms, faults, deps };
 }
 
 type World = ReturnType<typeof world>;
@@ -223,7 +221,6 @@ describe("purgeDeletedProjects (P10-8)", { timeout: 30_000 }, () => {
     expect(result).toEqual({ purged: 1, skipped: 0, failed: [] });
     expect(await rowsFor(expired.project.id)).toEqual(NONE);
     expect(w.rooms).toEqual([expired.project.id]);
-    expect(w.sessions).toEqual([`${expired.project.id}:ann`]);
     for (const key of expired.own) expect(w.files.has(key)).toBe(false);
     // The image is shared with the live project (same content, same key): it stays.
     expect(w.files.has(expired.shared)).toBe(true);

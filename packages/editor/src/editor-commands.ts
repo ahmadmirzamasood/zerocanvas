@@ -378,7 +378,7 @@ export function editorCommands(ctx: CommandContext): Command[] {
         run: () => ctx.setLeftTab(t),
       }),
     ),
-    ...(["inspect", "agent", "history", "comments"] as const).map(
+    ...(["inspect", "agents", "history", "comments"] as const).map(
       (t): Command => ({
         id: `panel-${t}`,
         title: `Show ${t[0]?.toUpperCase()}${t.slice(1)}`,

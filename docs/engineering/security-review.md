@@ -13,7 +13,7 @@
 | Build container: no secrets, egress allowlist, limits | Done (P9-1) | `workers/builder/test/sandbox.container.test.ts` (T5, CI) |
 | Upload pipeline: sniffing, SVG sanitizer, size limits, sandbox CSP | Done (P5-4) | T4 tests in `packages/integrations/src/assets`, `e2e/assets-upload.spec.ts` |
 | Token encryption, rotation, no tokens in logs | Done (P9-6) | T7 tests in `packages/integrations/src/secrets`, `packages/protocol/src/redact.ts` |
-| Agent and MCP tool allowlist; no publish, billing or delete-project tools; per-turn budgets | Done (P7), reviewed | `packages/agent-tools/src/index.test.ts` ("offers nothing that publishes, bills, deletes projects or writes code"), `workers/mcp/src/mcp.integration.test.ts` (the MCP `tools/list` has no publish, deploy, GitHub, Vercel, billing or delete-project tool), `workers/agent/src/loop.test.ts` (tool-call and op budgets), T8 |
+| Agent and MCP tool allowlist; no publish, billing or delete-project tools | Done (P7), reviewed | `packages/agent-tools/src/index.test.ts` ("offers nothing that publishes, bills, deletes projects or writes code"), `workers/mcp/src/mcp.integration.test.ts` (the MCP `tools/list` has no publish, deploy, GitHub, Vercel, billing or delete-project tool), T8 |
 | Webhook signature verification and idempotency | Done (P10-1) | `apps/web/src/lib/server/billing.test.ts`, `e2e/billing.spec.ts` (T10) |
 | **Rate limits on auth, uploads, agent, MCP, builds, exports** | **Gaps fixed in P10-4** (uploads had none; code export had none; export caps could be stepped around) | see "Rate limits" |
 | **Turnstile on signup; email verification gating** | **Gating fixed in P10-4** (only the trial checked it) | see "Verification" |
@@ -58,8 +58,7 @@ Three origins, three policies:
 | --- | --- | --- | --- |
 | Auth | Sign-in 10/min, sign-up, magic link, reset and verification 5/min, social 20/min, per IP (D1 store) | `packages/auth/src/auth.ts` | `packages/auth/src/auth.test.ts` ("limits sign-up attempts per IP") |
 | Uploads (**new**) | 200 files per workspace and hour, across uploads, replayed upload links and photo imports; storage quotas cap what is kept | `countUpload` in `apps/web/src/lib/server/assets.ts` | `apps/web/src/lib/server/assets.test.ts` |
-| Agent | Monthly credits, concurrent runs per workspace, tool calls and ops per turn | `workers/agent` | `loop.test.ts`, `session.integration.test.ts`, `agent-runs.test.ts` |
-| MCP | Per client and minute, monthly quota | `workers/mcp/src/meter.ts` | `mcp.integration.test.ts`, `index.test.ts` |
+| MCP | Per client and minute, weekly quota per workspace (resets Monday 00:00 UTC) | `workers/mcp/src/meter.ts` | `mcp.integration.test.ts`, `index.test.ts` |
 | Builds | 2 concurrent per workspace; one publish per project at a time; container CPU, memory and time limits | `apps/web/src/lib/server/temp-link.ts`, `github.ts`, `vercel.ts`, `workers/builder` | `temp-link.test.ts`, T5 |
 | Exports (**moved and new**) | 60 images and 30 code exports per workspace and hour, counted at the agent worker endpoints (a room token opens them directly, so a cap only in the web API could be stepped around) | `workers/agent/src/export-limit.ts` | `workers/agent/src/export-limit.test.ts` |
 | Temp link passwords | 10 tries per link and visitor per minute (Rate Limiting binding) | `workers/sites` | `site.integration.test.ts` |

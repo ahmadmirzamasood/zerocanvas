@@ -9,16 +9,12 @@ describe("zerocanvas-agent worker", () => {
     expect(await res.json()).toEqual({ worker: "zerocanvas-agent", ok: true });
   });
 
-  it("refuses sockets without a valid room token", async () => {
+  it("no longer serves agent chat sockets", async () => {
     const upgrade = { Upgrade: "websocket" };
-    expect((await worker.fetch(new Request("http://agent/sessions/p1"), env)).status).toBe(426);
-    expect(
-      (await worker.fetch(new Request("http://agent/sessions/p1", { headers: upgrade }), env))
-        .status,
-    ).toBe(401);
-    const bad = { ...upgrade, "Sec-WebSocket-Protocol": "zerocanvas.v1, abc.def" };
-    expect(
-      (await worker.fetch(new Request("http://agent/sessions/p1", { headers: bad }), env)).status,
-    ).toBe(401);
+    const res = await worker.fetch(
+      new Request("http://agent/sessions/p1", { headers: upgrade }),
+      env,
+    );
+    expect(res.status).toBe(404);
   });
 });

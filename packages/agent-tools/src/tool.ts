@@ -1,5 +1,5 @@
 /**
- * What a ZeroCanvas tool is, shared by AgentSession and the MCP Worker (ARCHITECTURE §9).
+ * What a ZeroCanvas tool is, used by the MCP Worker through the tools Worker (ARCHITECTURE §9).
  * A tool reads the document it is given and returns compact text, and write tools also return
  * ops. Tools never apply anything themselves: the caller validates and applies the ops through
  * ProjectRoom, so a tool can't bypass schema checks, plan limits or the per-turn budget.

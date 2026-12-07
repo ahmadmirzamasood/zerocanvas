@@ -64,11 +64,6 @@
         "name": "PROJECT_ROOM",
         "class_name": "ProjectRoom",
         "script_name": "zerocanvas-realtime-dev"
-      },
-      {
-        "name": "AGENT_SESSION",
-        "class_name": "AgentSession",
-        "script_name": "zerocanvas-agent-dev"
       }
     ]
   },
@@ -142,11 +137,6 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-staging"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-staging"
           }
         ]
       }
@@ -208,11 +198,6 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-production"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-production"
           }
         ]
       }

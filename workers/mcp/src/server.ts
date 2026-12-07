@@ -1,6 +1,6 @@
 /**
- * The MCP server (PRD F24, ARCHITECTURE §9): the same tools as the built-in agent, each taking
- * a `projectId`, plus `list_projects`. Every call is checked against the grant (workspace,
+ * The MCP server (PRD F24, ARCHITECTURE §9): the agent tools, each taking a `projectId`, plus
+ * `list_projects` and the skill tools `list_skills` and `get_skill` (P7-8). Every call is checked against the grant (workspace,
  * projects, scopes) and the workspace's membership, metered, and — for write tools — audit-logged.
  * The tools themselves run in the agent worker (`AgentTools`), which commits writes to ProjectRoom.
  */
@@ -12,6 +12,7 @@ import { createDb, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import type { McpGrantProps, RoomClaims } from "@zerocanvas/protocol";
 import { z } from "zod";
 import { meterMcpCall } from "./meter.ts";
+import { getSkillText, listSkillsText } from "./skills.ts";
 
 export type ToolCallResult = {
   text: string;
@@ -78,7 +79,6 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
       const metered = await meterMcpCall(a.repos.usage, {
         plan: a.plan,
         clientId: ctx.clientId,
-        topups: a.repos.billing,
         tool: "list_projects",
       });
       if (!metered.ok) return error(metered.message);
@@ -93,6 +93,60 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
           { type: "text", text: `${rows.join("\n") || "No projects."}\nAccess: ${scopes}.` },
         ],
       };
+    },
+  );
+
+  /** Access with no project, then one metered call: what the project-free tools share. */
+  async function meteredAccess(tool: string) {
+    const a = await access(null);
+    if (!a.ok) return a;
+    const metered = await meterMcpCall(a.repos.usage, {
+      plan: a.plan,
+      clientId: ctx.clientId,
+      tool,
+    });
+    if (!metered.ok) return { ok: false as const, message: metered.message };
+    return { ...a, userSkills: limitFor(a.plan, "customSkills") > 0 };
+  }
+
+  server.registerTool(
+    "list_skills",
+    {
+      description:
+        "Design skills (built-in packs such as Landing page or Accessibility review, and on Pro this workspace's own skills). Call get_skill to load one before a task it fits.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const a = await meteredAccess("list_skills");
+      if (!a.ok) return error(a.message);
+      const rows = a.userSkills ? await a.repos.skills.list() : [];
+      return { content: [{ type: "text", text: listSkillsText(rows, a.userSkills) }] };
+    },
+  );
+
+  server.registerTool(
+    "get_skill",
+    {
+      description:
+        "One skill's guidance (and starter variables, if it has any), by id from list_skills.",
+      inputSchema: z.object({
+        skillId: z
+          .string()
+          .min(1)
+          .max(80)
+          .describe('Skill id from list_skills, e.g. "landing-page"'),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ skillId }: { skillId: string }) => {
+      const a = await meteredAccess("get_skill");
+      if (!a.ok) return error(a.message);
+      let out = getSkillText(skillId, a.userSkills);
+      if (!out.ok && out.needsUserRow !== undefined)
+        out = getSkillText(skillId, a.userSkills, await a.repos.skills.get(out.needsUserRow));
+      if (!out.ok) return error(out.message);
+      return { content: [{ type: "text", text: out.text }] };
     },
   );
 
@@ -123,7 +177,6 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
         const metered = await meterMcpCall(a.repos.usage, {
           plan: a.plan,
           clientId: ctx.clientId,
-          topups: a.repos.billing,
           tool: tool.name,
         });
         if (!metered.ok) return error(metered.message);

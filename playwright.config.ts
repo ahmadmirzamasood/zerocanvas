@@ -58,7 +58,7 @@ export default defineConfig({
           timeout: 180_000,
         },
         {
-          // The agent worker (AgentSession) with the local mock model (ZEROCANVAS_AGENT_MOCK=1).
+          // The agent (tools) worker: AgentTools for MCP, screenshots, image and code exports.
           command: "pnpm --filter @zerocanvas/worker-agent dev",
           env: { WRANGLER_REGISTRY_PATH: roomsRegistry },
           url: `${agentURL}/health`,

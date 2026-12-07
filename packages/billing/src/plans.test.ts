@@ -17,10 +17,8 @@ describe("plans", () => {
     expect(limitFor("pro", "projects")).toBe(UNLIMITED);
     expect(limitFor("free", "pagesPerProject")).toBe(5);
     expect(limitFor("pro", "pagesPerProject")).toBe(150);
-    expect(limitFor("free", "agentCreditsPerMonth")).toBe(30);
-    expect(limitFor("pro", "agentCreditsPerMonth")).toBe(1_500);
-    expect(limitFor("free", "mcpCallsPerMonth")).toBe(500);
-    expect(limitFor("pro", "mcpCallsPerMonth")).toBe(20_000);
+    expect(limitFor("free", "mcpCallsPerWeek")).toBe(150);
+    expect(limitFor("pro", "mcpCallsPerWeek")).toBe(50_000);
     expect(limitFor("free", "vercelProjects")).toBe(1);
     expect(PLANS.free.features.githubPush).toBe(false);
     expect(PLANS.pro.features.codeExport).toBe(true);
@@ -68,9 +66,11 @@ describe("planForWorkspace and usagePeriod", () => {
     expect(planForWorkspace({ planId: "team", planExpiresAt: null }, now)).toBe("free");
   });
 
-  it("uses UTC months", () => {
-    expect(usagePeriod(new Date("2026-11-30T23:59:59Z"))).toBe("2026-11");
-    expect(usagePeriod(new Date("2026-12-01T00:00:00Z"))).toBe("2026-12");
+  it("uses weeks that start on Monday, UTC, keyed by that Monday's date", () => {
+    expect(usagePeriod(new Date("2026-12-07T00:00:00Z"))).toBe("2026-12-07");
+    expect(usagePeriod(new Date("2026-12-13T23:59:59Z"))).toBe("2026-12-07");
+    expect(usagePeriod(new Date("2026-12-14T00:00:00Z"))).toBe("2026-12-14");
+    expect(usagePeriod(new Date("2027-01-01T12:00:00Z"))).toBe("2026-12-28");
   });
 });
 
@@ -79,15 +79,5 @@ describe("code access (P6-4)", () => {
     expect(codeAccess("free")).toEqual({ copy: false, export: false, githubPush: false });
     expect(codeAccess("pro")).toEqual({ copy: true, export: true, githubPush: true });
     expect(featureFor("free", "codeCopy")).toBe(false);
-  });
-});
-
-describe("turnCredits", () => {
-  it("charges 1 credit up to 20k input + 2k output, more for larger turns", async () => {
-    const { turnCredits } = await import("./plans.ts");
-    expect(turnCredits({ inputTokens: 0, outputTokens: 0 })).toBe(1);
-    expect(turnCredits({ inputTokens: 20_000, outputTokens: 2_000 })).toBe(1);
-    expect(turnCredits({ inputTokens: 20_001, outputTokens: 10 })).toBe(2);
-    expect(turnCredits({ inputTokens: 5_000, outputTokens: 6_500 })).toBe(4);
   });
 });

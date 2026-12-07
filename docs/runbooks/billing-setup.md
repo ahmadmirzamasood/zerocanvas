@@ -17,14 +17,14 @@ Do staging first, against **Polar's sandbox** (`sandbox.polar.sh`, test card 424
 3. **Access token.** Settings → Developers → New token, scopes `checkouts:write`, `customer_sessions:write` (and read scopes for subscriptions, orders and customers, for reconciling by hand). Never put it in the browser or in git.
 4. **Webhook.** Settings → Webhooks → Add endpoint:
    - URL: `https://<app host>/api/billing/webhooks/polar` (staging: the staging app host).
-   - Format: raw. Events: all `subscription.*` and `order.*` events (`order.*` is used by top-up packs, P10-2).
+   - Format: raw. Events: all `subscription.*` events. (`order.*` events are ignored: the top-up packs were removed on 2026-12-07.)
    - Copy the secret (`whsec_…`). The endpoint page says whether it uses Standard Webhooks or Polar's older scheme; ZeroCanvas accepts both.
 5. **Secrets** on the web worker (`zerocanvas-web-staging`, then `-production`):
    ```
    wrangler secret put POLAR_ACCESS_TOKEN --env staging
    wrangler secret put POLAR_WEBHOOK_SECRET --env staging
    ```
-   and variables `POLAR_SERVER` (`sandbox` on staging, `production` on production), `POLAR_PRODUCT_PRO_MONTHLY`, `POLAR_PRODUCT_PRO_YEARLY`, and for the top-up packs `POLAR_PRODUCT_TOPUP_CREDITS` and `POLAR_PRODUCT_TOPUP_MCP` (two one-time products: "500 agent credits", $10, and "10,000 MCP calls", $5; the webhook must include the `order.paid` event) (in `apps/web/wrangler.jsonc` under that env, or as secrets).
+   and variables `POLAR_SERVER` (`sandbox` on staging, `production` on production), `POLAR_PRODUCT_PRO_MONTHLY` and `POLAR_PRODUCT_PRO_YEARLY` (in `apps/web/wrangler.jsonc` under that env, or as secrets).
 6. **Customer portal.** In Polar, allow customers to cancel and to switch between the two products.
 
 ## Check it for real (blocked until the steps above are done)

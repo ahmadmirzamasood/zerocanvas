@@ -16,8 +16,8 @@ export function UsageWarning({ usage }: { usage: UsageStatus }) {
   const names = (ms: typeof hot) => ms.map((m) => m.label.toLowerCase()).join(" and ");
   const message =
     full.length > 0
-      ? `You've used all of this month's ${names(full)}. ${full.some((m) => m.monthly) ? `They reset on ${resets}.` : ""}`
-      : `You've used over 80% of this month's ${names(hot)}.`;
+      ? `You've used all of your ${names(full)}.${full.some((m) => m.weekly) ? ` Weekly counters reset on ${resets}.` : ""}`
+      : `You've used over 80% of your ${names(hot)}.`;
   return (
     <div
       role="status"
@@ -31,7 +31,7 @@ export function UsageWarning({ usage }: { usage: UsageStatus }) {
     >
       <span>{message}</span>
       <Link href="/settings/usage" className="font-medium underline underline-offset-4">
-        {usage.plan === "pro" ? "See usage and top-ups" : "See usage"}
+        See usage
       </Link>
     </div>
   );

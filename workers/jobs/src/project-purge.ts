@@ -10,8 +10,6 @@ export type ProjectPurgeDeps = {
   kv: { delete(key: string): Promise<void> };
   /** ProjectRoom, one per project: `purge()` closes its sockets and deletes its storage. */
   rooms: { purge(projectId: string): Promise<void> };
-  /** AgentSession, one per project and person (`<projectId>:<userId>`). */
-  sessions: { purge(name: string): Promise<void> };
   log?: (message: string, data: Record<string, unknown>) => void;
 };
 
@@ -30,7 +28,7 @@ export type ProjectPurgeResult = {
  * 1. Claim it in D1 (one statement). From here restore refuses it; if a restore landed
  *    first, the project is live again and is skipped whole.
  * 2. The temporary link site record in KV, so visitors stop being served a deleted project.
- * 3. ProjectRoom storage and every AgentSession on it.
+ * 3. ProjectRoom storage.
  * 4. Its own R2 files: `projects/<id>/` (snapshots) and `builds/<buildId>/` per build. Assets
  *    are content-addressed per workspace and may be shared with other projects, so they stay.
  * 5. The project row, last; its other rows cascade.
@@ -85,7 +83,6 @@ async function purgeProject(
   const inventory = await repo.inventory(project);
   if (inventory.tempLinkHost) await deps.kv.delete(siteKey(inventory.tempLinkHost));
   await deps.rooms.purge(project.id);
-  for (const userId of inventory.userIds) await deps.sessions.purge(`${project.id}:${userId}`);
   const ws = `ws/${project.workspaceId}/`;
   await deletePrefix(deps.files, `${ws}projects/${project.id}/`);
   for (const buildId of inventory.buildIds)

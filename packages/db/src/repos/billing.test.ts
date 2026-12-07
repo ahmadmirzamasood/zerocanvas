@@ -103,23 +103,6 @@ describe("billingRepo", () => {
   });
 });
 
-describe("top-ups", () => {
-  it("grants each order once, per workspace, period and metric", async () => {
-    const a = forWorkspace(t.db, wsA).billing;
-    const b = forWorkspace(t.db, wsB).billing;
-    const grant = { orderId: "ord_1", metric: "agent_credits", amount: 500, period: "2026-12" };
-    const results = await Promise.all([a.grantTopup(grant), a.grantTopup(grant)]);
-    expect(results.sort()).toEqual([false, true]);
-    expect(await b.grantTopup(grant)).toBe(false);
-    await a.grantTopup({ ...grant, orderId: "ord_2" });
-    await a.grantTopup({ ...grant, orderId: "ord_3", metric: "mcp_calls", amount: 10_000 });
-    await a.grantTopup({ ...grant, orderId: "ord_4", period: "2026-11" });
-    expect(await a.topupTotal("2026-12", "agent_credits")).toBe(1000);
-    expect(await a.topupTotal("2026-12", "mcp_calls")).toBe(10_000);
-    expect(await b.topupTotal("2026-12", "agent_credits")).toBe(0);
-  });
-});
-
 describe("webhookEventsRepo", () => {
   it("records each delivery once", async () => {
     const repo = webhookEventsRepo(t.db);

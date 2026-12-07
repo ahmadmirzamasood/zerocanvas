@@ -7,7 +7,7 @@ Owner runbook (P10-7). Everything below needs the Cloudflare account, which isn'
 | Store | What's in it | Backup | Window |
 | --- | --- | --- | --- |
 | D1 (`zerocanvas-<env>`) | Users, workspaces, projects, revisions metadata, billing, audit log | **Time Travel**, always on, no setup | 7 days on Workers Free, 30 days on Workers Paid |
-| Durable Objects (ProjectRoom, AgentSession) | The live Loro document of each project | **SQLite point-in-time recovery**, built in | 30 days |
+| Durable Objects (ProjectRoom) | The live Loro document of each project | **SQLite point-in-time recovery**, built in | 30 days |
 | R2 (`zerocanvas-<env>-files`) | Revision snapshots, assets, build output | **No versioning in R2.** Weekly copy to a backup bucket (below) | As long as the backup bucket keeps it |
 | History (in R2 + D1) | Every revision of every project | Restore inside the app (History tab) | The plan's `historyDays` |
 
@@ -49,7 +49,7 @@ R2 can't version objects. Its bucket locks would block the deletes that history 
 
 Settings → Account deletes an account at once (P10-5): its D1 rows in one batch, then each project's Durable Objects, then a queued job deletes `ws/<workspaceId>/` from R2. The rows go first, so a failure later leaves state nobody can reach rather than projects reset to their template. The web app logs every deletion as `[account-delete]` with counts and, when something failed, the ids:
 
-- `purgeFailed: ["room:<projectId>", "session:<projectId>"]`: that ProjectRoom (or AgentSession, named `<projectId>:<userId>`) still holds its storage. Call its `purge()` from a short admin script with the same bindings as the web app, or let it expire with Durable Object recovery's 30 days if the object is never opened again (rooms refuse to open for a project that isn't in D1).
+- `purgeFailed: ["room:<projectId>"]`: that ProjectRoom still holds its storage. Call its `purge()` from a short admin script with the same bindings as the web app, or let it expire with Durable Object recovery's 30 days if the object is never opened again (rooms refuse to open for a project that isn't in D1).
 - `filesNotQueued: ["<workspaceId>"]`: the purge job wasn't queued. Send `{"type":"purge","workspaceId":"<id>"}` to the jobs queue.
 - `[purge-failed]` from the jobs worker: the queue gave up after its retries. Send the same message again, or delete the prefix with any S3-compatible tool.
 
@@ -57,7 +57,7 @@ The purge job deletes nothing while the workspace still exists in D1, so resendi
 
 ## Deleted projects: purge
 
-A project deleted from the dashboard can be restored for 30 days. After that, the jobs worker's daily cron (`17 3 * * *`) purges it: the temporary link record, its ProjectRoom and AgentSessions, its snapshots and builds in R2, then its D1 rows (P10-8). Images stay, since other projects of the workspace may use the same file. The worker logs `Deleted projects purged` with counts every day.
+A project deleted from the dashboard can be restored for 30 days. After that, the jobs worker's daily cron (`17 3 * * *`) purges it: the temporary link record, its ProjectRoom, its snapshots and builds in R2, then its D1 rows (P10-8). Images stay, since other projects of the workspace may use the same file. The worker logs `Deleted projects purged` with counts every day.
 
 - `[project-purge-failed]` with a `projectId` and `workspaceId`: that project is claimed (it can no longer be restored) but not finished. Nothing to do at once: the next run starts again from the top, and every step is safe to repeat. If the same id fails for three days in a row, look at the worker's errors for that run (the log has only the error's name); the usual cause is a binding to the realtime or agent worker that isn't deployed.
 - More than 500 expired projects in one day: the rest wait for the next run. To catch up sooner, trigger the cron again from the dashboard (Workers → zerocanvas-jobs-<env> → Settings → Triggers).
@@ -85,7 +85,7 @@ In staging (**blocked**: needs the account), run the drill for real. Note the ti
 
 ## Spend alerts
 
-**In the app (built).** Every day at 03:17 UTC, the jobs worker adds up the month's agent credits, builds and stored bytes across all workspaces. It logs `[spend-alert]` for each threshold passed, and emails the owner at most once a day. Settings are worker vars and secrets on `zerocanvas-jobs-<env>`:
+**In the app (built).** Every day at 03:17 UTC, the jobs worker adds up the month's builds and stored bytes across all workspaces. It logs `[spend-alert]` for each threshold passed, and emails the owner at most once a day. Settings are worker vars and secrets on `zerocanvas-jobs-<env>`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -99,7 +99,6 @@ The cost estimate uses rough unit costs in `workers/jobs/src/spend.ts` (`DEFAULT
 
 **At the providers (blocked; owner sets these up):**
 
-- Anthropic Console → Limits: set a monthly spend limit and an email notification at about 80% of it.
 - Cloudflare dashboard → Notifications → "Usage Based Billing": an alert on Workers requests, Durable Objects and R2 storage. This needs a Professional zone plan or higher. Without one, check Billing → Billable usage weekly.
 - Polar: payouts and failed-payment emails are on by default. Check them in the Polar dashboard.
 

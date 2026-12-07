@@ -6,11 +6,11 @@ import { getServerContext } from "@/lib/server/context";
 export const dynamic = "force-dynamic";
 
 const body = z.strictObject({
-  metric: z.enum([METRICS.agentCredits, METRICS.mcpCalls]),
+  metric: z.enum([METRICS.mcpCalls]),
   count: z.number().int().min(1).max(100_000),
 });
 
-/** Local only: adds usage this month, so e2e can reach the 80% and 100% warnings quickly. */
+/** Local only: adds usage this week, so e2e can reach the 80% and 100% warnings quickly. */
 export const POST = withWorkspace(async (ctx, request) => {
   const { authEnv } = await getServerContext();
   if (authEnv.ZEROCANVAS_ENV !== "local") throw notFound();
