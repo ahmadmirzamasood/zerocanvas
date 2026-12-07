@@ -470,6 +470,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         playAnimation,
         comments: commentMode,
         clipboard,
+        locked: locks.locked,
       }),
     [
       doc,
@@ -483,6 +484,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       commentMode,
       openTour,
       clipboard,
+      locks.locked,
     ],
   );
   useCommandKeys(commands);

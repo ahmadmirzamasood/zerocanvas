@@ -52,6 +52,7 @@ describe("editor commands", () => {
       "duplicate",
       "select-parent",
       "select-children",
+      "select-all",
       "select-none",
       "insert-stack",
       "insert-grid",
@@ -139,5 +140,21 @@ describe("editor commands", () => {
       parentId: ctx.pageRoot,
       index: 2,
     });
+  });
+  it("Mod+A selects the selection's siblings, or the top-level layers, skipping locked ones", () => {
+    let picked: string[] = [];
+    const ctx = context({ setSelection: (ids) => (picked = ids) });
+    const root = ctx.pageRoot as string;
+    const sections = childrenOf(ctx.doc?.nodes[root] as Node) as string[];
+    const selectAll = (over: Partial<CommandContext>) =>
+      editorCommands({ ...ctx, ...over }).find((c) => c.id === "select-all");
+    expect(selectAll({})?.shortcuts).toEqual(["Mod+A"]);
+    selectAll({})?.run();
+    expect(picked).toEqual(sections);
+    const kids = childrenOf(ctx.doc?.nodes[sections[0] as string] as Node) as string[];
+    selectAll({ selection: [kids[0] as string], locked: new Set([kids[1] as string]) })?.run();
+    expect(picked).toEqual(kids.filter((k) => k !== kids[1]));
+    // Nothing to select: every top-level layer locked.
+    expect(selectAll({ locked: new Set(sections) })?.enabled?.()).toBe(false);
   });
 });

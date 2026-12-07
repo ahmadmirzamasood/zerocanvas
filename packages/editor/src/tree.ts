@@ -1,5 +1,11 @@
 /** Tree helpers over the flat node map. */
-import { childrenOf, type Node, type ProjectDocument } from "@zerocanvas/model";
+import {
+  activeBreakpoints,
+  type BreakpointId,
+  childrenOf,
+  type Node,
+  type ProjectDocument,
+} from "@zerocanvas/model";
 
 export type ParentMap = Map<string, string>;
 
@@ -61,4 +67,15 @@ export function ownerOf(doc: ProjectDocument, id: string, parents = parentMap(do
   if (page) return { kind: "page", id: page.id };
   const component = Object.values(doc.components).find((c) => c.root === root);
   return component ? { kind: "component", id: component.id } : null;
+}
+
+/** Hidden at a breakpoint after the cascade (hidden on desktop hides below too unless shown). */
+export function hiddenAt(doc: ProjectDocument, node: Node, bp: BreakpointId): boolean {
+  let hidden = false;
+  for (const id of activeBreakpoints(doc.breakpoints)) {
+    const v = node.hidden?.[id];
+    if (v !== undefined) hidden = v;
+    if (id === bp) break;
+  }
+  return hidden;
 }
