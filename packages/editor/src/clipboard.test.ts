@@ -1,4 +1,5 @@
 import {
+  type Asset,
   type ImageNode,
   type LinkNode,
   type Node,
@@ -8,6 +9,7 @@ import {
 import { applyTransaction, type Op } from "@zerocanvas/ops";
 import { describe, expect, it } from "vitest";
 import {
+  assetsToCopy,
   clipboardText,
   copyPayload,
   copyRoots,
@@ -53,13 +55,14 @@ function paste(
   roots: string[],
   to: ProjectDocument,
   selection: string[] = [],
+  copied: Record<string, Asset> = {},
 ) {
   const payload = copyPayload(from, roots) as ClipboardPayload;
   // What another tab reads back from the system clipboard.
   const html = encodeClipboardHtml(payload, clipboardText(payload)) as string;
   const back = decodeClipboardHtml(html) as ClipboardPayload;
   const target = pasteTarget(to, parentMap(to), home(to), selection, back);
-  const r = pasteOps(to, back, target, ids);
+  const r = pasteOps(to, back, target, ids, copied);
   if (!r) throw new Error("nothing to paste");
   return { ...r, doc: commit(to, r.ops), target };
 }
@@ -263,6 +266,76 @@ describe("paste into another project", () => {
     expect(r.doc.nodes[r.roots[0] as string]?.style.desktop?.fill).toBeUndefined();
     expect(r.placeholders).toBe(2);
     expect(pasteNotice(r)).toContain("2 images from another project are now placeholders");
+  });
+});
+
+describe("images from another project of the workspace (P4B-12)", () => {
+  const OTHER = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+  const other = () => templateDocument("blank", { projectId: OTHER, framework: "nextjs" });
+  /** A section holding an image layer and an image fill, both on `ASSET`. */
+  function withImages() {
+    const base = landing();
+    const section = kids(base, home(base))[0] as string;
+    const image = { ...createNodes("image", () => "img1")[0], assetId: ASSET.id } as ImageNode;
+    const fill = { type: "image", assetId: ASSET.id, fit: "crop" };
+    const doc = commit(base, [
+      { op: "upsertAsset", asset: { ...ASSET, alt: "A photo", folder: "Team" } },
+      { op: "insertNodes", parentId: section, index: 0, nodes: [image] },
+      { op: "setProp", nodeId: section, breakpoint: "desktop", key: "fill", value: fill },
+    ]);
+    return { doc, section };
+  }
+
+  it("names the assets the target lacks, only for a payload from another project", () => {
+    const { doc, section } = withImages();
+    const payload = copyPayload(doc, [section]) as ClipboardPayload;
+    expect(payload.projectId).toBe(PROJECT);
+    expect(assetsToCopy(other(), payload)).toEqual([ASSET.id]);
+    // The same project, or a target that has the file already (by id or by stored file).
+    expect(assetsToCopy(doc, payload)).toEqual([]);
+    const sameFile = commit(other(), [
+      { op: "upsertAsset", asset: { ...ASSET, id: "theirs", name: "same.png" } },
+    ]);
+    expect(assetsToCopy(sameFile, payload)).toEqual([]);
+    // An older payload without a project can't name its source.
+    const { projectId: _, ...older } = payload;
+    expect(assetsToCopy(other(), older as ClipboardPayload)).toEqual([]);
+  });
+
+  it("pastes with the copied assets: one transaction adds them and the images keep their file", () => {
+    const { doc, section } = withImages();
+    // What the server answers: a new asset id in the target, the same stored file.
+    const copied = { [ASSET.id]: { ...ASSET, id: "copy1" } };
+    const r = paste(doc, [section], other(), [], copied);
+    expect(r.placeholders).toBe(0);
+    expect(r.ops[0]).toEqual({
+      op: "upsertAsset",
+      asset: { ...ASSET, id: "copy1", alt: "A photo", folder: "Team" },
+    });
+    expect(r.ops.filter((o) => o.op === "upsertAsset")).toHaveLength(1);
+    const root = r.doc.nodes[r.roots[0] as string];
+    expect(root?.style.desktop?.fill).toEqual({ type: "image", assetId: "copy1", fit: "crop" });
+    const pastedImage = r.doc.nodes[kids(r.doc, r.roots[0] as string)[0] as string];
+    expect(pastedImage?.type === "image" && pastedImage.assetId).toBe("copy1");
+    expect(pasteNotice(r)).not.toContain("placeholder");
+  });
+
+  it("links to the target's asset for the same stored file, and says why one stayed a placeholder", () => {
+    const { doc, section } = withImages();
+    const sameFile = commit(other(), [
+      { op: "upsertAsset", asset: { ...ASSET, id: "theirs", name: "same.png" } },
+    ]);
+    const r = paste(doc, [section], sameFile);
+    expect(r.placeholders).toBe(0);
+    expect(r.ops.some((o) => o.op === "upsertAsset")).toBe(false);
+    const pastedImage = r.doc.nodes[kids(r.doc, r.roots[0] as string)[0] as string];
+    expect(pastedImage?.type === "image" && pastedImage.assetId).toBe("theirs");
+
+    const refused = paste(doc, [section], other());
+    expect(refused.placeholders).toBe(2);
+    expect(pasteNotice(refused, "Your plan allows files up to 5 MB.")).toContain(
+      "2 images from another project are now placeholders (Your plan allows files up to 5 MB.)",
+    );
   });
 });
 

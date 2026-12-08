@@ -11,6 +11,7 @@ import {
   idSchema,
   nodeSchema,
   pagePathSchema,
+  projectIdSchema,
   variableSchema,
 } from "@zerocanvas/model";
 import { z } from "zod";
@@ -22,6 +23,11 @@ export const CLIPBOARD_MAX_BYTES = 5_000_000;
 export const clipboardPayloadSchema = z.strictObject({
   format: z.literal(CLIPBOARD_FORMAT),
   version: z.literal(1),
+  /**
+   * The project copied from, so a paste into another project of the workspace can bring the
+   * images along (P4B-12). Optional: payloads written before it still paste.
+   */
+  projectId: projectIdSchema.optional(),
   /** Top-level copied layers, in tree order; every id is in `nodes`. */
   roots: z.array(idSchema).min(1).max(1000),
   /** The copied layers and all their descendants. */
