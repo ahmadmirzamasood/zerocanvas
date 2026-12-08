@@ -39,7 +39,7 @@ import {
   variantKey,
 } from "./components.ts";
 import { ComponentsPanel } from "./components-panel.tsx";
-import { editorCommands } from "./editor-commands.ts";
+import { editorCommands, ungroupNow } from "./editor-commands.ts";
 import { embedFrameUrl } from "./embeds.ts";
 import { useGuides } from "./guides.ts";
 import { compareDocuments } from "./history.ts";
@@ -79,6 +79,7 @@ import { PublishDialog } from "./publish-dialog.tsx";
 import { type EditorView, TopBar } from "./top-bar.tsx";
 import { markTourSeen, tourSeen } from "./tour.ts";
 import { EditorTour } from "./tour-ui.tsx";
+import { UngroupDialog, type UngroupRequest } from "./ungroup-dialog.tsx";
 import { useClipboard } from "./use-clipboard.ts";
 import { useCompiled } from "./use-compiled.ts";
 
@@ -284,6 +285,8 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const canvasApi = useRef<CanvasApi | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  /** Ungroup waiting for the user to accept losing the layer's styling (P4B-6). */
+  const [ungroupRequest, setUngroupRequest] = useState<UngroupRequest | null>(null);
   const [touring, setTouring] = useState(false);
   // Read after mount: localStorage doesn't exist during the server render.
   const [seenTour, setSeenTour] = useState(true);
@@ -474,6 +477,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         clipboard,
         locked: locks.locked,
         nudgeBurst,
+        confirmUngroup: setUngroupRequest,
       }),
     [
       doc,
@@ -965,6 +969,23 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         <PublishDialog publish={host.publish} onClose={() => setPublishing(false)} />
       ) : null}
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} commands={commands} />
+      <UngroupDialog
+        request={ungroupRequest}
+        onCancel={() => setUngroupRequest(null)}
+        onConfirm={(r) => {
+          setUngroupRequest(null);
+          ungroupNow(
+            {
+              doc,
+              editing: activeBreakpoint,
+              measure: (id) => measureLayer(activeBreakpoint, id),
+              apply,
+              setSelection,
+            },
+            r.id,
+          );
+        }}
+      />
       {touring ? <EditorTour onClose={closeTour} /> : null}
       {previewing && realDoc && host.preview ? (
         <PreviewOverlay
