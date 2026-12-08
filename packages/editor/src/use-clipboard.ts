@@ -4,11 +4,14 @@
  * clipboard without a permission prompt; the palette's commands start the same events, or
  * use the async Clipboard API when the browser won't. Clipboard content is untrusted: it is
  * decoded and validated (`decodeClipboardHtml`) and every paste is one validated transaction.
+ * Layers from another project of the workspace bring their images: the server adds this
+ * project's rows for the same stored files first (`AssetHost.copy`, P4B-12).
  */
 import { type Node, newId, type ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
+  assetsToCopy,
   clipboardText,
   copyPayload,
   copyRoots,
@@ -19,7 +22,7 @@ import {
 } from "./clipboard.ts";
 import { decodeClipboardHtml, encodeClipboardHtml } from "./clipboard-payload.ts";
 import { deleteOps } from "./gestures.ts";
-import type { AssetHost } from "./host.ts";
+import type { AssetHost, CopiedAssets } from "./host.ts";
 import { createNodes } from "./insert.ts";
 import { parentMap } from "./tree.ts";
 
@@ -83,17 +86,31 @@ export function useClipboard(options: ClipboardOptions): ClipboardActions {
     const parents = parentMap(doc);
     const payload = incoming.html ? decodeClipboardHtml(incoming.html) : null;
     if (payload) {
+      const wanted = assetsToCopy(doc, payload);
+      let copied: CopiedAssets["assets"] = {};
+      let reason: string | undefined;
+      if (wanted.length && payload.projectId && assets?.copy) {
+        const c = await assets.copy(payload.projectId, wanted);
+        if (c.ok) {
+          copied = c.assets;
+          reason = c.refused[0]?.message;
+        } else reason = c.message;
+      }
+      // The copy took a round trip: paste into the document and selection as they are now.
+      const now = latest.current;
+      if (!now.doc || !now.pageRoot) return;
       const r = pasteOps(
-        doc,
+        now.doc,
         payload,
-        pasteTarget(doc, parents, pageRoot, selection, payload),
+        pasteTarget(now.doc, parentMap(now.doc), now.pageRoot, now.selection, payload),
         newId,
+        copied,
       );
       if (!r) return notify("Those layers can't be pasted into this project.");
       const failure = apply(r.ops);
       if (failure) return notify(`Couldn't paste: ${failure.message}`);
       setSelection(r.roots);
-      const notice = pasteNotice(r);
+      const notice = pasteNotice(r, reason);
       if (notice) notify(notice);
       return;
     }

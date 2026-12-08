@@ -8,6 +8,7 @@ import {
   type AssetHost,
   type CodeAccess,
   type CommentsHost,
+  type CopiedAssets,
   DesignEditor,
   type EditorHost,
   type ExportHost,
@@ -51,6 +52,23 @@ function assetHost(projectId: string): AssetHost {
         return { ok: false, message: await errorOf(put, "The upload failed. Try again.") };
       const { asset } = (await put.json()) as { asset: Parameters<AssetHost["url"]>[0] };
       return { ok: true, asset };
+    },
+    async copy(sourceProjectId, assetIds) {
+      const res = await fetch(`/api/projects/${projectId}/assets/copies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sourceProjectId, assetIds }),
+      }).catch(() => null);
+      if (!res) return { ok: false, message: "The images couldn't be copied. Try again." };
+      if (!res.ok)
+        return {
+          ok: false,
+          message:
+            res.status === 404
+              ? "They belong to a project you can't reach from here."
+              : await errorOf(res, "The images couldn't be copied. Try again."),
+        };
+      return { ok: true, ...((await res.json()) as Omit<CopiedAssets, "ok">) };
     },
     url: (asset, width) =>
       `/api/projects/${projectId}/files/${asset.key}${width ? `?w=${width}` : ""}`,
