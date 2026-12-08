@@ -99,9 +99,10 @@ export type EditorHost = {
   sync: SyncSummary;
   /**
    * Applies one transaction (one undo step). Returns the error if it doesn't apply. A `label`
-   * makes it its own History revision with that summary (restores).
+   * makes it its own History revision with that summary (restores). A `group` joins the
+   * previous transaction's undo step when that one had the same group (nudge bursts).
    */
-  apply: (ops: Op[], options?: { label?: string }) => { message: string } | null;
+  apply: (ops: Op[], options?: { label?: string; group?: string }) => { message: string } | null;
   undo: () => void;
   redo: () => void;
   /**

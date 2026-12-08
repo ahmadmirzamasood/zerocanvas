@@ -51,6 +51,7 @@ import type { ComponentActions } from "./inspector/component-sections.tsx";
 import { CanvasPaint, Inspector } from "./inspector/inspector.tsx";
 import { LayersPanel, useLocks } from "./layers-panel.tsx";
 import { measureLayer } from "./measure-dom.ts";
+import { createNudgeBurst } from "./nudge.ts";
 import { PagesPanel } from "./pages-panel.tsx";
 import {
   AgentsPanel,
@@ -152,10 +153,11 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const doc = viewDoc ?? realDoc;
   /** Style edits while a variant is edited become that variant's overrides. */
   const apply = useCallback(
-    (ops: Op[]) =>
-      host.apply(realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops),
+    (ops: Op[], options?: { group?: string }) =>
+      host.apply(realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops, options),
     [host, realDoc, mainId, mainKey],
   );
+  const nudgeBurst = useMemo(() => createNudgeBurst(), []);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<EditorView>("design");
   const [breakpoint, setBreakpoint] = useState<BreakpointId>("desktop");
@@ -471,6 +473,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         comments: commentMode,
         clipboard,
         locked: locks.locked,
+        nudgeBurst,
       }),
     [
       doc,
@@ -485,6 +488,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       openTour,
       clipboard,
       locks.locked,
+      nudgeBurst,
     ],
   );
   useCommandKeys(commands);

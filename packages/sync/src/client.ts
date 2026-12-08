@@ -8,7 +8,9 @@
  *   `confirmed` with the pending ops applied on top; a pending transaction that no longer
  *   applies (someone else's change won) is dropped.
  * - Undo/redo are per user and local: each local transaction records its inverse ops, and undo
- *   sends them as a new transaction, so it never undoes other people's work.
+ *   sends them as a new transaction, so it never undoes other people's work. Consecutive
+ *   transactions with the same `group` (a burst of arrow-key nudges, P4B-5) share one undo
+ *   step; each is still sent to the room as it happens.
  * - The confirmed snapshot and the pending transactions are cached (IndexedDB in the browser),
  *   so a reload or an offline start shows the last state immediately.
  */
@@ -77,6 +79,8 @@ export class DocClient {
   private pending: PendingTx[] = [];
   private undoStack: Op[][] = [];
   private redoStack: Op[][] = [];
+  /** The group of the transaction on top of the undo stack, while it may still grow. */
+  private openGroup: string | null = null;
   private view: ProjectDocument | null = null;
   private socket: SocketLike | null = null;
   private status: ConnectionStatus = "offline";
@@ -177,18 +181,24 @@ export class DocClient {
     };
   }
 
-  /** Applies a transaction locally and sends it. Returns the error if it doesn't apply. */
-  apply(ops: Op[], options: { label?: string } = {}): OpError | null {
-    const error = this.commit(ops, options.label);
+  /**
+   * Applies a transaction locally and sends it. Returns the error if it doesn't apply. A
+   * `group` joins the previous transaction's undo step when that one had the same group.
+   */
+  apply(ops: Op[], options: { label?: string; group?: string } = {}): OpError | null {
+    const group = options.label ? undefined : options.group;
+    const error = this.commit(ops, options.label, group);
     if (!error) this.redoStack = [];
     return error;
   }
 
   undo(): boolean {
+    this.openGroup = null;
     return this.step(this.undoStack, this.redoStack);
   }
 
   redo(): boolean {
+    this.openGroup = null;
     return this.step(this.redoStack, this.undoStack);
   }
 
@@ -207,7 +217,7 @@ export class DocClient {
     return false;
   }
 
-  private commit(ops: Op[], label?: string): OpError | null {
+  private commit(ops: Op[], label?: string, group?: string): OpError | null {
     const result = this.validate(ops);
     if (!result.ok) {
       this.lastError = result.error;
@@ -215,7 +225,11 @@ export class DocClient {
       return result.error;
     }
     this.enqueue(result.ops, label);
-    this.undoStack.push(result.inverse);
+    const joined = group !== undefined && group === this.openGroup && this.undoStack.length > 0;
+    // Undoing the merged step reverts the newest change first, then the earlier ones.
+    if (joined) this.undoStack.push([...result.inverse, ...(this.undoStack.pop() as Op[])]);
+    else this.undoStack.push(result.inverse);
+    this.openGroup = group ?? null;
     this.publish();
     return null;
   }

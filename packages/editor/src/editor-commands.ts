@@ -25,6 +25,7 @@ import { deleteOps, duplicateOps, isAbsolute, reorderOps } from "./gestures.ts";
 import { selectAllTargets } from "./hit.ts";
 import { INSERT_LABEL, INSERT_SHORTCUT, INSERT_TOOLS, type InsertTool } from "./insert.ts";
 import { BREAKPOINT_LABEL } from "./labels.ts";
+import { type ArrowDir, nudgeOps } from "./nudge.ts";
 import { addPageOps } from "./pages.ts";
 import type { LeftTab, RightTab } from "./panels.tsx";
 import { parentMap } from "./tree.ts";
@@ -34,7 +35,8 @@ export type CommandContext = {
   pageRoot: string | null;
   selection: string[];
   editing: BreakpointId;
-  apply: (ops: Op[]) => { message: string } | null;
+  /** `group` joins the previous transaction's undo step when it has the same group. */
+  apply: (ops: Op[], options?: { group?: string }) => { message: string } | null;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -64,6 +66,8 @@ export type CommandContext = {
   clipboard?: { copy: () => void; cut: () => void; paste: () => void };
   /** Layers locked on the canvas; Select all skips them (P4B-4). */
   locked?: ReadonlySet<string>;
+  /** Names the undo group of a nudge, so a burst of arrow presses is one step (P4B-5). */
+  nudgeBurst?: (key: string) => string;
 };
 
 /** Align shortcuts (P4B-2): A/D left and right, H/V centres, W/S top and bottom. */
@@ -75,6 +79,13 @@ const ALIGN_COMMANDS = [
   ["middle", "Align vertical centers", "Alt+V"],
   ["bottom", "Align bottom", "Alt+S"],
 ] as const;
+
+const NUDGE_COMMANDS = [
+  ["left", "ArrowLeft"],
+  ["right", "ArrowRight"],
+  ["up", "ArrowUp"],
+  ["down", "ArrowDown"],
+] as const satisfies readonly (readonly [ArrowDir, string])[];
 
 export function editorCommands(ctx: CommandContext): Command[] {
   const { doc, selection } = ctx;
@@ -95,6 +106,28 @@ export function editorCommands(ctx: CommandContext): Command[] {
     const at = childrenOf(doc.nodes[parentId] as Node).indexOf(id) + dir;
     if (at < 0 || at > others.length) return;
     ctx.apply(reorderOps(doc, parents, [id], parentId, at));
+  };
+
+  const nudgeFor = (dir: ArrowDir, big: boolean) =>
+    doc
+      ? nudgeOps(
+          {
+            doc,
+            parents,
+            selection,
+            bp: ctx.editing,
+            pageRoot: ctx.pageRoot,
+            measure: ctx.measure,
+          },
+          dir,
+          big,
+        )
+      : null;
+  const nudge = (dir: ArrowDir, big: boolean) => {
+    const ops = nudgeFor(dir, big);
+    if (!ops?.length) return;
+    const group = ctx.nudgeBurst?.(`${ctx.editing}:${selection.join(",")}`);
+    ctx.apply(ops, group ? { group } : undefined);
   };
 
   const groupStack = () => {
@@ -266,6 +299,18 @@ export function editorCommands(ctx: CommandContext): Command[] {
       enabled: () => Boolean(single()),
       run: () => move(1),
     },
+    ...NUDGE_COMMANDS.flatMap(([dir, key]) =>
+      [false, true].map(
+        (big): Command => ({
+          id: big ? `nudge-${dir}-big` : `nudge-${dir}`,
+          title: big ? `Nudge ${dir} 10 px` : `Nudge ${dir}`,
+          group: "Arrange",
+          shortcuts: [big ? `Shift+${key}` : key],
+          enabled: () => nudgeFor(dir, big) !== null,
+          run: () => nudge(dir, big),
+        }),
+      ),
+    ),
     {
       id: "add-auto-layout",
       title: "Add auto layout",

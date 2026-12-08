@@ -62,6 +62,10 @@ describe("editor commands", () => {
       "insert-icon",
       "move-up",
       "move-down",
+      "nudge-left",
+      "nudge-right-big",
+      "nudge-up",
+      "nudge-down-big",
       "add-auto-layout",
       "group-stack",
       "toggle-absolute",
@@ -156,5 +160,57 @@ describe("editor commands", () => {
     expect(picked).toEqual(kids.filter((k) => k !== kids[1]));
     // Nothing to select: every top-level layer locked.
     expect(selectAll({ locked: new Set(sections) })?.enabled?.()).toBe(false);
+  });
+
+  it("arrows nudge an absolute layer (Shift: 10 px) as one burst group per selection", () => {
+    const base = context();
+    const hero = childrenOf(base.doc?.nodes[base.pageRoot as string] as Node)[0] as string;
+    const id = childrenOf(base.doc?.nodes[hero] as Node)[0] as string;
+    const made = applyTransaction(
+      base.doc as never,
+      [
+        { op: "setProp", nodeId: id, breakpoint: "desktop", key: "position", value: "absolute" },
+        { op: "setProp", nodeId: id, breakpoint: "desktop", key: "left", value: 10 },
+        { op: "setProp", nodeId: id, breakpoint: "desktop", key: "top", value: 20 },
+      ],
+      { pagesPerProject: 100 },
+    );
+    if (!made.ok) throw new Error(made.error.message);
+    const calls: { ops: Op[]; group?: string }[] = [];
+    const keys: string[] = [];
+    const ctx = context({
+      doc: made.doc,
+      selection: [id],
+      editing: "tablet",
+      apply: (ops, options) => {
+        calls.push({ ops, group: options?.group });
+        return null;
+      },
+      nudgeBurst: (key) => {
+        keys.push(key);
+        return `g:${key}`;
+      },
+    });
+    const commands = editorCommands(ctx);
+    const byKey = (k: string) =>
+      commands.find((c) => c.shortcuts?.includes(k) && (c.enabled?.() ?? true));
+    byKey("ArrowRight")?.run();
+    byKey("Shift+ArrowDown")?.run();
+    expect(calls).toEqual([
+      {
+        ops: [{ op: "setProp", nodeId: id, breakpoint: "tablet", key: "left", value: 11 }],
+        group: `g:tablet:${id}`,
+      },
+      {
+        ops: [{ op: "setProp", nodeId: id, breakpoint: "tablet", key: "top", value: 30 }],
+        group: `g:tablet:${id}`,
+      },
+    ]);
+    // Nothing selected: the arrows are left to the page.
+    expect(
+      editorCommands(context())
+        .find((c) => c.id === "nudge-up")
+        ?.enabled?.(),
+    ).toBe(false);
   });
 });
