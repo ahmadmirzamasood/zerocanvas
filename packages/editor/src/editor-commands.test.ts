@@ -1,6 +1,7 @@
 import { childrenOf, type Node, templateDocument } from "@zerocanvas/model";
 import { applyTransaction, type Op } from "@zerocanvas/ops";
 import { describe, expect, it } from "vitest";
+import type { CanvasApi } from "./canvas.tsx";
 import { parseShortcut } from "./commands.ts";
 import { createComponentOps } from "./components.ts";
 import { type CommandContext, editorCommands, ungroupNow } from "./editor-commands.ts";
@@ -75,6 +76,9 @@ describe("editor commands", () => {
       "zoom-out",
       "zoom-fit",
       "zoom-100",
+      "zoom-selection",
+      "toggle-hidden",
+      "toggle-lock",
       "view-design",
       "view-code",
       "reveal-in-code",
@@ -287,5 +291,83 @@ describe("editor commands", () => {
     if (!withComponent.ok) throw new Error(withComponent.error.message);
     expect(enabled({ doc: withComponent.doc, selection: ["inst"] })).toBe(false);
     expect(enabled({ doc: withComponent.doc, selection: [sections[1] as string] })).toBe(false);
+  });
+
+  it("Shift+2 zooms the canvas to the selection on the editing breakpoint", () => {
+    const calls: [string, string[]][] = [];
+    const noop = () => {};
+    const api: CanvasApi = {
+      fit: noop,
+      zoomTo: noop,
+      zoomIn: noop,
+      zoomOut: noop,
+      zoomToNodes: (bp, ids) => {
+        calls.push([bp, [...ids]]);
+      },
+    };
+    const base = context({ canvas: { current: api } });
+    const sections = childrenOf(base.doc?.nodes[base.pageRoot as string] as Node) as string[];
+    const zoom = (over: Partial<CommandContext>) =>
+      editorCommands({ ...base, ...over }).find((c) => c.shortcuts?.includes("Shift+2"));
+    expect(zoom({})?.id).toBe("zoom-selection");
+    expect(zoom({})?.group).toBe("View");
+    expect(zoom({})?.enabled?.()).toBe(false);
+    const cmd = zoom({
+      selection: [sections[0] as string, sections[2] as string],
+      editing: "mobile",
+    });
+    expect(cmd?.enabled?.()).toBe(true);
+    cmd?.run();
+    expect(calls).toEqual([["mobile", [sections[0], sections[2]]]]);
+    expect(base.applied).toHaveLength(0);
+  });
+
+  it("Mod+Shift+H hides the selection on the editing breakpoint in one transaction", () => {
+    const base = context();
+    const root = base.pageRoot as string;
+    const sections = childrenOf(base.doc?.nodes[root] as Node) as string[];
+    const hide = (over: Partial<CommandContext>) =>
+      editorCommands({ ...base, ...over }).find((c) => c.shortcuts?.includes("Mod+Shift+H"));
+    expect(hide({})?.id).toBe("toggle-hidden");
+    expect(hide({ editing: "tablet" })?.title).toBe("Hide or show on Tablet");
+    expect(hide({})?.enabled?.()).toBe(false);
+    expect(hide({ selection: [root] })?.enabled?.()).toBe(false);
+    const cmd = hide({
+      selection: [sections[0] as string, sections[1] as string],
+      editing: "tablet",
+    });
+    expect(cmd?.enabled?.()).toBe(true);
+    cmd?.run();
+    expect(base.applied).toEqual([
+      [
+        { op: "setNodeFields", nodeId: sections[0], fields: { hidden: { tablet: true } } },
+        { op: "setNodeFields", nodeId: sections[1], fields: { hidden: { tablet: true } } },
+      ],
+    ]);
+  });
+
+  it("Mod+Shift+L locks the selection, or unlocks it when it is all locked", () => {
+    const calls: [string[], boolean][] = [];
+    const setLocked = (ids: string[], on: boolean) => {
+      calls.push([ids, on]);
+    };
+    const base = context({ setLocked });
+    const root = base.pageRoot as string;
+    const [a, b] = childrenOf(base.doc?.nodes[root] as Node) as [string, string];
+    const lock = (over: Partial<CommandContext>) =>
+      editorCommands({ ...base, ...over }).find((c) => c.shortcuts?.includes("Mod+Shift+L"));
+    expect(lock({})?.id).toBe("toggle-lock");
+    expect(lock({})?.enabled?.()).toBe(false);
+    expect(lock({ selection: [root] })?.enabled?.()).toBe(false);
+    // Where the editor keeps no locks, there's nothing to toggle.
+    expect(lock({ selection: [a], setLocked: undefined })?.enabled?.()).toBe(false);
+    lock({ selection: [a, b], locked: new Set([a]) })?.run();
+    lock({ selection: [a, b], locked: new Set([a, b]) })?.run();
+    expect(calls).toEqual([
+      [[a, b], true],
+      [[a, b], false],
+    ]);
+    // Locks are editor state, not the document: nothing applied.
+    expect(base.applied).toHaveLength(0);
   });
 });

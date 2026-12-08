@@ -433,12 +433,11 @@ export function useLocks(projectId: string | undefined) {
       setLocked(new Set());
     }
   }, [key]);
-  const toggle = useCallback(
-    (id: string) =>
+  const update = useCallback(
+    (change: (next: Set<string>) => void) =>
       setLocked((cur) => {
         const next = new Set(cur);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        change(next);
         if (key) {
           try {
             localStorage.setItem(key, JSON.stringify([...next]));
@@ -450,5 +449,24 @@ export function useLocks(projectId: string | undefined) {
       }),
     [key],
   );
-  return useMemo(() => ({ locked, toggle }), [locked, toggle]);
+  const toggle = useCallback(
+    (id: string) =>
+      update((next) => {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }),
+    [update],
+  );
+  /** Locks or unlocks several layers at once (the Mod+Shift+L shortcut, P4B-9). */
+  const set = useCallback(
+    (ids: readonly string[], on: boolean) =>
+      update((next) => {
+        for (const id of ids) {
+          if (on) next.add(id);
+          else next.delete(id);
+        }
+      }),
+    [update],
+  );
+  return useMemo(() => ({ locked, toggle, set }), [locked, toggle, set]);
 }
