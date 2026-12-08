@@ -2,6 +2,7 @@ import { workspacesRepo } from "@zerocanvas/db";
 import { verifyMcpConsentRequest } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerContext } from "@/lib/server/context";
 import { mcpEnv } from "@/lib/server/mcp";
@@ -106,7 +107,12 @@ export default async function McpConsentPage({
           ) : null}
         </fieldset>
         <p className="text-xs text-muted-foreground">
-          Calls count toward your plan's monthly MCP calls; a screenshot counts as several.
+          Calls count toward your plan's weekly MCP calls; a screenshot counts as several. You can
+          disconnect it at any time in{" "}
+          <Link className="underline underline-offset-4" href="/settings/connections">
+            Settings → Connections
+          </Link>
+          .
         </p>
         <div className="flex gap-2">
           <Button type="submit" name="decision" value="allow" disabled={projects.length === 0}>

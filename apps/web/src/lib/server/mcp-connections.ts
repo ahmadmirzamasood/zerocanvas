@@ -2,7 +2,9 @@ import "server-only";
 import type { WorkspaceContext } from "@zerocanvas/auth";
 import {
   type McpConnection,
+  type McpConnectionView,
   mcpConnectionsResponseSchema,
+  mcpGrantIdSchema,
   signMcpConnectionsRequest,
 } from "@zerocanvas/protocol";
 import { ApiFailure } from "./api";
@@ -54,6 +56,30 @@ export async function listMcpConnections(
   return parsed.data.connections;
 }
 
+/**
+ * The same list for Settings → Connections, with project ids turned into names. Only projects
+ * of the signed-in workspace are looked up, so a grant can never name another workspace's.
+ */
+export async function listMcpConnectionViews(
+  ctx: WorkspaceContext,
+  env: Record<string, unknown>,
+  fetcher: Fetch = fetch,
+): Promise<McpConnectionView[]> {
+  const connections = await listMcpConnections(ctx, env, fetcher);
+  if (connections.length === 0) return [];
+  const names = new Map((await ctx.repos.projects.list()).map((p) => [p.id, p.name]));
+  return connections.map(({ projectIds, ...c }) => ({
+    ...c,
+    projectNames:
+      projectIds === null
+        ? null
+        : projectIds.flatMap((id) => {
+            const name = names.get(id);
+            return name === undefined ? [] : [name];
+          }),
+  }));
+}
+
 /** Disconnects one client: its grant and every token issued under it stop working. */
 export async function revokeMcpConnection(
   ctx: WorkspaceContext,
@@ -61,7 +87,10 @@ export async function revokeMcpConnection(
   grantId: string,
   fetcher: Fetch = fetch,
 ) {
-  const id = grantId.slice(0, 512);
+  const parsed = mcpGrantIdSchema.safeParse(grantId);
+  if (!parsed.success)
+    throw new ApiFailure("NOT_FOUND", "That connection is already gone. Reload the page.", 404);
+  const id = parsed.data;
   const current = await listMcpConnections(ctx, env, fetcher);
   const target = current.find((c) => c.id === id);
   if (!target)

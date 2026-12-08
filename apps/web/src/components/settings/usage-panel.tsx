@@ -73,7 +73,12 @@ export function UsagePanel({ initial: status }: { initial: UsageStatus }) {
 
       <p className="text-sm text-muted-foreground">
         ZeroCanvas doesn't run a model of its own. Your agent (Claude Code, Codex, Cursor and
-        others) connects over MCP, and its model usage is billed by its own provider.{" "}
+        others) connects over MCP, and its model usage is billed by its own provider. See or
+        disconnect connected agents in{" "}
+        <Link className="underline underline-offset-4" href="/settings/connections">
+          Connections
+        </Link>
+        .{" "}
         {status.plan === "free" ? (
           <Link className="underline underline-offset-4" href="/settings/billing">
             See plans
