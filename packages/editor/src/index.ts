@@ -6,6 +6,7 @@ export type {
   CodeAccess,
   CommentDraft,
   CommentsHost,
+  CopiedAssets,
   EditorHost,
   ExportHost,
   FontOption,
