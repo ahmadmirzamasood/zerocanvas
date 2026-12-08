@@ -99,7 +99,13 @@ async function register(): Promise<string> {
 /** Runs the whole authorization code flow for a client; returns the callback response. */
 async function authorize(
   client_id: string,
-  input: { user: string; ws: string; projects: string[]; scopes: ("read" | "write")[] },
+  input: {
+    user: string;
+    ws: string;
+    projects: string[];
+    scopes: ("read" | "write")[];
+    requested?: string;
+  },
 ) {
   const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64u(
@@ -110,7 +116,7 @@ async function authorize(
     response_type: "code",
     client_id,
     redirect_uri: REDIRECT,
-    scope: "read write",
+    scope: input.requested ?? "read write",
     state: "st4te",
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -124,7 +130,7 @@ async function authorize(
   const request = await verifyMcpConsentRequest(consent.searchParams.get("request") ?? "", SECRET);
   expect(request).toMatchObject({
     client: "Test client",
-    scopes: ["read", "write"],
+    scopes: input.requested === "read" ? ["read"] : ["read", "write"],
     redirectHost: "localhost",
   });
   const cookie = (auth.headers.getSetCookie?.() ?? [auth.headers.get("set-cookie") ?? ""])
@@ -150,7 +156,13 @@ async function authorize(
 
 /** Authorizes and exchanges the code for an access token. */
 async function connect(
-  input: { user: string; ws: string; projects: string[]; scopes: ("read" | "write")[] },
+  input: {
+    user: string;
+    ws: string;
+    projects: string[];
+    scopes: ("read" | "write")[];
+    requested?: string;
+  },
   client_id?: string,
 ) {
   const clientId = client_id ?? (await register());
@@ -380,6 +392,30 @@ describe("MCP server (T9)", () => {
     const out = await call(reader, "update_page", { projectId: ids.x, pageId: "x", title: "Nope" });
     expect(out.isError).toBe(true);
     expect(out.text).toContain("read-only");
+  });
+
+  it("lets the user grant write to a client that asked only for read, as Claude Code does", async () => {
+    // Claude Code requests the scopes the server advertises, which is the required `read` only.
+    const challenge = await server.fetch(`${MCP}/mcp`, { method: "POST" });
+    expect(challenge.headers.get("www-authenticate")).toContain('scope="read"');
+    const writer = await connect(
+      {
+        user: "alice",
+        ws: ids.wsA,
+        projects: [ids.x],
+        scopes: ["read", "write"],
+        requested: "read",
+      },
+      aliceClient,
+    );
+    const body = (await roomDoc(ids.x)).pages[0]?.root as string;
+    const out = await call(writer, "insert_nodes", {
+      projectId: ids.x,
+      parentId: body,
+      jsx: '<Stack id="granted-write" tag="section" />',
+    });
+    expect(out, out.text).toMatchObject({ isError: false });
+    expect((await roomDoc(ids.x)).nodes["granted-write"]?.type).toBe("frame");
   });
 
   it("enforces the per-minute rate limit and the weekly quota", async () => {

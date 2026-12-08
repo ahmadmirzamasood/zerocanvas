@@ -40,7 +40,8 @@ test("an MCP client connects through consent and edits only the chosen project",
     response_type: "code",
     client_id,
     redirect_uri: REDIRECT,
-    scope: "read write",
+    // Like Claude Code: it asks for the scopes the server advertises, only the required `read`.
+    scope: "read",
     state: "e2e",
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -51,6 +52,10 @@ test("an MCP client connects through consent and edits only the chosen project",
   await page.goto(auth.toString());
   await expect(page.getByRole("heading", { name: "Connect E2E MCP client" })).toBeVisible();
   await page.getByRole("checkbox", { name: /Shared with MCP/ }).check();
+  // Write is still offered, unticked because the client didn't ask for it; the user grants it.
+  const writeAccess = page.getByRole("checkbox", { name: /Change the design/ });
+  await expect(writeAccess).not.toBeChecked();
+  await writeAccess.check();
   await page.screenshot({ path: "test-results/mcp/consent.png" });
   // The client's redirect target isn't running: read the code from the redirect request.
   const [redirected] = await Promise.all([
