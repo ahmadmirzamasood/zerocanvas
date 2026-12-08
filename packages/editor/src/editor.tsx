@@ -45,6 +45,8 @@ import { useGuides } from "./guides.ts";
 import { compareDocuments } from "./history.ts";
 import { type CompareState, formatWhen, HistoryPanel, type VersionRef } from "./history-panel.tsx";
 import type { EditorHost } from "./host.ts";
+import { targetText, textEditOps, withDraftText } from "./inline-text.ts";
+import { drawnDraft, type TextEdit } from "./inline-text-editor.tsx";
 import { createNodes, type InsertTool, insertOps, insertTarget } from "./insert.ts";
 import { InsertToolbar } from "./insert-toolbar.tsx";
 import type { ComponentActions } from "./inspector/component-sections.tsx";
@@ -197,6 +199,16 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     [doc, selection],
   );
   const output = compiled.status === "loading" ? null : compiled.output;
+  /** Text edited in place on the canvas (P4B-7); the frames draw its draft until it commits. */
+  const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
+  const canvasDoc = useMemo(
+    () => (doc && textEdit ? withDraftText(doc, textEdit.target, drawnDraft(textEdit.draft)) : doc),
+    [doc, textEdit],
+  );
+  // The layer went away (undo elsewhere, a collaborator, another page): stop editing it.
+  useEffect(() => {
+    if (textEdit && (!doc || targetText(doc, textEdit.target) === null)) setTextEdit(null);
+  }, [doc, textEdit]);
   // Stable for the command list; reads the latest document, output and selection.
   const playLatest = useRef(() => {});
   playLatest.current = () => {
@@ -497,7 +509,18 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       nudgeBurst,
     ],
   );
-  useCommandKeys(commands);
+  // Every shortcut waits while text is edited on the canvas: keys belong to the text.
+  useCommandKeys(commands, textEdit !== null);
+  const finishTextEdit = () => {
+    const edit = textEdit;
+    setTextEdit(null);
+    if (!edit || !doc) return;
+    // One op, so one undo step. Nothing typed writes nothing (Escape cancels), even if a
+    // collaborator changed the text meanwhile.
+    const ops = edit.draft === edit.original ? [] : textEditOps(doc, edit.target, edit.draft);
+    const failure = ops.length ? apply(ops) : null;
+    if (failure) setClipboardNotice(`Couldn't change the text: ${failure.message}`);
+  };
 
   const componentActions: ComponentActions | undefined = realDoc
     ? {
@@ -779,7 +802,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     {...ctx}
                     doc={doc}
                     pageRoot={page.root}
-                    renderKey={output}
+                    renderKey={textEdit ? canvasDoc : output}
                     editing={activeBreakpoint}
                     onEditingChange={setBreakpoint}
                     selection={liveSelection}
@@ -787,6 +810,31 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     apply={apply}
                     guides={guides}
                     locked={locks.locked}
+                    onTextEdit={
+                      viewing || planLock
+                        ? undefined
+                        : (target, bp, caret) => {
+                            const original = targetText(doc, target);
+                            if (original === null) return;
+                            if (bp !== activeBreakpoint) setBreakpoint(bp);
+                            setTextEdit({
+                              target,
+                              bp,
+                              original,
+                              draft: original,
+                              caret: caret ?? original.length,
+                            });
+                          }
+                    }
+                    textEdit={
+                      textEdit
+                        ? {
+                            edit: textEdit,
+                            onDraft: (draft) => setTextEdit((t) => (t ? { ...t, draft } : t)),
+                            onDone: finishTextEdit,
+                          }
+                        : null
+                    }
                     imageDrop={
                       viewing || planLock
                         ? undefined
@@ -827,7 +875,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                 renderFrame={(bp) =>
                   output ? (
                     <RenderedFrame
-                      doc={doc}
+                      doc={canvasDoc ?? doc}
                       output={output}
                       pageId={page.id}
                       breakpoint={bp}

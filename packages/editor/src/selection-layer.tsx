@@ -54,6 +54,14 @@ import {
   marqueeSelection,
   selectionLevel,
 } from "./hit.ts";
+import { type TextTarget, textTargetAt } from "./inline-text.ts";
+import {
+  caretAt,
+  InlineTextEditor,
+  instanceLayerAt,
+  type TextEdit,
+  textElement,
+} from "./inline-text-editor.tsx";
 import type { Guides } from "./inspector/inspector.tsx";
 import { parentMap } from "./tree.ts";
 
@@ -152,6 +160,10 @@ export type SelectionLayerProps = {
   comments?: CanvasComments;
   /** Dropping an asset or image files on the canvas (P4B-3); absent where it isn't allowed. */
   imageDrop?: ImageDrop;
+  /** Double-click on a selected text layer edits it in place (P4B-7); absent when read-only. */
+  onTextEdit?: (target: TextTarget, bp: BreakpointId, caret: number | null) => void;
+  /** The text being edited in place, if any. */
+  textEdit?: { edit: TextEdit; onDraft: (draft: string) => void; onDone: () => void } | null;
 };
 
 export type ImageDrop = {
@@ -432,9 +444,22 @@ export function SelectionLayer(props: SelectionLayerProps) {
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const at = locate(e);
-    if (!at?.bp) return;
-    const next = drillTarget(pick(at.bp, at.local), selection.at(-1) ?? null);
-    if (next) props.onSelectionChange([next]);
+    if (!at?.bp || props.textEdit) return;
+    const path = pick(at.bp, at.local);
+    const next = drillTarget(path, selection.at(-1) ?? null);
+    if (next) return props.onSelectionChange([next]);
+    // Nothing deeper: a selected text layer (or a text layer of a selected instance) is edited.
+    const selected = selection.length === 1 ? (selection[0] as string) : null;
+    if (!props.onTextEdit || !selected) return;
+    const instance =
+      doc.nodes[selected]?.type === "instance"
+        ? textElement(world, at.bp, { kind: "node", nodeId: selected })
+        : null;
+    const layerId = instance ? instanceLayerAt(instance, e.clientX, e.clientY) : null;
+    const target = textTargetAt(doc, selected, path, layerId);
+    if (!target) return;
+    const el = textElement(world, at.bp, target);
+    props.onTextEdit(target, at.bp, el ? caretAt(el, layer.current, e.clientX, e.clientY) : null);
   };
 
   const startResize = (handle: Handle, e: React.PointerEvent) => {
@@ -530,7 +555,8 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const marqueeNow = marquee ? marqueeState(marquee) : null;
   const shown = marqueeNow?.selection ?? selection;
 
-  if (hover && !selection.includes(hover.id) && !session) {
+  const editingText = Boolean(props.textEdit);
+  if (hover && !selection.includes(hover.id) && !session && !editingText) {
     const b = boxesOf(hover.bp).get(hover.id);
     if (b) outline("hover", toScreen(hover.bp, b), "outline outline-1 outline-[#0d99ff]");
   }
@@ -551,7 +577,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const single = selection.length === 1 && selection[0] !== pageRoot ? selection[0] : null;
   const singleBox = single ? (resizing?.rect ?? editingBoxes.get(single)) : undefined;
   const singleScreen = singleBox ? toScreen(editing, singleBox) : null;
-  if (singleScreen && !dragging && !marquee) {
+  if (singleScreen && !dragging && !marquee && !editingText) {
     for (const h of HANDLES) {
       const x =
         singleScreen.x +
@@ -744,6 +770,15 @@ export function SelectionLayer(props: SelectionLayerProps) {
       onDrop={onDrop}
     >
       {overlays}
+      {props.textEdit ? (
+        <InlineTextEditor
+          edit={props.textEdit.edit}
+          world={world}
+          layer={layer.current}
+          onDraft={props.textEdit.onDraft}
+          onDone={props.textEdit.onDone}
+        />
+      ) : null}
     </div>
   );
 }
