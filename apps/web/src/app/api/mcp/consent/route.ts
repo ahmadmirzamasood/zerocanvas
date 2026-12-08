@@ -48,8 +48,9 @@ export const POST = withWorkspace(async (ctx, request) => {
     if (!(await ctx.repos.projects.get(parseProjectId(id))))
       throw new ApiFailure("NOT_FOUND", "That project doesn't exist or you can't access it.", 404);
   }
-  const scopes: ("read" | "write")[] =
-    form.get("write") === "1" && consent.scopes.includes("write") ? ["read", "write"] : ["read"];
+  // The user decides on write, whatever the client asked for: clients such as Claude Code request
+  // only the advertised `read` (P7-6 staging), and the provider lets consent grant more.
+  const scopes: ("read" | "write")[] = form.get("write") === "1" ? ["read", "write"] : ["read"];
   await ctx.repos.audit.record({
     actorUserId: ctx.user.id,
     action: "mcp.grant",
