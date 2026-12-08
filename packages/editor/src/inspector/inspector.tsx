@@ -38,6 +38,7 @@ import {
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { addAutoLayoutOps } from "../auto-layout.ts";
 import { checkBreakpointWidth } from "../breakpoints.ts";
+import { DEFAULT_FOCAL } from "../focal.ts";
 import { deleteOps, duplicateOps, makeAbsoluteOps } from "../gestures.ts";
 import type { AssetHost, ExportHost, FontOption, ImageExportRequest, PickerHost } from "../host.ts";
 import { BREAKPOINT_LABEL } from "../labels.ts";
@@ -1284,6 +1285,30 @@ function ImagePickers({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** Crop focal point (P4B-10), per breakpoint; also draggable on the canvas. */
+function FocalRow({ ctx }: { ctx: Ctx }) {
+  const focal = get(ctx, "focal") ?? DEFAULT_FOCAL;
+  const axis = (key: "x" | "y", label: string) => (
+    <NumberField
+      label={`Focal point ${label}`}
+      prefix={label}
+      unit="%"
+      min={0}
+      max={100}
+      value={focal[key]}
+      onCommit={(v) => set(ctx, "focal", { ...focal, [key]: Math.round(v) })}
+    />
+  );
+  return (
+    <PropRow ctx={ctx} label="Focal" keys={["focal"]}>
+      <div className="flex gap-1.5">
+        {axis("x", "X")}
+        {axis("y", "Y")}
+      </div>
+    </PropRow>
+  );
+}
+
 function ImageSection(props: { ctx: Ctx }) {
   const { ctx } = props;
   const { node, doc, apply } = ctx;
@@ -1323,6 +1348,7 @@ function ImageSection(props: { ctx: Ctx }) {
           onChange={(fit) => apply([{ op: "setNodeFields", nodeId: node.id, fields: { fit } }])}
         />
       </Row>
+      {node.fit === "crop" ? <FocalRow ctx={ctx} /> : null}
       <PropRow ctx={ctx} label="Ratio" keys={["aspectRatio"]}>
         <Segmented
           label="Aspect ratio"

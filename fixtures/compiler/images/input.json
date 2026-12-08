@@ -49,7 +49,7 @@
         }
       },
       "children": [
-        "n10"
+        "n13"
       ]
     },
     "n1": {
@@ -164,6 +164,98 @@
     },
     "n6": {
       "type": "image",
+      "name": "Focal",
+      "tag": "img",
+      "style": {
+        "desktop": {
+          "width": {
+            "type": "fixed",
+            "value": 320
+          },
+          "height": {
+            "type": "fixed",
+            "value": 180
+          },
+          "focal": {
+            "x": 25,
+            "y": 75
+          }
+        },
+        "tablet": {
+          "focal": {
+            "x": 25,
+            "y": 75
+          }
+        },
+        "mobile": {
+          "focal": {
+            "x": 60,
+            "y": 0
+          }
+        }
+      },
+      "assetId": "photo",
+      "alt": "Focal photo",
+      "decorative": false,
+      "fit": "crop",
+      "id": "n6"
+    },
+    "n7": {
+      "type": "image",
+      "name": "Focal figure",
+      "tag": "figure",
+      "style": {
+        "desktop": {
+          "width": {
+            "type": "fixed",
+            "value": 320
+          },
+          "height": {
+            "type": "fixed",
+            "value": 180
+          }
+        },
+        "tablet": {
+          "focal": {
+            "x": 100,
+            "y": 40
+          }
+        }
+      },
+      "assetId": "photo",
+      "alt": "Focal figure photo",
+      "decorative": false,
+      "fit": "crop",
+      "id": "n7"
+    },
+    "n8": {
+      "type": "image",
+      "name": "Focal unused",
+      "tag": "img",
+      "style": {
+        "desktop": {
+          "width": {
+            "type": "fixed",
+            "value": 320
+          },
+          "height": {
+            "type": "fixed",
+            "value": 180
+          },
+          "focal": {
+            "x": 10,
+            "y": 10
+          }
+        }
+      },
+      "assetId": "photo",
+      "alt": "Focal unused photo",
+      "decorative": false,
+      "fit": "fill",
+      "id": "n8"
+    },
+    "n9": {
+      "type": "image",
       "name": "Decorative",
       "tag": "img",
       "style": {
@@ -182,9 +274,9 @@
       "alt": "ignored",
       "decorative": true,
       "fit": "fill",
-      "id": "n6"
+      "id": "n9"
     },
-    "n7": {
+    "n10": {
       "type": "image",
       "name": "Placeholder",
       "tag": "img",
@@ -204,9 +296,9 @@
       "alt": "Coming soon",
       "decorative": false,
       "fit": "fill",
-      "id": "n7"
+      "id": "n10"
     },
-    "n8": {
+    "n11": {
       "type": "image",
       "name": "Empty placeholder",
       "tag": "img",
@@ -226,9 +318,9 @@
       "alt": "",
       "decorative": false,
       "fit": "fill",
-      "id": "n8"
+      "id": "n11"
     },
-    "n9": {
+    "n12": {
       "type": "image",
       "name": "Logo",
       "tag": "img",
@@ -248,9 +340,9 @@
       "alt": "Acme",
       "decorative": false,
       "fit": "fit",
-      "id": "n9"
+      "id": "n12"
     },
-    "n10": {
+    "n13": {
       "type": "frame",
       "name": "Images",
       "tag": "div",
@@ -270,9 +362,12 @@
         "n6",
         "n7",
         "n8",
-        "n9"
+        "n9",
+        "n10",
+        "n11",
+        "n12"
       ],
-      "id": "n10"
+      "id": "n13"
     }
   },
   "components": {},

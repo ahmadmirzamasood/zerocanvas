@@ -18,7 +18,7 @@ import {
   rectFromPoints,
   rectsTouch,
 } from "@zerocanvas/layout";
-import type { BreakpointId, ProjectDocument } from "@zerocanvas/model";
+import type { BreakpointId, Focal, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import { cn } from "@zerocanvas/ui/lib/utils";
 import {
@@ -33,6 +33,7 @@ import {
 import { ASSET_DRAG_TYPE, type InsertDrop, insertDropAt } from "./asset-drop.ts";
 import { type Camera, screenToWorld, worldRectToScreen } from "./camera.ts";
 import { offsetIn, pinPoint } from "./comments.ts";
+import { focalAt, focalFromPoint, focalOps } from "./focal.ts";
 import type { FrameBox } from "./frames.ts";
 import {
   type DragContext,
@@ -111,6 +112,15 @@ type Session =
       rect: Rect;
       guides: Guide[];
       frame: Rect;
+    }
+  | {
+      /** Dragging a cropped image's focal point marker (P4B-10). */
+      kind: "focal";
+      id: string;
+      /** The image's box on screen; the point is the pointer's place in it. */
+      screen: Rect;
+      start: Focal;
+      focal: Focal;
     }
   | {
       /** A press on the canvas or a frame's background: a click, or a drag-a-box (P4B-4). */
@@ -332,6 +342,12 @@ export function SelectionLayer(props: SelectionLayerProps) {
       setHover(id ? { bp: at.bp, id } : null);
       return;
     }
+    if (session.kind === "focal") {
+      const focal = focalFromPoint(session.screen, at.screen);
+      previewFocal(session.id, focal);
+      setSession({ ...session, focal });
+      return;
+    }
     if (session.kind === "marquee") {
       const end = screenToWorld(camera, at.screen);
       const moved =
@@ -385,6 +401,13 @@ export function SelectionLayer(props: SelectionLayerProps) {
     const s = session;
     setSession(null);
     if (!s || s.kind === "press") return;
+    if (s.kind === "focal") {
+      const moved = s.focal.x !== s.start.x || s.focal.y !== s.start.y;
+      // The preview stays until the compiled CSS with the new point arrives.
+      if (moved && !props.apply(focalOps(s.id, editing, s.focal))) focalPreview.current = s.id;
+      else previewFocal(s.id, null);
+      return;
+    }
     if (s.kind === "marquee") {
       if (!s.moved) return props.onSelectionChange(s.click);
       if (s.bp && s.bp !== editing) props.onEditingChange(s.bp);
@@ -433,6 +456,33 @@ export function SelectionLayer(props: SelectionLayerProps) {
     if (!at?.bp) return;
     const next = drillTarget(pick(at.bp, at.local), selection.at(-1) ?? null);
     if (next) props.onSelectionChange([next]);
+  };
+
+  /**
+   * Shows a dragged focal point on the rendered image before it is applied (an inline
+   * `object-position` the next render no longer needs); null removes it.
+   */
+  const previewFocal = (id: string, focal: Focal | null) => {
+    const el = world?.querySelector(
+      `[data-zc-frame="${editing}"] [data-zc-node="${CSS.escape(id)}"]`,
+    );
+    const img = el instanceof HTMLImageElement ? el : el?.querySelector("img");
+    if (img) img.style.objectPosition = focal ? `${focal.x}% ${focal.y}%` : "";
+  };
+
+  const focalPreview = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderKey is the compile output.
+  useLayoutEffect(() => {
+    const id = focalPreview.current;
+    focalPreview.current = null;
+    if (id) previewFocal(id, null);
+  }, [props.renderKey]);
+
+  const startFocal = (id: string, screen: Rect, focal: Focal, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    layer.current?.setPointerCapture(e.pointerId);
+    setSession({ kind: "focal", id, screen, start: focal, focal });
   };
 
   const startResize = (handle: Handle, e: React.PointerEvent) => {
@@ -582,6 +632,31 @@ export function SelectionLayer(props: SelectionLayerProps) {
           {Math.round(singleBox?.width ?? 0)} × {Math.round(singleBox?.height ?? 0)}
         </div>,
       );
+  }
+
+  // A cropped image's focal point (P4B-10): drag it to choose what the crop keeps in view.
+  const focusing = session?.kind === "focal" ? session : null;
+  const singleNode = single ? doc.nodes[single] : undefined;
+  const focal = focusing?.focal ?? (singleNode ? focalAt(doc, singleNode, editing) : null);
+  if (single && singleScreen && focal && !dragging && !marquee && !resizing) {
+    const screen = singleScreen;
+    overlays.push(
+      <div
+        key="focal"
+        data-testid="focal-marker"
+        data-focal={`${focal.x},${focal.y}`}
+        aria-hidden
+        title={`Focal point ${focal.x}%, ${focal.y}%`}
+        onPointerDown={(e) => startFocal(single, screen, focal, e)}
+        className="absolute grid size-6 -translate-x-1/2 -translate-y-1/2 cursor-move place-items-center"
+        style={{
+          left: screen.x + (screen.width * focal.x) / 100,
+          top: screen.y + (screen.height * focal.y) / 100,
+        }}
+      >
+        <span className="size-3 rounded-full border-2 border-white bg-[#0d99ff] shadow-[0_0_0_1px_rgb(0_0_0/0.2),0_1px_3px_rgb(0_0_0/0.3)]" />
+      </div>,
+    );
   }
 
   const guides: Guide[] =
