@@ -28,9 +28,13 @@ function Keys({ shortcut }: { shortcut: string }) {
   );
 }
 
-/** One keyboard listener for every command. Typing in fields is left alone. */
-export function useCommandKeys(commands: readonly Command[]) {
+/**
+ * One keyboard listener for every command. Typing in fields is left alone. `suspended` turns
+ * every shortcut off, even those that work in fields (inline text editing on the canvas).
+ */
+export function useCommandKeys(commands: readonly Command[], suspended = false) {
   useEffect(() => {
+    if (suspended) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
@@ -45,7 +49,7 @@ export function useCommandKeys(commands: readonly Command[]) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commands]);
+  }, [commands, suspended]);
 }
 
 export function CommandPalette(props: {
