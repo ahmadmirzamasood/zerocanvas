@@ -17,6 +17,7 @@ import {
   type Rect,
   rectFromPoints,
   rectsTouch,
+  type Spacing,
 } from "@zerocanvas/layout";
 import type { BreakpointId, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
@@ -110,6 +111,7 @@ type Session =
       start: { x: number; y: number };
       rect: Rect;
       guides: Guide[];
+      spacing: Spacing[];
       frame: Rect;
     }
   | {
@@ -377,8 +379,8 @@ export function SelectionLayer(props: SelectionLayerProps) {
     }
     const dx = (at.screen.x - session.start.x) / camera.zoom;
     const dy = (at.screen.y - session.start.y) / camera.zoom;
-    const { rect, guides } = resizePreview(session.ctx, dx, dy, e.shiftKey);
-    setSession({ ...session, rect, guides });
+    const { rect, guides, spacing } = resizePreview(session.ctx, dx, dy, e.shiftKey);
+    setSession({ ...session, rect, guides, spacing });
   };
 
   const onPointerUp = () => {
@@ -464,6 +466,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
       start: { x: e.clientX - (box0?.left ?? 0), y: e.clientY - (box0?.top ?? 0) },
       rect: box,
       guides: [],
+      spacing: [],
       frame,
     });
   };
@@ -606,6 +609,17 @@ export function SelectionLayer(props: SelectionLayerProps) {
           }}
         />,
       );
+  }
+
+  // Equal spacing (P4B-8): each matching gap, with end caps and its size.
+  const spacing: Spacing[] =
+    resizing?.spacing ?? (dragging?.preview.kind === "absolute" ? dragging.preview.spacing : []);
+  for (const [i, sp] of spacing.entries()) {
+    const r =
+      sp.axis === "x"
+        ? toScreen(guideFrame, { x: sp.from, y: sp.at, width: sp.to - sp.from, height: 0 })
+        : toScreen(guideFrame, { x: sp.at, y: sp.from, width: 0, height: sp.to - sp.from });
+    if (r) overlays.push(spacingMarker(i, sp, r));
   }
 
   if (marquee) {
@@ -782,6 +796,47 @@ function measureLine(i: number, m: Measure, toScreen: (r: Rect) => Rect | null):
         className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-[#f24822] px-1 font-mono text-[10px] leading-4 text-white tabular-nums"
       >
         {Math.round(m.distance)}
+      </span>
+    </div>
+  );
+}
+
+/** End-cap length on screen for spacing markers. */
+const CAP_PX = 8;
+
+/** One equal gap: a line across the gap, caps at both ends and the gap in pixels. */
+function spacingMarker(i: number, sp: Spacing, r: Rect): ReactNode {
+  const across = sp.axis === "x";
+  const cap = across
+    ? "absolute top-1/2 h-2 w-px -translate-y-1/2 bg-[#f24822]"
+    : "absolute left-1/2 h-px w-2 -translate-x-1/2 bg-[#f24822]";
+  return (
+    <div
+      key={`sp-${i}`}
+      data-testid="spacing-marker"
+      data-gap={Math.round(sp.gap)}
+      className="pointer-events-none absolute"
+      style={{
+        left: across ? r.x : r.x - CAP_PX / 2,
+        top: across ? r.y - CAP_PX / 2 : r.y,
+        width: across ? Math.max(1, r.width) : CAP_PX,
+        height: across ? CAP_PX : Math.max(1, r.height),
+      }}
+    >
+      <div
+        className={
+          across
+            ? "absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[#f24822]"
+            : "absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[#f24822]"
+        }
+      />
+      <div className={cap} style={across ? { left: 0 } : { top: 0 }} />
+      <div className={cap} style={across ? { right: 0 } : { bottom: 0 }} />
+      <span
+        data-testid="spacing-label"
+        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-[#f24822] px-1 font-mono text-[10px] leading-4 text-white tabular-nums"
+      >
+        {Math.round(sp.gap)}
       </span>
     </div>
   );

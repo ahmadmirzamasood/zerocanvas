@@ -294,6 +294,9 @@ describe("assetsRepo", () => {
     const other = forWorkspace(t.db, b.id).assets;
     expect(await other.get(pa.id, mine.id)).toBeNull();
     expect(await other.findByKey(pa.id, mine.r2Key)).toBeNull();
+    // Whether a stored file is still used is answered per workspace (P4B-12).
+    expect(await other.keyInUse(mine.r2Key)).toBe(false);
+    expect(await forWorkspace(t.db, a.id).assets.keyInUse(mine.r2Key)).toBe(true);
     expect((await other.delete(pa.id, mine.id)).deleted).toBeNull();
     expect(await forWorkspace(t.db, a.id).assets.get(pa.id, mine.id)).not.toBeNull();
   });

@@ -100,3 +100,65 @@ test("copy, cut and paste layers across pages and projects", async ({ page, cont
   await other.keyboard.press("Escape");
   await other.screenshot({ path: "test-results/clipboard-pasted.png" });
 });
+
+const SVG_BLUE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#2563eb"/></svg>';
+
+test("an image pasted into another project keeps its file (P4B-12)", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Images A", templateId: "landing" });
+  await expect(page.getByTestId("zoom-level")).not.toHaveText("100%");
+
+  // Upload an image and insert it; the new image layer is selected.
+  await page.getByRole("tab", { name: "Assets" }).click();
+  const panel = page.getByTestId("assets-panel");
+  await panel.getByLabel("Choose images to upload").setInputFiles({
+    name: "blue.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(SVG_BLUE),
+  });
+  await panel.getByRole("button", { name: "Insert blue.svg" }).click();
+  await expect(page.locator('[data-frame="desktop"] main img')).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+c");
+
+  // Another project of the same workspace.
+  const res = await context.request.post("/api/projects", {
+    data: { name: "Images B", framework: "nextjs", templateId: "blank" },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(res.status()).toBe(201);
+  const { project } = (await res.json()) as { project: { id: string } };
+  const other = await context.newPage();
+  await other.setViewportSize({ width: 1600, height: 1000 });
+  await other.goto(`/p/${project.id}`);
+  await expect(other.getByTestId("sync-status")).toHaveText("Online");
+  await expect(other.getByTestId("zoom-level")).not.toHaveText("100%");
+  await other.keyboard.press("ControlOrMeta+v");
+
+  // The image keeps its file: served to project B, which now lists the asset too.
+  const img = other.locator('[data-frame="desktop"] main img');
+  await expect(img).toHaveCount(1);
+  await expect(img).toHaveAttribute(
+    "src",
+    new RegExp(`^/api/projects/${project.id}/files/assets/[0-9a-f]{64}\\.svg`),
+  );
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(40);
+  await expect(other.getByRole("status").filter({ hasText: "placeholder" })).toHaveCount(0);
+  await other.getByRole("tab", { name: "Assets" }).click();
+  await expect(
+    other.getByTestId("assets-panel").getByRole("button", { name: "Insert blue.svg" }),
+  ).toBeVisible();
+  // The storage meter counts the shared file once.
+  const usage = await other.request.get(`/api/projects/${project.id}/assets`);
+  expect(((await usage.json()) as { usage: { files: number } }).usage.files).toBe(1);
+  await other.screenshot({ path: "test-results/clipboard-image-pasted.png" });
+
+  // The paste, asset included, is one undo step.
+  await other.keyboard.press("Escape");
+  await other.keyboard.press("ControlOrMeta+z");
+  await expect(img).toHaveCount(0);
+  await expect(
+    other.getByTestId("assets-panel").getByRole("button", { name: "Insert blue.svg" }),
+  ).toHaveCount(0);
+});

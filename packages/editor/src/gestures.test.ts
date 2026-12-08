@@ -153,6 +153,29 @@ describe("gestures are one transaction each", () => {
     expect(next.nodes[heading]?.style.desktop).toMatchObject({ left: 0, top: 40 });
   });
 
+  it("an absolute move snaps to the gap its siblings use and reports the markers", () => {
+    const { doc, root, sections } = landing();
+    const hero = sections[0] as string;
+    const heading = childrenOf(doc.nodes[hero] as never)[0] as string;
+    const b = boxes(doc, root, sections);
+    const next = commit(
+      doc,
+      makeAbsoluteOps(heading, "desktop", b.get(heading) as Rect, b.get(hero) as Rect),
+    );
+    // The paragraph (100–150) and button (160–210) are 10 apart. Dropping the heading with its
+    // top at 218 snaps it to 220: 10 below the button.
+    const ctx = dragCtx(next, root, sections, [heading], { x: 400, y: 60 });
+    const preview = dragPreview(ctx, { x: 400, y: 238 });
+    if (preview.kind !== "absolute") throw new Error("expected an absolute move");
+    expect(preview.spacing).toEqual([
+      { axis: "y", from: 150, to: 160, at: 600, gap: 10 },
+      { axis: "y", from: 210, to: 220, at: 600, gap: 10 },
+    ]);
+    expect(commit(next, dragOps(ctx, preview)).nodes[heading]?.style.desktop).toMatchObject({
+      top: 220,
+    });
+  });
+
   it("an absolute move at tablet only overrides tablet", () => {
     const { doc, root, sections } = landing();
     const hero = sections[0] as string;
