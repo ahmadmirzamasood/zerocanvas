@@ -24,7 +24,7 @@ wasm-bindgen = "=0.2.130"
 # Golden tests parse every generated .ts/.tsx file (ARCHITECTURE §3). Not shipped in the WASM.
 oxc_allocator = "0.160.0"
 oxc_parser = "0.160.0"
-oxc_span = "0.160.0"
+oxc_span = "0.161.0"
 
 [lints]
 workspace = true
