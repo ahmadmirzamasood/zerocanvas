@@ -171,7 +171,25 @@ async function connect(
     }),
   });
   expect(token.status, await token.clone().text()).toBe(200);
-  return ((await token.json()) as { access_token: string }).access_token;
+  const issued = (await token.json()) as { access_token: string; refresh_token: string };
+  refreshTokens.set(issued.access_token, { clientId, refresh: issued.refresh_token });
+  return issued.access_token;
+}
+
+/** Refresh tokens by the access token issued with them, for the revoke test. */
+const refreshTokens = new Map<string, { clientId: string; refresh: string }>();
+
+async function refresh(accessToken: string) {
+  const issued = refreshTokens.get(accessToken);
+  return server.fetch(`${MCP}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: issued?.refresh ?? "",
+      client_id: issued?.clientId ?? "",
+    }),
+  });
 }
 
 let rpcId = 0;
@@ -419,11 +437,11 @@ describe("MCP server (T9)", () => {
         await signMcpConnectionsRequest({ action: "revoke", sub: user, ws, grantId }, SECRET),
       );
 
-    // Earlier tests left Alice connected; the list shows it, without project ids or tokens.
+    // Earlier tests left Alice connected; the list shows it with its projects, never tokens.
     const before = await list("alice", ids.wsA);
     expect(before.length).toBeGreaterThan(0);
-    expect(before[0]).toMatchObject({ client: "Test client" });
-    expect(JSON.stringify(before)).not.toContain(ids.x);
+    expect(before[0]).toMatchObject({ client: "Test client", projectIds: [ids.x] });
+    expect(JSON.stringify(before)).not.toMatch(/alice:[\w-]+:[\w-]+/);
     const bobs = (await list("bob", ids.wsB)).map((c) => c.id);
     for (const c of before) expect(bobs).not.toContain(c.id);
 
@@ -447,10 +465,25 @@ describe("MCP server (T9)", () => {
       projects: [ids.x, ids.y],
       scopes: ["read"],
     });
+    expect((await list("alice", ids.wsA))[0]).toMatchObject({ lastUsedAt: null });
     expect((await rpc(token, "tools/list")).status).toBe(200);
+    // Last use is written after the response (waitUntil), so it may take a moment to show.
+    await expect
+      .poll(async () => (await list("alice", ids.wsA))[0]?.lastUsedAt ?? null)
+      .toMatch(/^\d{4}-\d{2}-\d{2}T/);
     const [fresh] = await list("alice", ids.wsA);
-    expect(fresh).toMatchObject({ client: "Test client", scopes: ["read"], projects: 2 });
+    expect(fresh).toMatchObject({
+      client: "Test client",
+      scopes: ["read"],
+      projects: 2,
+      projectIds: [ids.x, ids.y],
+    });
     await revoke("alice", ids.wsA, (fresh as McpConnection).id);
+    // Cut off at once: the access token is refused, and so is the refresh token.
     expect((await rpc(token, "tools/list")).status).toBe(401);
+    const refreshed = await refresh(token);
+    expect(refreshed.status).toBe(400);
+    expect(await refreshed.json()).toMatchObject({ error: "invalid_grant" });
+    expect(await list("alice", ids.wsA)).toEqual([]);
   }, 60_000);
 });
