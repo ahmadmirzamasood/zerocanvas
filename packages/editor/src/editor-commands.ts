@@ -29,6 +29,7 @@ import { type ArrowDir, nudgeOps } from "./nudge.ts";
 import { addPageOps } from "./pages.ts";
 import type { LeftTab, RightTab } from "./panels.tsx";
 import { parentMap } from "./tree.ts";
+import { type UngroupLoss, ungroupable, ungroupLosses, ungroupOps } from "./ungroup.ts";
 
 export type CommandContext = {
   doc: ProjectDocument | null;
@@ -68,7 +69,22 @@ export type CommandContext = {
   locked?: ReadonlySet<string>;
   /** Names the undo group of a nudge, so a burst of arrow presses is one step (P4B-5). */
   nudgeBurst?: (key: string) => string;
+  /**
+   * Asks before an Ungroup that loses styling (P4B-6); the editor calls `ungroupNow` once the
+   * user confirms. Without it, Ungroup runs straight away (Undo restores the layer).
+   */
+  confirmUngroup?: (request: { id: string; name: string; losses: UngroupLoss[] }) => void;
 };
+
+/** Ungroups `id` against the current document and selects its children. */
+export function ungroupNow(
+  ctx: Pick<CommandContext, "doc" | "editing" | "measure" | "apply" | "setSelection">,
+  id: string,
+): void {
+  if (!ctx.doc) return;
+  const r = ungroupOps(ctx.doc, id, ctx.editing, ctx.measure);
+  if (r && !ctx.apply(r.ops)) ctx.setSelection(r.children);
+}
 
 /** Align shortcuts (P4B-2): A/D left and right, H/V centres, W/S top and bottom. */
 const ALIGN_COMMANDS = [
@@ -134,6 +150,19 @@ export function editorCommands(ctx: CommandContext): Command[] {
     if (!doc || !ctx.measure || selection.includes(ctx.pageRoot ?? "")) return;
     const r = groupIntoStackOps(doc, selection, ctx.editing, ctx.measure, newId);
     if (r && !ctx.apply(r.ops)) ctx.setSelection([r.stackId]);
+  };
+
+  const ungroupTarget = () => {
+    const id = single();
+    return doc && id && id !== ctx.pageRoot && ungroupable(doc, parents, id) ? id : null;
+  };
+  const ungroup = () => {
+    const id = ungroupTarget();
+    if (!doc || !id) return;
+    const losses = ungroupLosses(doc, id);
+    if (losses.length && ctx.confirmUngroup)
+      ctx.confirmUngroup({ id, name: doc.nodes[id]?.name ?? "", losses });
+    else ungroupNow(ctx, id);
   };
 
   const selectAll = () =>
@@ -338,6 +367,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
         Boolean(doc && selection.length > 0 && groupable(doc, parents, selection)) &&
         !selection.includes(ctx.pageRoot ?? ""),
       run: () => groupStack(),
+    },
+    {
+      id: "ungroup",
+      title: "Ungroup",
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+G"],
+      enabled: () => ungroupTarget() !== null,
+      run: ungroup,
     },
     ...ALIGN_COMMANDS.map(
       ([mode, title, key]): Command => ({

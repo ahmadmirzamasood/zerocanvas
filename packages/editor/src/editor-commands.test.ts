@@ -2,7 +2,8 @@ import { childrenOf, type Node, templateDocument } from "@zerocanvas/model";
 import { applyTransaction, type Op } from "@zerocanvas/ops";
 import { describe, expect, it } from "vitest";
 import { parseShortcut } from "./commands.ts";
-import { type CommandContext, editorCommands } from "./editor-commands.ts";
+import { createComponentOps } from "./components.ts";
+import { type CommandContext, editorCommands, ungroupNow } from "./editor-commands.ts";
 
 function context(over: Partial<CommandContext> = {}): CommandContext & { applied: Op[][] } {
   const doc = templateDocument("landing", {
@@ -68,6 +69,7 @@ describe("editor commands", () => {
       "nudge-down-big",
       "add-auto-layout",
       "group-stack",
+      "ungroup",
       "toggle-absolute",
       "zoom-in",
       "zoom-out",
@@ -212,5 +214,78 @@ describe("editor commands", () => {
         .find((c) => c.id === "nudge-up")
         ?.enabled?.(),
     ).toBe(false);
+  });
+
+  it("Mod+Shift+G ungroups a frame, asking first when the frame's styling would be lost", () => {
+    const base = context();
+    const root = base.pageRoot as string;
+    const hero = childrenOf(base.doc?.nodes[root] as Node)[0] as string;
+    const heroKids = [...childrenOf(base.doc?.nodes[hero] as Node)];
+    const filled = applyTransaction(
+      base.doc as never,
+      [
+        {
+          op: "setProp",
+          nodeId: hero,
+          breakpoint: "desktop",
+          key: "fill",
+          value: { type: "solid", color: "#ffeecc" },
+        },
+      ],
+      { pagesPerProject: 100 },
+    );
+    if (!filled.ok) throw new Error(filled.error.message);
+    const requests: unknown[] = [];
+    let picked: string[] = [];
+    const ctx = context({
+      doc: filled.doc,
+      selection: [hero],
+      confirmUngroup: (r) => requests.push(r),
+      setSelection: (ids) => {
+        picked = ids;
+      },
+    });
+    const cmd = editorCommands(ctx).find((c) => c.shortcuts?.includes("Mod+Shift+G"));
+    expect(cmd?.id).toBe("ungroup");
+    expect(cmd?.enabled?.()).toBe(true);
+    cmd?.run();
+    // Asked, nothing applied yet.
+    expect(requests).toEqual([
+      expect.objectContaining({ id: hero, losses: expect.arrayContaining(["fill"]) }),
+    ]);
+    expect(ctx.applied).toHaveLength(0);
+    // Confirmed: one transaction, the children selected.
+    ungroupNow(ctx, hero);
+    expect(ctx.applied).toHaveLength(1);
+    expect(ctx.applied[0]?.at(-1)).toEqual({ op: "deleteNode", nodeId: hero });
+    expect(picked).toEqual(heroKids);
+    // Where the editor can't ask, it ungroups at once (Undo restores it).
+    const direct = context({ doc: filled.doc, selection: [hero] });
+    editorCommands(direct)
+      .find((c) => c.id === "ungroup")
+      ?.run();
+    expect(direct.applied).toHaveLength(1);
+  });
+
+  it("can't ungroup the page, several layers, an instance or a component main", () => {
+    const base = context();
+    const root = base.pageRoot as string;
+    const sections = childrenOf(base.doc?.nodes[root] as Node) as string[];
+    const enabled = (over: Partial<CommandContext>) =>
+      editorCommands({ ...base, ...over })
+        .find((c) => c.id === "ungroup")
+        ?.enabled?.();
+    expect(enabled({ selection: [] })).toBe(false);
+    expect(enabled({ selection: [root] })).toBe(false);
+    expect(enabled({ selection: [sections[0] as string, sections[1] as string] })).toBe(false);
+    const made = createComponentOps(base.doc as never, sections[1] as string, {
+      component: "cmp",
+      instance: "inst",
+    });
+    if (!made.ok) throw new Error(made.message);
+    const withComponent = applyTransaction(base.doc as never, made.ops, { pagesPerProject: 100 });
+    if (!withComponent.ok) throw new Error(withComponent.error.message);
+    expect(enabled({ doc: withComponent.doc, selection: ["inst"] })).toBe(false);
+    expect(enabled({ doc: withComponent.doc, selection: [sections[1] as string] })).toBe(false);
   });
 });
