@@ -39,12 +39,29 @@ export type AssetUsage = {
 };
 
 /** Uploads and file URLs (P5-4). The app checks, sanitizes and stores files server-side. */
+/** Assets the server added to this project for a paste from another one (P4B-12). */
+export type CopiedAssets = {
+  ok: true;
+  /** Source asset id → this project's asset for the same stored file. */
+  assets: Record<string, Asset>;
+  /** Assets that stayed behind, with the reason to show. */
+  refused: { id: string; message: string }[];
+};
+
 export type AssetHost = {
   /** Uploads one file; the asset comes back ready for an `upsertAsset` op. */
   upload: (file: File) => Promise<{ ok: true; asset: Asset } | { ok: false; message: string }>;
   /** An authorized URL for the file, optionally a resized variant. */
   url: (asset: Asset, width?: number) => string;
   usage: () => Promise<AssetUsage | null>;
+  /**
+   * Brings assets of another project in the same workspace into this one (P4B-12), so a
+   * paste keeps their images. Absent where that isn't available.
+   */
+  copy?: (
+    sourceProjectId: string,
+    assetIds: string[],
+  ) => Promise<CopiedAssets | { ok: false; message: string }>;
 };
 
 /** One page exported as an image (Page inspector, Export section). */
