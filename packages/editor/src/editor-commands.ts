@@ -25,6 +25,7 @@ import { deleteOps, duplicateOps, isAbsolute, reorderOps } from "./gestures.ts";
 import { selectAllTargets } from "./hit.ts";
 import { INSERT_LABEL, INSERT_SHORTCUT, INSERT_TOOLS, type InsertTool } from "./insert.ts";
 import { BREAKPOINT_LABEL } from "./labels.ts";
+import { hideToggleOps, lockToggle } from "./layer-toggles.ts";
 import { type ArrowDir, nudgeOps } from "./nudge.ts";
 import { addPageOps } from "./pages.ts";
 import type { LeftTab, RightTab } from "./panels.tsx";
@@ -67,6 +68,8 @@ export type CommandContext = {
   clipboard?: { copy: () => void; cut: () => void; paste: () => void };
   /** Layers locked on the canvas; Select all skips them (P4B-4). */
   locked?: ReadonlySet<string>;
+  /** Locks or unlocks layers, as the Layers panel's lock button does (P4B-9). */
+  setLocked?: (ids: string[], locked: boolean) => void;
   /** Names the undo group of a nudge, so a burst of arrow presses is one step (P4B-5). */
   nudgeBurst?: (key: string) => string;
   /**
@@ -176,6 +179,9 @@ export function editorCommands(ctx: CommandContext): Command[] {
           locked: ctx.locked,
         })
       : [];
+
+  const hideOps = () => (doc ? hideToggleOps(doc, selection, ctx.editing, ctx.pageRoot) : null);
+  const lockFor = () => (doc ? lockToggle(selection, ctx.locked, ctx.pageRoot) : null);
 
   const commands: Command[] = [
     // Before "Select parent", which also uses Escape: leaving comment mode comes first.
@@ -406,6 +412,28 @@ export function editorCommands(ctx: CommandContext): Command[] {
       }),
     ),
     {
+      id: "toggle-hidden",
+      title: `Hide or show on ${BREAKPOINT_LABEL[ctx.editing]}`,
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+H"],
+      enabled: () => Boolean(hideOps()?.length),
+      run: () => {
+        const ops = hideOps();
+        if (ops?.length) ctx.apply(ops);
+      },
+    },
+    {
+      id: "toggle-lock",
+      title: "Lock or unlock",
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+L"],
+      enabled: () => Boolean(ctx.setLocked && lockFor()),
+      run: () => {
+        const r = lockFor();
+        if (r) ctx.setLocked?.(r.ids, r.lock);
+      },
+    },
+    {
       id: "toggle-absolute",
       title: "Toggle absolute position",
       group: "Arrange",
@@ -441,6 +469,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
       group: "View",
       shortcuts: ["Shift+1"],
       run: () => ctx.canvas.current?.fit(),
+    },
+    {
+      id: "zoom-selection",
+      title: "Zoom to selection",
+      group: "View",
+      shortcuts: ["Shift+2"],
+      enabled: has,
+      run: () => ctx.canvas.current?.zoomToNodes(ctx.editing, selection),
     },
     {
       id: "zoom-100",

@@ -488,6 +488,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         comments: commentMode,
         clipboard,
         locked: locks.locked,
+        setLocked: locks.set,
         nudgeBurst,
         confirmUngroup: setUngroupRequest,
       }),
@@ -504,6 +505,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       openTour,
       clipboard,
       locks.locked,
+      locks.set,
       nudgeBurst,
     ],
   );
