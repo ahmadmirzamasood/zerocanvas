@@ -118,3 +118,21 @@ export type AssetUsageDto = {
   maxFiles: number | null;
   maxFileBytes: number | null;
 };
+
+/** Most assets one paste can bring from another project (P4B-12). */
+export const COPY_ASSETS_MAX = 100;
+
+/**
+ * `POST /api/projects/:id/assets/copies`: bring assets of another project in the same
+ * workspace into this one, for a paste (P4B-12). The ids come from clipboard content, which is
+ * untrusted: the server looks each one up in the source project of the caller's workspace.
+ */
+export const copyAssetsInput = z.strictObject({
+  sourceProjectId: z.uuid(),
+  assetIds: z
+    .array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/))
+    .min(1)
+    .max(COPY_ASSETS_MAX)
+    .transform((ids) => [...new Set(ids)]),
+});
+export type CopyAssetsInput = z.input<typeof copyAssetsInput>;

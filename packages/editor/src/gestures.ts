@@ -14,6 +14,7 @@ import {
   type Point,
   type Rect,
   resizeRect,
+  type Spacing,
   snapMove,
   snapResize,
   snapTargets,
@@ -204,6 +205,8 @@ export type DragPreview =
       kind: "absolute";
       moves: { id: string; rect: Rect; left: number; top: number }[];
       guides: Guide[];
+      /** Equal-spacing markers (P4B-8). */
+      spacing: Spacing[];
     }
   | {
       kind: "flow";
@@ -249,7 +252,7 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
       const rect = { ...b, x: b.x + sdx, y: b.y + sdy };
       return [{ id, rect, left: rect.x - parentBox.x, top: rect.y - parentBox.y }];
     });
-    return { kind: "absolute", moves, guides: snapped.guides };
+    return { kind: "absolute", moves, guides: snapped.guides, spacing: snapped.spacing };
   }
 
   const drop = flowDrop(ctx, ids, p);
@@ -337,9 +340,9 @@ export function resizePreview(
   dx: number,
   dy: number,
   keepRatio: boolean,
-): { rect: Rect; guides: Guide[] } {
+): { rect: Rect; guides: Guide[]; spacing: Spacing[] } {
   const raw = resizeRect(ctx.start, ctx.handle, dx, dy, { keepRatio });
-  if (keepRatio) return { rect: raw, guides: [] };
+  if (keepRatio) return { rect: raw, guides: [], spacing: [] };
   return snapResize(raw, handleEdges(ctx.handle), snapTargets(ctx.parent, ctx.siblings), ctx.snap);
 }
 

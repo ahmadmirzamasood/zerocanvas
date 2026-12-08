@@ -7,10 +7,13 @@
  * - Components, variables and assets keep their ids, so a paste into the same project links
  *   to the same component and variables. A component or variable the target lacks is added to
  *   it; a variable whose CSS name and type already exist there is bound to that one instead.
- * - An asset the target lacks can't come along (its file belongs to the other project), so
- *   those images become placeholders, and a link to a page the target lacks becomes a URL.
+ * - An asset the target lacks comes along when the server copied it from the source project
+ *   (`assetsToCopy`, then `copied`: the same stored file under a new asset id, P4B-12), or
+ *   links to the target's asset for the same stored file. Otherwise the image becomes a
+ *   placeholder. A link to a page the target lacks becomes a URL.
  */
 import {
+  type Asset,
   type Component,
   childrenOf,
   type Node,
@@ -143,6 +146,7 @@ export function copyPayload(
   return {
     format: CLIPBOARD_FORMAT,
     version: 1,
+    projectId: doc.id,
     roots: [...roots],
     nodes,
     components,
@@ -210,6 +214,17 @@ export function pasteTarget(
   return end(pageRoot);
 }
 
+/**
+ * Assets of a payload from another project that the target has neither by id nor by stored
+ * file: the ones to ask the server to copy before pasting (P4B-12). Empty for a payload from
+ * this project, or one without its project.
+ */
+export function assetsToCopy(doc: ProjectDocument, payload: ClipboardPayload): string[] {
+  if (!payload.projectId || payload.projectId === doc.id) return [];
+  const keys = new Set(Object.values(doc.assets).map((a) => a.key));
+  return payload.assets.filter((a) => !doc.assets[a.id] && !keys.has(a.key)).map((a) => a.id);
+}
+
 export type PasteResult = {
   ops: Op[];
   /** The pasted top-level layers (to select). */
@@ -222,14 +237,43 @@ export type PasteResult = {
   variablesAdded: number;
 };
 
-/** One transaction that pastes `payload` at `target`; null when it can't be pasted here. */
+/**
+ * One transaction that pastes `payload` at `target`; null when it can't be pasted here.
+ * `copied` maps source asset ids to the assets the server added to this project for them.
+ */
 export function pasteOps(
   doc: ProjectDocument,
   payload: ClipboardPayload,
   target: InsertTarget,
   newId: () => string,
+  copied: Readonly<Record<string, Asset>> = {},
 ): PasteResult | null {
   const ops: Op[] = [];
+
+  // Asset id here for a payload asset id, or null when the target can't have its file.
+  const sources = new Map(payload.assets.map((a) => [a.id, a]));
+  const byKey = new Map(Object.values(doc.assets).map((a) => [a.key, a.id]));
+  const added = new Map<string, Asset>();
+  const assetFor = (id: string): string | null => {
+    if (doc.assets[id]) return id;
+    const source = sources.get(id);
+    const copy = copied[id];
+    if (copy) {
+      // The file facts are the server's; alt text, folder and credit come with the layers.
+      added.set(copy.id, {
+        ...source,
+        id: copy.id,
+        name: copy.name,
+        mime: copy.mime,
+        width: copy.width,
+        height: copy.height,
+        bytes: copy.bytes,
+        key: copy.key,
+      });
+      return copy.id;
+    }
+    return (source && byKey.get(source.key)) ?? null;
+  };
 
   const varIds = new Map<string, string>();
   const cssNames = new Set(Object.values(doc.variables).map((v) => v.cssName));
@@ -262,9 +306,9 @@ export function pasteOps(
   const refs: Refs = {
     variable: (id) => varIds.get(id) ?? id,
     asset: (id) => {
-      if (doc.assets[id]) return id;
-      placeholders++;
-      return null;
+      const here = assetFor(id);
+      if (here === null) placeholders++;
+      return here;
     },
     page: (id) => {
       if (doc.pages.some((p) => p.id === id)) return { type: "page", pageId: id };
@@ -297,9 +341,7 @@ export function pasteOps(
         ...p,
         target: { ...p.target, nodeId: id(p.target.nodeId) },
         default:
-          p.type === "image" && typeof p.default === "string" && !doc.assets[p.default]
-            ? null
-            : p.default,
+          p.type === "image" && typeof p.default === "string" ? assetFor(p.default) : p.default,
       })),
       variants: Object.fromEntries(
         Object.entries(rewrite(c.variants, refs) as Component["variants"]).map(([k, v]) => [
@@ -346,9 +388,10 @@ export function pasteOps(
       const c = components.get(out.componentId);
       for (const p of c?.props ?? []) {
         const value = out.overrides.props[p.name];
-        if (p.type === "image" && typeof value === "string" && !doc.assets[value]) {
-          out.overrides.props[p.name] = null;
-          placeholders++;
+        if (p.type === "image" && typeof value === "string") {
+          const here = assetFor(value);
+          out.overrides.props[p.name] = here;
+          if (here === null) placeholders++;
         }
       }
     }
@@ -377,6 +420,8 @@ export function pasteOps(
     roots.push(ids.get(rootId) as string);
   });
   if (!roots.length) return null;
+  // The copied assets go first, so the layers and components that use them validate.
+  ops.unshift(...[...added.values()].map((asset): Op => ({ op: "upsertAsset", asset })));
   return { ops, roots, placeholders, linksToUrls, componentsAdded, variablesAdded };
 }
 
@@ -387,15 +432,22 @@ export function textLayer(text: string, id: string, base: Node): Node | null {
   return { ...base, id, name: content.slice(0, 40), content: [{ text: content.slice(0, 50_000) }] };
 }
 
-/** A paste summary for the status line, or null when nothing needs saying. */
-export function pasteNotice(r: PasteResult): string | null {
+/**
+ * A paste summary for the status line, or null when nothing needs saying. `reason` says why
+ * images stayed behind (the server's message, e.g. a plan limit).
+ */
+export function pasteNotice(r: PasteResult, reason?: string): string | null {
   const parts: string[] = [];
-  if (r.placeholders)
-    parts.push(
+  if (r.placeholders) {
+    const what =
       r.placeholders === 1
-        ? "1 image from another project is now a placeholder: add it from Assets"
-        : `${r.placeholders} images from another project are now placeholders: add them from Assets`,
+        ? "1 image from another project is now a placeholder"
+        : `${r.placeholders} images from another project are now placeholders`;
+    const it = r.placeholders === 1 ? "it" : "them";
+    parts.push(
+      reason ? `${what} (${reason.replace(/\.$/, "")}.)` : `${what}: add ${it} from Assets`,
     );
+  }
   if (r.linksToUrls)
     parts.push(
       `${r.linksToUrls} link${r.linksToUrls === 1 ? "" : "s"} to pages this project doesn't have now point${r.linksToUrls === 1 ? "s" : ""} to a URL`,
