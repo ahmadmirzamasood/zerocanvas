@@ -57,6 +57,7 @@ describe("snapping", () => {
     expect(snapMove(r(110, 60, 20, 20), targets, 4)).toEqual({
       rect: r(110, 60, 20, 20),
       guides: [],
+      spacing: [],
     });
   });
 
