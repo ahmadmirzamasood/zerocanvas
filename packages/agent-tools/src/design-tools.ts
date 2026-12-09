@@ -16,7 +16,14 @@ import {
   type TextSpan,
   type Variable,
 } from "@zerocanvas/model";
-import type { Op } from "@zerocanvas/ops";
+import {
+  applyTransaction,
+  deleteComponentOps,
+  deleteVariableOps,
+  duplicateOps,
+  instancesOf,
+  type Op,
+} from "@zerocanvas/ops";
 import { z } from "zod";
 import { nodeOrFail, pageOrFail, parentsOf, subtreeIds } from "./doc.ts";
 import { buildNodes, normalizeProp, parseJsx } from "./jsx.ts";
@@ -183,6 +190,35 @@ export const deleteNodesTool = defineTool({
     }
     const removed = nodeIds.flatMap((id) => subtreeIds(doc, id)).length;
     return { ops, text: `Deleted ${ops.length} layer(s) (${removed} including children).` };
+  },
+});
+
+export const duplicateNodesTool = defineTool({
+  name: "duplicate_nodes",
+  description:
+    "Copy layers with everything inside them, each copy placed right after its original. Copies " +
+    "get new ids and keep component instances, variable bindings and animations. A layer inside " +
+    "another listed layer is copied once, with its parent. Page bodies can't be duplicated. " +
+    "Returns the copies' root ids, in the order given; rename them with update_node.",
+  kind: "write",
+  input: z.strictObject({ nodeIds: z.array(idSchema).min(1).max(100) }),
+  run(ctx, { nodeIds }) {
+    const { doc } = ctx;
+    const parents = parentsOf(doc);
+    for (const id of nodeIds) {
+      nodeOrFail(doc, id);
+      if (!parents.has(id))
+        throw new ToolError(
+          `${id} is a page body or component root; duplicate its children, or use add_page.`,
+        );
+    }
+    const { ops, copies } = duplicateOps(doc, parents, nodeIds, ctx.newId);
+    const nodes = ops.flatMap((op) => (op.op === "insertNodes" ? op.nodes : []));
+    return {
+      ops,
+      nodeIds: nodes.map((n) => n.id),
+      text: `Duplicated ${copies.length} layer(s) (${nodes.length} including children); copy id(s): ${copies.join(", ")}.`,
+    };
   },
 });
 
@@ -427,6 +463,61 @@ export const setInstanceOverridesTool = defineTool({
   },
 });
 
+export const deleteVariablesTool = defineTool({
+  name: "delete_variables",
+  description:
+    "Delete variables. Every layer, instance override and variant style bound to one keeps the " +
+    "value it showed at each breakpoint, as a plain value, so nothing changes on the page. " +
+    'Example: {"variableIds":["v1","v2"]}',
+  kind: "write",
+  input: z.strictObject({ variableIds: z.array(idSchema).min(1).max(50) }),
+  run({ doc }, { variableIds }) {
+    const ids = [...new Set(variableIds)];
+    for (const id of ids)
+      if (!doc.variables[id]) throw new ToolError(`No variable "${id}". Use get_variables.`);
+    // Each delete is built against the document the previous ones leave, so a value that used
+    // two of the variables (a padding, say) ends up with both written in.
+    const ops: Op[] = [];
+    let preview = doc;
+    for (const id of ids) {
+      const step = deleteVariableOps(preview, id);
+      ops.push(...step);
+      const r = applyTransaction(preview, step, { pagesPerProject: Number.POSITIVE_INFINITY });
+      if (!r.ok) throw new ToolError(`Couldn't delete ${id}: ${r.error.message}`);
+      preview = r.doc;
+    }
+    const detached = ops.filter((o) => o.op !== "deleteVariable").length;
+    return {
+      ops,
+      text: `Deleted ${ids.length} variable(s); ${detached} use(s) now hold their value directly.`,
+    };
+  },
+});
+
+export const deleteComponentTool = defineTool({
+  name: "delete_component",
+  description:
+    "Delete a component. Each of its instances first becomes plain layers that look the same " +
+    "(variant, prop values and overrides applied), so pages don't change. To edit a component " +
+    'instead, use update_node on its main layers (ids from get_components). Example: {"componentId":"c1"}',
+  kind: "write",
+  input: z.strictObject({ componentId: idSchema }),
+  run(ctx, { componentId }) {
+    const c = ctx.doc.components[componentId];
+    if (!c) throw new ToolError(`No component "${componentId}". Use get_components.`);
+    const count = instancesOf(ctx.doc, componentId).length;
+    const ops = deleteComponentOps(ctx.doc, componentId, ctx.newId);
+    const nodeIds = ops.flatMap((o) => (o.op === "insertNodes" ? [o.nodes[0]?.id ?? ""] : []));
+    return {
+      ops,
+      nodeIds: nodeIds.filter(Boolean),
+      text:
+        `Deleted component ${c.name} [${c.id}]; ${count} instance(s) became plain layers` +
+        (nodeIds.length ? ` (new root ids: ${nodeIds.join(", ")}).` : "."),
+    };
+  },
+});
+
 export const addPageTool = defineTool({
   name: "add_page",
   description:
@@ -502,11 +593,14 @@ export const DESIGN_TOOLS = [
   updateNodeTool,
   moveNodeTool,
   deleteNodesTool,
+  duplicateNodesTool,
   bindVariableTool,
   setAnimationDesignTool,
   upsertVariablesTool,
   createComponentTool,
   setInstanceOverridesTool,
+  deleteVariablesTool,
+  deleteComponentTool,
   addPageTool,
   updatePageTool,
 ];

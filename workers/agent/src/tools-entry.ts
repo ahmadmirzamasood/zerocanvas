@@ -28,16 +28,23 @@ type RoomRpc = {
     ops: unknown[],
     summary?: string,
   ): Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }>;
+  agentNotify(claims: RoomClaims, topic: "comments"): Promise<void>;
 };
 
 const fail = (text: string): ToolCallResult => ({ text, isError: true, changes: 0, nodeIds: [] });
 
 export class AgentTools extends WorkerEntrypoint<Env> {
+  /** Comments changed outside the document (MCP comment tools, P7-11): editors refetch. */
+  async notifyComments(claims: RoomClaims): Promise<void> {
+    const room = this.env.PROJECT_ROOM.getByName(claims.pid) as unknown as RoomRpc;
+    await room.agentNotify(claims, "comments");
+  }
+
   async callTool(
     claims: RoomClaims,
     name: string,
     input: unknown,
-    opts: { allowWrite: boolean; txId: string },
+    opts: { allowWrite: boolean; txId: string; projectName?: string },
   ): Promise<ToolCallResult> {
     const tool = toolByName(name);
     if (!tool) return fail(`There is no tool named "${name}".`);
@@ -46,7 +53,9 @@ export class AgentTools extends WorkerEntrypoint<Env> {
     const room = this.env.PROJECT_ROOM.getByName(claims.pid) as unknown as RoomRpc;
     const doc = await room.agentDocument(claims);
     const context = (await import("./tools-context.ts")).toolContext(this.env, claims)(doc);
-    const out = await tool.run({ ...context, doc }, input);
+    // The name lives in D1, which the caller has already read; get_design_context shows it.
+    const named = opts.projectName === undefined ? {} : { projectName: opts.projectName };
+    const out = await tool.run({ ...context, ...named, doc }, input);
     if (out.isError) return fail(out.text);
     let changes = 0;
     if (out.ops?.length) {

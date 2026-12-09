@@ -235,11 +235,19 @@ const apiHandler = {
     // A token's scopes can only narrow the grant; take the stricter of the two.
     const scopes = props.scopes.filter((s) => ctx.auth.scope.includes(s));
     if (!scopes.includes("read")) return new Response("insufficient_scope", { status: 403 });
+    const clientId = ctx.auth.clientId ?? "unknown";
     const handler = createMcpHandler(() =>
       createZeroCanvasServer({
-        env: { DB: env.DB, AGENT: env.AGENT as unknown as AgentToolsRpc },
+        env: {
+          DB: env.DB,
+          AGENT: env.AGENT as unknown as AgentToolsRpc,
+          ROOM_TOKEN_SECRET: env.ROOM_TOKEN_SECRET,
+          ZEROCANVAS_APP_URL: env.ZEROCANVAS_APP_URL,
+        },
         props: { ...props, scopes },
-        clientId: ctx.auth.clientId ?? "unknown",
+        clientId,
+        // Read only when a tool marks what it wrote (comment replies), not on every request.
+        clientName: async () => (await env.OAUTH_PROVIDER.lookupClient(clientId))?.clientName,
       }),
     );
     return handler.fetch(request);

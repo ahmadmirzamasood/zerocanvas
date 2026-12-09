@@ -3,9 +3,11 @@ import {
   signMcpConnectionsRequest,
   signMcpConsentGrant,
   signMcpConsentRequest,
+  signMcpUploadToken,
   verifyMcpConnectionsRequest,
   verifyMcpConsentGrant,
   verifyMcpConsentRequest,
+  verifyMcpUploadToken,
 } from "./mcp.ts";
 import { signRoomToken, verifyRoomToken } from "./room.ts";
 
@@ -74,5 +76,48 @@ describe("MCP connections requests", () => {
     expect(await verifyMcpConsentGrant(r, SECRET)).toBeNull();
     const g = await signMcpConsentGrant(grant, SECRET);
     expect(await verifyMcpConnectionsRequest(g, SECRET)).toBeNull();
+  });
+});
+
+describe("MCP upload tokens (P7-12)", () => {
+  const claims = {
+    sub: "u1",
+    ws: "w1",
+    pid: "p1",
+    name: "hero.png",
+    max: 5 * 1024 * 1024,
+    jti: "abcdefghijklmnop0123",
+  };
+
+  it("round-trip for five minutes, then say they expired", async () => {
+    const { token, expiresAt } = await signMcpUploadToken(claims, SECRET, 1_000_000);
+    expect(expiresAt).toBe(1_000_000 + 300_000);
+    expect(await verifyMcpUploadToken(token, SECRET, 1_000_000)).toMatchObject({
+      ok: true,
+      claims,
+    });
+    expect(await verifyMcpUploadToken(token, SECRET, 1_000_000 + 300_000)).toEqual({
+      ok: false,
+      reason: "expired",
+    });
+  });
+
+  it("can't be forged or stand in for another MCP token, and others can't stand in for it", async () => {
+    const { token } = await signMcpUploadToken(claims, SECRET);
+    expect(await verifyMcpUploadToken(token, `${SECRET}x`)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    const [body, sig] = token.split(".");
+    const bigger = btoa(JSON.stringify({ ...JSON.parse(atob(body ?? "")), max: 1e9 }))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "");
+    expect(await verifyMcpUploadToken(`${bigger}.${sig}`, SECRET)).toMatchObject({ ok: false });
+    expect(await verifyMcpConsentGrant(token, SECRET)).toBeNull();
+    expect(await verifyMcpConnectionsRequest(token, SECRET)).toBeNull();
+    const list = await signMcpConnectionsRequest({ action: "list", sub: "u1", ws: "w1" }, SECRET);
+    expect(await verifyMcpUploadToken(list, SECRET)).toMatchObject({ ok: false });
+    expect(await verifyMcpUploadToken("nope", SECRET)).toEqual({ ok: false, reason: "invalid" });
   });
 });

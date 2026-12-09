@@ -1,10 +1,17 @@
-import { type ProjectDocument, templateDocument, validateDocument } from "@zerocanvas/model";
+import {
+  childrenOf,
+  type Node,
+  type ProjectDocument,
+  templateDocument,
+  validateDocument,
+} from "@zerocanvas/model";
 import { kitchenSink } from "@zerocanvas/model/testing";
 import { applyTransaction, type Op } from "@zerocanvas/ops";
 import { describe, expect, it } from "vitest";
 import {
   buildNodes,
   FORBIDDEN_CAPABILITIES,
+  parentsOf,
   parseJsx,
   printJsx,
   runTool,
@@ -43,6 +50,7 @@ describe("tool registry", () => {
   it("has every ARCHITECTURE §9 tool, once, with a schema and an example-bearing description", () => {
     expect([...TOOL_NAMES].sort()).toEqual(
       [
+        "get_design_context",
         "get_project",
         "list_pages",
         "get_page_tree",
@@ -57,11 +65,14 @@ describe("tool registry", () => {
         "update_node",
         "move_node",
         "delete_nodes",
+        "duplicate_nodes",
         "bind_variable",
         "set_animation",
         "upsert_variables",
         "create_component",
         "set_instance_overrides",
+        "delete_variables",
+        "delete_component",
         "add_page",
         "update_page",
         "screenshot",
@@ -237,6 +248,34 @@ describe("design tools make valid ops", () => {
     expect((await runTool("delete_nodes", ctxFor(doc), { nodeIds: [body] })).isError).toBe(true);
   });
 
+  it("duplicate_nodes copies layers after their originals, and one undo removes them (P7-10)", async () => {
+    const before = kitchenSink();
+    const parents = parentsOf(before);
+    const instance = Object.values(before.nodes).find(
+      (n) => n.type === "instance" && parents.has(n.id),
+    );
+    expect(instance).toBeDefined();
+    const id = instance?.id as string;
+    const result = await runTool("duplicate_nodes", ctxFor(before), { nodeIds: [id] });
+    expect(result.isError, result.text).toBeFalsy();
+    const applied = applyTransaction(before, result.ops ?? [], limits);
+    if (!applied.ok) throw new Error(applied.error.message);
+    const copy = result.nodeIds?.[0] as string;
+    expect(result.text).toContain(copy);
+    const { id: _a, ...orig } = before.nodes[id] as Node;
+    const { id: _b, ...dup } = applied.doc.nodes[copy] as Node;
+    expect(dup).toEqual(orig);
+    const siblings = childrenOf(applied.doc.nodes[parents.get(id) as string] as Node);
+    expect(siblings.indexOf(copy)).toBe(siblings.indexOf(id) + 1);
+    const undo = applyTransaction(applied.doc, applied.inverse, limits);
+    expect(undo.ok && undo.doc).toEqual(before);
+    const body = before.pages[0]?.root as string;
+    for (const bad of [body, "nope"])
+      expect((await runTool("duplicate_nodes", ctxFor(before), { nodeIds: [bad] })).isError).toBe(
+        true,
+      );
+  });
+
   it("create_component, set_instance_overrides, add_page and update_page", async () => {
     let doc = landing();
     const body = doc.pages[0]?.root as string;
@@ -275,6 +314,93 @@ describe("design tools make valid ops", () => {
     });
     expect(
       (await runTool("add_page", ctxFor(doc), { name: "Dup", path: "/pricing" })).isError,
+    ).toBe(true);
+  });
+
+  it("delete_variables keeps every bound layer's look and undoes in one step (P7-15)", async () => {
+    let doc = landing();
+    const body = doc.pages[0]?.root as string;
+    ({ doc } = await apply(doc, "insert_nodes", {
+      parentId: body,
+      jsx: '<Stack id="band"><Text id="band-t">Hi</Text></Stack>',
+    }));
+    ({ doc } = await apply(doc, "upsert_variables", {
+      variables: [
+        { id: "ink", name: "Ink", type: "color", value: "#111827" },
+        { id: "gutter", name: "Gutter", type: "spacing", value: 96, mobile: 48 },
+      ],
+    }));
+    ({ doc } = await apply(doc, "bind_variable", {
+      nodeId: "band",
+      prop: "fill",
+      variableId: "ink",
+    }));
+    ({ doc } = await apply(doc, "bind_variable", {
+      nodeId: "band",
+      prop: "padding",
+      variableId: "gutter",
+    }));
+    const before = doc;
+    const { doc: after, result } = await apply(doc, "delete_variables", {
+      variableIds: ["ink", "gutter"],
+    });
+    expect(result.text).toContain("Deleted 2 variable(s)");
+    expect(after.variables.ink).toBeUndefined();
+    expect(after.variables.gutter).toBeUndefined();
+    expect(after.nodes.band?.style.desktop.fill).toEqual({ type: "solid", color: "#111827" });
+    expect(after.nodes.band?.style.desktop.padding).toMatchObject({ top: 96, left: 96 });
+    expect(after.nodes.band?.style.mobile?.padding).toMatchObject({ top: 48, left: 48 });
+    expect(validateDocument(after).ok).toBe(true);
+    const applied = applyTransaction(before, result.ops ?? [], limits);
+    if (!applied.ok) throw new Error(applied.error.message);
+    const undo = applyTransaction(applied.doc, applied.inverse, limits);
+    expect(undo.ok && undo.doc).toEqual(before);
+    const missing = await runTool("delete_variables", ctxFor(after), { variableIds: ["ink"] });
+    expect(missing).toMatchObject({ isError: true });
+    expect(missing.text).toContain("No variable");
+  });
+
+  it("delete_component detaches its instances into plain layers; update_node edits the main layer (P7-15)", async () => {
+    let doc = landing();
+    const body = doc.pages[0]?.root as string;
+    ({ doc } = await apply(doc, "insert_nodes", {
+      parentId: body,
+      jsx: '<Stack id="card" name="Price card"><Text id="card-title">Basic</Text></Stack>',
+    }));
+    ({ doc } = await apply(doc, "create_component", { nodeId: "card" }));
+    const comp = Object.values(doc.components).find((c) => c.root === "card");
+    ({ doc } = await apply(doc, "insert_nodes", {
+      parentId: body,
+      jsx: `<Instance id="card2" component="${comp?.id}" />`,
+    }));
+    // The main layer is an ordinary layer id: update_node edits it, and every instance follows.
+    ({ doc } = await apply(doc, "update_node", {
+      nodeId: "card-title",
+      fields: { text: "Pro" },
+      style: { desktop: { fontSize: 32 } },
+    }));
+    expect(doc.nodes["card-title"]).toMatchObject({ content: [{ text: "Pro" }] });
+
+    const before = doc;
+    const { doc: after, result } = await apply(doc, "delete_component", {
+      componentId: comp?.id,
+    });
+    expect(result.text).toContain("2 instance(s)");
+    expect(after.components[comp?.id as string]).toBeUndefined();
+    expect(after.nodes.card2).toBeUndefined();
+    expect(Object.values(after.nodes).some((n) => n.type === "instance")).toBe(false);
+    const titles = Object.values(after.nodes).filter(
+      (n) => n.type === "text" && n.content[0]?.text === "Pro",
+    );
+    expect(titles).toHaveLength(2);
+    expect(titles.every((t) => t.style.desktop.fontSize === 32)).toBe(true);
+    expect(validateDocument(after).ok).toBe(true);
+    const applied = applyTransaction(before, result.ops ?? [], limits);
+    if (!applied.ok) throw new Error(applied.error.message);
+    const undo = applyTransaction(applied.doc, applied.inverse, limits);
+    expect(undo.ok && undo.doc).toEqual(before);
+    expect(
+      (await runTool("delete_component", ctxFor(after), { componentId: comp?.id })).isError,
     ).toBe(true);
   });
 
@@ -326,7 +452,10 @@ describe("read and verify tools are compact", () => {
         nodeId: heading,
         author: "Ann",
         text: 'Make it "bigger"',
-        replies: [{ author: "Bo", text: "Done?" }],
+        replies: [
+          { author: "Bo", text: "Done?" },
+          { author: "Ann", text: "Made it bigger.", via: "Claude Code" },
+        ],
       },
       { id: "t2", nodeId: "gone", author: "Ann", text: "Old" },
       { id: "t3", nodeId: null, author: "Cy", text: "Whole page" },
@@ -335,6 +464,7 @@ describe("read and verify tools are compact", () => {
     expect(out.text.split("\n")).toEqual([
       `[t1] on ${heading} by "Ann": "Make it \\"bigger\\""`,
       `  reply by "Bo": "Done?"`,
+      `  reply by "Ann" via agent "Claude Code": "Made it bigger."`,
       `[t2] on gone (layer deleted) by "Ann": "Old"`,
       `[t3] on page by "Cy": "Whole page"`,
     ]);

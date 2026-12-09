@@ -17,7 +17,8 @@ export type CommentSummary = {
   nodeId: string | null;
   author: string;
   text: string;
-  replies?: { author: string; text: string }[];
+  /** `via`: the MCP client that wrote the reply for its author (P7-11). */
+  replies?: { author: string; text: string; via?: string | null }[];
 };
 
 export type ToolContext = {
@@ -25,7 +26,10 @@ export type ToolContext = {
   newId?: () => string;
   /** Generated project files for `doc`; absent where the compiler isn't loaded. */
   files?: () => Promise<Record<string, string>>;
+  /** Open comment threads; absent where comments can't be read. */
   comments?: () => Promise<CommentSummary[]>;
+  /** The project's name, which lives in D1 rather than the document (P7-9). */
+  projectName?: string;
   screenshot?: (input: ScreenshotInput) => Promise<Screenshot>;
 };
 

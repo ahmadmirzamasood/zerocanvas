@@ -128,6 +128,7 @@ export function commentsRepo(db: Db, workspaceId: string) {
         authorId: input.author.id,
         authorName: input.author.name,
         guestEmail: "email" in input.author ? input.author.email : null,
+        agentClient: null,
         body: input.body,
         mentions: input.mentions,
         createdAt: now,
@@ -148,6 +149,8 @@ export function commentsRepo(db: Db, workspaceId: string) {
         author: { id: string; name: string };
         body: string;
         mentions: string[];
+        /** Set when an MCP client wrote it for the author (P7-11). */
+        agentClient?: string | null;
       },
       now = new Date(),
     ): Promise<CommentRow | null> {
@@ -167,6 +170,7 @@ export function commentsRepo(db: Db, workspaceId: string) {
         mentions: input.mentions,
         createdAt: now,
         guestEmail: null,
+        agentClient: input.agentClient ?? null,
         editedAt: null,
       };
       await db.batch([
