@@ -208,6 +208,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button === 2 && !props.panning) return selectForMenu(e);
     if (e.button !== 0 || props.panning) return;
     const at = locate(e);
     if (!at) return;
@@ -244,6 +245,20 @@ export function SelectionLayer(props: SelectionLayerProps) {
     if (!selection.includes(target)) props.onSelectionChange(ids);
     e.currentTarget.setPointerCapture(e.pointerId);
     setSession({ kind: "press", start: at.screen, bp: at.bp, world: at.local, ids });
+  };
+
+  /**
+   * Right-click selects what's under the pointer, so the context menu acts on it. A layer that's
+   * already selected keeps the whole selection (to act on several at once); empty space clears it.
+   */
+  const selectForMenu = (e: React.PointerEvent) => {
+    const at = locate(e);
+    if (!at) return;
+    if (!at.bp) return props.onSelectionChange([]);
+    if (at.bp !== editing) props.onEditingChange(at.bp);
+    const target = clickTarget(pick(at.bp, at.local), parents, selection.at(-1) ?? null, false);
+    if (!target) return props.onSelectionChange([]);
+    if (!selection.includes(target)) props.onSelectionChange([target]);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {

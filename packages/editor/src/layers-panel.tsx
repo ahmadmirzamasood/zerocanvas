@@ -282,6 +282,9 @@ const LayerRow = memo(function LayerRow(props: RowProps) {
       aria-selected={selected}
       aria-expanded={kids.length ? expanded : undefined}
       data-depth={depth}
+      // The right-click menu reads these to select the row it opened on.
+      data-layer-id={id}
+      data-layer-bp={bp}
       tabIndex={-1}
       className="grid outline-none"
     >
