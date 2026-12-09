@@ -33,7 +33,7 @@ export type AgentToolsRpc = {
     claims: Omit<RoomClaims, "v" | "iat" | "exp"> & { v: 1; iat: number; exp: number },
     name: string,
     input: unknown,
-    opts: { allowWrite: boolean; txId: string },
+    opts: { allowWrite: boolean; txId: string; projectName?: string },
   ): Promise<ToolCallResult>;
 };
 
@@ -265,7 +265,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
           },
           tool.name,
           input,
-          { allowWrite: props.scopes.includes("write"), txId },
+          { allowWrite: props.scopes.includes("write"), txId, projectName: a.project.name },
         );
         if (write)
           await a.repos.audit.record({
