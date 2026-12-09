@@ -1,5 +1,12 @@
 /** Read tools (ARCHITECTURE §9): compact text views of the project. They never change it. */
-import { BREAKPOINT_IDS, idSchema, type Node, type Variable } from "@zerocanvas/model";
+import {
+  BREAKPOINT_IDS,
+  idSchema,
+  type Node,
+  type Page,
+  type ProjectDocument,
+  type Variable,
+} from "@zerocanvas/model";
 import { z } from "zod";
 import {
   clip,
@@ -13,20 +20,38 @@ import {
 import { printJsx } from "./jsx.ts";
 import { defineTool, ToolError } from "./tool.ts";
 
+/** Lines shared with get_design_context, so both tools describe the project the same way. */
+export const fmtBreakpoints = (doc: ProjectDocument) =>
+  BREAKPOINT_IDS.filter((b) => doc.breakpoints[b] != null)
+    .map((b) => `${b} ${doc.breakpoints[b]?.width}px`)
+    .join(", ");
+
+export const fmtPage = (p: Page) =>
+  `[${p.id}] ${p.name} ${p.path} body=${p.root} title=${JSON.stringify(p.seo.title)}`;
+
+/** One line per component, with how many instances use it. */
+export function fmtComponents(doc: ProjectDocument): string[] {
+  const count = new Map<string, number>();
+  for (const n of Object.values(doc.nodes))
+    if (n.type === "instance") count.set(n.componentId, (count.get(n.componentId) ?? 0) + 1);
+  return Object.values(doc.components).map((c) => {
+    const props = c.props.map((p) => `${p.name}:${p.type}`).join(", ");
+    const variants = c.variantProps.map((v) => `${v.name}=${v.values.join("|")}`).join(", ");
+    return `[${c.id}] ${c.name} root=${c.root} instances=${count.get(c.id) ?? 0} props(${props}) variants(${variants})`;
+  });
+}
+
 export const getProjectTool = defineTool({
   name: "get_project",
   description:
     "Overview of the project: framework, breakpoints, pages, and how many layers, components, " +
-    "variables and assets it has. Start here.",
+    "variables and assets it has. get_design_context gives more in one call.",
   kind: "read",
   input: z.strictObject({}),
   run({ doc }) {
-    const bps = BREAKPOINT_IDS.filter((b) => doc.breakpoints[b] != null)
-      .map((b) => `${b} ${doc.breakpoints[b]?.width}px`)
-      .join(", ");
     const lines = [
       `framework: ${doc.framework}`,
-      `breakpoints: ${bps}`,
+      `breakpoints: ${fmtBreakpoints(doc)}`,
       `pages (${doc.pages.length}): ${doc.pages.map((p) => `${p.name} ${p.path} [${p.id}]`).join("; ")}`,
       `layers: ${Object.keys(doc.nodes).length}, components: ${Object.keys(doc.components).length}, ` +
         `variables: ${Object.keys(doc.variables).length}, assets: ${Object.keys(doc.assets).length}`,
@@ -41,14 +66,7 @@ export const listPagesTool = defineTool({
   kind: "read",
   input: z.strictObject({}),
   run({ doc }) {
-    return {
-      text: doc.pages
-        .map(
-          (p) =>
-            `[${p.id}] ${p.name} ${p.path} body=${p.root} title=${JSON.stringify(p.seo.title)}`,
-        )
-        .join("\n"),
-    };
+    return { text: doc.pages.map(fmtPage).join("\n") };
   },
 });
 
@@ -126,7 +144,7 @@ export const findNodesTool = defineTool({
   },
 });
 
-const fmtVar = (v: Variable) => {
+export const fmtVar = (v: Variable) => {
   const val = (x: unknown) => (typeof x === "object" ? JSON.stringify(x) : String(x));
   const per = BREAKPOINT_IDS.map((b) => (v.value[b] === undefined ? "" : `${b}=${val(v.value[b])}`))
     .filter(Boolean)
@@ -151,20 +169,8 @@ export const getComponentsTool = defineTool({
   kind: "read",
   input: z.strictObject({}),
   run({ doc }) {
-    const comps = Object.values(doc.components);
-    if (!comps.length) return { text: "No components yet." };
-    const count = new Map<string, number>();
-    for (const n of Object.values(doc.nodes))
-      if (n.type === "instance") count.set(n.componentId, (count.get(n.componentId) ?? 0) + 1);
-    return {
-      text: comps
-        .map((c) => {
-          const props = c.props.map((p) => `${p.name}:${p.type}`).join(", ");
-          const variants = c.variantProps.map((v) => `${v.name}=${v.values.join("|")}`).join(", ");
-          return `[${c.id}] ${c.name} root=${c.root} instances=${count.get(c.id) ?? 0} props(${props}) variants(${variants})`;
-        })
-        .join("\n"),
-    };
+    const lines = fmtComponents(doc);
+    return { text: lines.length ? lines.join("\n") : "No components yet." };
   },
 });
 
