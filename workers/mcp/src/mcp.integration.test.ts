@@ -344,6 +344,18 @@ describe("MCP server (T9)", () => {
     expect(out.text).toContain("<project_data");
   });
 
+  it("duplicates layers through ProjectRoom, each copy right after its original (P7-10)", async () => {
+    const out = await call(writer, "duplicate_nodes", { projectId: ids.x, nodeIds: ["from-mcp"] });
+    expect(out, out.text).toMatchObject({ isError: false });
+    const copy = /copy id\(s\): (\S+)\./.exec(out.text)?.[1] as string;
+    const doc = await roomDoc(ids.x);
+    const body = doc.nodes[doc.pages[0]?.root as string];
+    const kids = body && "children" in body ? body.children : [];
+    expect(kids.indexOf(copy)).toBe(kids.indexOf("from-mcp") + 1);
+    const node = doc.nodes[copy];
+    expect(node?.type === "frame" && node.children.length).toBe(1);
+  });
+
   it("deletes variables and components, keeping the design, and marks them destructive (P7-15)", async () => {
     const tools = await rpc(writer, "tools/list");
     const listed = (
