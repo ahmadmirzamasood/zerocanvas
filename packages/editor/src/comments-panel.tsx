@@ -10,6 +10,7 @@ import type { CommentAnchor, CommentMember, CommentThreadView } from "@zerocanva
 import { Button } from "@zerocanvas/ui/components/button";
 import { cn } from "@zerocanvas/ui/lib/utils";
 import {
+  BotIcon,
   CheckIcon,
   CornerDownLeftIcon,
   FileTextIcon,
@@ -282,6 +283,18 @@ function ThreadView(
             <li key={c.id} className="group grid gap-0.5 text-sm" data-testid="comment">
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">{c.authorName}</span>
+                {c.agentClient ? (
+                  // An agent wrote this for the author over MCP (P7-11). The name is the
+                  // client's own, so it's plain text and clipped.
+                  <span
+                    data-testid="comment-agent"
+                    title={`Written by an agent (${c.agentClient}) connected over MCP`}
+                    className="inline-flex max-w-32 items-center gap-0.5 rounded bg-muted px-1 text-[11px] text-foreground"
+                  >
+                    <BotIcon className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">via {c.agentClient}</span>
+                  </span>
+                ) : null}
                 {c.guestEmail ? (
                   <a
                     href={`mailto:${encodeURIComponent(c.guestEmail)}`}

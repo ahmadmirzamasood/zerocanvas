@@ -1,0 +1,1 @@
+ALTER TABLE `comments` ADD `agent_client` text;
