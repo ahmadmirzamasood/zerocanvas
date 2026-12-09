@@ -117,6 +117,49 @@ test("an MCP client connects through consent and edits only the chosen project",
   ).toBeVisible();
   await editor.screenshot({ path: "test-results/mcp/editor-after-mcp-write.png" });
 
+  // P7-11: the user leaves a page comment; the agent finds it, replies and resolves it. The
+  // open editor shows the reply live, marked as the agent's, as the user's own comment.
+  await editor.getByRole("tab", { name: "Comments" }).click();
+  const pages = await call("list_pages", { projectId });
+  const firstPage = /\[([\w-]+)\]/.exec(pages.content[0]?.text ?? "")?.[1] ?? "";
+  const posted = await context.request.post(`/api/projects/${projectId}/comments`, {
+    data: {
+      pageId: firstPage,
+      nodeId: null,
+      breakpoint: "desktop",
+      x: 0.5,
+      y: 0.5,
+      body: "Can the new section say hello?",
+      mentions: [],
+    },
+    headers: { origin: new URL(editor.url()).origin },
+  });
+  expect(posted.status(), await posted.text()).toBe(201);
+  const { thread } = (await posted.json()) as { thread: { id: string } };
+  const comments = await call("get_comments", { projectId });
+  expect(comments.content[0]?.text).toContain(`[${thread.id}]`);
+  const reply = await call("reply_to_comment", {
+    projectId,
+    threadId: thread.id,
+    body: "Done: it now says hello.",
+  });
+  expect(reply.isError ?? false, JSON.stringify(reply)).toBe(false);
+  await editor.getByTestId("comment-thread").filter({ hasText: "say hello?" }).click();
+  const agentReply = editor.getByTestId("comment").filter({ hasText: "Done: it now says hello." });
+  await expect(agentReply).toBeVisible();
+  await expect(agentReply.getByTestId("comment-agent")).toHaveText("via E2E MCP client");
+  await editor.screenshot({ path: "test-results/mcp/editor-agent-reply.png" });
+  if (process.env.ZEROCANVAS_SCREENSHOTS)
+    await editor.screenshot({
+      path: `${process.env.ZEROCANVAS_SCREENSHOTS}/comment-agent-reply.png`,
+    });
+  const resolved = await call("set_comment_resolved", {
+    projectId,
+    threadId: thread.id,
+    resolved: true,
+  });
+  expect(resolved.isError ?? false, JSON.stringify(resolved)).toBe(false);
+
   // P10-4/P7-6: Settings → Connections lists the client with its project by name and when it was
   // last used, and disconnects it after a confirmation; its token stops working at once.
   await editor.goto("/settings/connections");

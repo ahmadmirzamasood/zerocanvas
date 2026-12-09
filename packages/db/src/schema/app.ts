@@ -261,6 +261,11 @@ export const comments = sqliteTable(
     authorName: text("author_name").notNull(),
     /** A visitor of a temporary link (P9-3); null for members. */
     guestEmail: text("guest_email"),
+    /**
+     * The MCP client that wrote it for the author (P7-11), as the client named itself when it
+     * registered; null when a person wrote it. Shown next to the author, as plain text.
+     */
+    agentClient: text("agent_client"),
     body: text("body").notNull(),
     mentions: text("mentions", { mode: "json" }).notNull().$type<string[]>(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),

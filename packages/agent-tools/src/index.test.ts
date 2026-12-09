@@ -363,7 +363,10 @@ describe("read and verify tools are compact", () => {
         nodeId: heading,
         author: "Ann",
         text: 'Make it "bigger"',
-        replies: [{ author: "Bo", text: "Done?" }],
+        replies: [
+          { author: "Bo", text: "Done?" },
+          { author: "Ann", text: "Made it bigger.", via: "Claude Code" },
+        ],
       },
       { id: "t2", nodeId: "gone", author: "Ann", text: "Old" },
       { id: "t3", nodeId: null, author: "Cy", text: "Whole page" },
@@ -372,6 +375,7 @@ describe("read and verify tools are compact", () => {
     expect(out.text.split("\n")).toEqual([
       `[t1] on ${heading} by "Ann": "Make it \\"bigger\\""`,
       `  reply by "Bo": "Done?"`,
+      `  reply by "Ann" via agent "Claude Code": "Made it bigger."`,
       `[t2] on gone (layer deleted) by "Ann": "Old"`,
       `[t3] on page by "Cy": "Whole page"`,
     ]);

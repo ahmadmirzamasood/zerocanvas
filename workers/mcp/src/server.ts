@@ -1,6 +1,8 @@
 /**
  * The MCP server (PRD F24, ARCHITECTURE §9): the agent tools, each taking a `projectId`, plus
- * `list_projects`, the skill tools `list_skills` and `get_skill` (P7-8) and `prepare_image_upload` (P7-12). Every call is checked against the grant (workspace,
+ * `list_projects`, the skill tools `list_skills` and `get_skill` (P7-8), `prepare_image_upload`
+ * (P7-12), and the comment tools `reply_to_comment` and `set_comment_resolved` (P7-11, in
+ * `comments.ts`). Every call is checked against the grant (workspace,
  * projects, scopes) and the workspace's membership, metered, and — for write tools — audit-logged.
  * The tools themselves run in the agent worker (`AgentTools`), which commits writes to ProjectRoom.
  */
@@ -11,6 +13,13 @@ import { limitFor, planForWorkspace } from "@zerocanvas/billing";
 import { createDb, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import type { McpGrantProps, RoomClaims } from "@zerocanvas/protocol";
 import { z } from "zod";
+import {
+  agentLabel,
+  replyToComment,
+  replyToCommentInput,
+  setCommentResolved,
+  setCommentResolvedInput,
+} from "./comments.ts";
 import { meterMcpCall } from "./meter.ts";
 import { getSkillText, listSkillsText } from "./skills.ts";
 import {
@@ -30,12 +39,15 @@ export type ToolCallResult = {
 
 export type AgentToolsRpc = {
   callTool(
-    claims: Omit<RoomClaims, "v" | "iat" | "exp"> & { v: 1; iat: number; exp: number },
+    claims: RoomClaimsV1,
     name: string,
     input: unknown,
     opts: { allowWrite: boolean; txId: string; projectName?: string },
   ): Promise<ToolCallResult>;
+  notifyComments(claims: RoomClaimsV1): Promise<void>;
 };
+
+type RoomClaimsV1 = Omit<RoomClaims, "v" | "iat" | "exp"> & { v: 1; iat: number; exp: number };
 
 export type McpContext = {
   env: {
@@ -47,6 +59,8 @@ export type McpContext = {
   };
   props: McpGrantProps;
   clientId: string;
+  /** The name the client registered with, for marking what it writes (comments). */
+  clientName?: () => Promise<string | null | undefined>;
 };
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -160,6 +174,135 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
         out = getSkillText(skillId, a.userSkills, await a.repos.skills.get(out.needsUserRow));
       if (!out.ok) return error(out.message);
       return { content: [{ type: "text", text: out.text }] };
+    },
+  );
+
+  type Granted = Extract<Awaited<ReturnType<typeof access>>, { ok: true }>;
+  type ProjectAccess = Granted & { project: NonNullable<Granted["project"]>; editable: boolean };
+
+  /** Room claims for the agent worker: the user's rights, viewer when the project is read-only. */
+  function claimsFor(a: ProjectAccess): RoomClaimsV1 {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      v: 1,
+      sub: props.userId,
+      ws: props.workspaceId,
+      pid: a.project.id,
+      role: a.editable ? a.membership.role : "viewer",
+      plan: a.plan,
+      framework: a.project.framework,
+      templateId:
+        (["blank", "landing", "portfolio", "saas"] as const).find(
+          (t) => t === a.project.templateId,
+        ) ?? "blank",
+      iat: now,
+      exp: now + 300,
+    };
+  }
+
+  /**
+   * The checks the comment tools pass, in the order the design tools below use: grant, plan
+   * (read-only project), scope, meter.
+   */
+  async function writeAccess(
+    pid: string,
+    tool: string,
+  ): Promise<{ ok: true; a: ProjectAccess } | { ok: false; message: string }> {
+    const a = await access(pid);
+    if (!a.ok || !a.project) return { ok: false, message: a.ok ? "Project not found." : a.message };
+    if (!a.editable)
+      return {
+        ok: false,
+        message:
+          "This project is read-only on the workspace's current plan. Upgrade, or delete a newer project, to edit it.",
+      };
+    if (!props.scopes.includes("write"))
+      return {
+        ok: false,
+        message: "This connection is read-only. Reconnect and allow changes to edit the design.",
+      };
+    const metered = await meterMcpCall(a.repos.usage, {
+      plan: a.plan,
+      clientId: ctx.clientId,
+      tool,
+    });
+    if (!metered.ok) return { ok: false, message: metered.message };
+    return { ok: true, a: a as ProjectAccess };
+  }
+
+  async function auditWrite(
+    a: ProjectAccess,
+    tool: string,
+    meta: { ok: boolean; threadId: string },
+  ) {
+    await a.repos.audit.record({
+      actorUserId: props.userId,
+      action: "mcp.write",
+      targetType: "project",
+      targetId: a.project.id,
+      meta: { tool, client: ctx.clientId.slice(0, 200), changes: 0, ...meta },
+    });
+  }
+
+  /** Editors open on the project refetch comments; a missed notice only delays that. */
+  async function notifyComments(a: ProjectAccess) {
+    try {
+      await ctx.env.AGENT.notifyComments(claimsFor(a));
+    } catch (e) {
+      console.error("MCP comment notify failed", {
+        projectId: a.project.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  server.registerTool(
+    "reply_to_comment",
+    {
+      description:
+        "Reply to a comment thread on the project, as the connected user, marked as written by this agent. Use get_comments for thread ids. Agents can't start new threads.",
+      inputSchema: replyToCommentInput.extend({ projectId }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args: { projectId: string; threadId: string; body: string }) => {
+      const gate = await writeAccess(args.projectId, "reply_to_comment");
+      if (!gate.ok) return error(gate.message);
+      const { a } = gate;
+      const me = (await a.repos.comments.members()).find((m) => m.id === props.userId);
+      const out = await replyToComment(a.repos, {
+        projectId: a.project.id,
+        threadId: args.threadId,
+        body: args.body,
+        author: { id: props.userId, name: me?.name ?? "Member" },
+        agentClient: agentLabel(await ctx.clientName?.()),
+      });
+      await auditWrite(a, "reply_to_comment", { ok: out.ok, threadId: args.threadId });
+      if (out.ok) await notifyComments(a);
+      return { content: [{ type: "text", text: out.text }], isError: !out.ok };
+    },
+  );
+
+  server.registerTool(
+    "set_comment_resolved",
+    {
+      description:
+        "Resolve a comment thread once its request is done, or reopen it (resolved: false). Use get_comments for thread ids.",
+      inputSchema: setCommentResolvedInput.extend({ projectId }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args: { projectId: string; threadId: string; resolved: boolean }) => {
+      const gate = await writeAccess(args.projectId, "set_comment_resolved");
+      if (!gate.ok) return error(gate.message);
+      const { a } = gate;
+      const out = await setCommentResolved(a.repos, {
+        projectId: a.project.id,
+        threadId: args.threadId,
+        resolved: args.resolved,
+        userId: props.userId,
+      });
+      await auditWrite(a, "set_comment_resolved", { ok: out.ok, threadId: args.threadId });
+      if (out.ok) await notifyComments(a);
+      return { content: [{ type: "text", text: out.text }], isError: !out.ok };
     },
   );
 
