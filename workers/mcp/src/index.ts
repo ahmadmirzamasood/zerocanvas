@@ -237,7 +237,12 @@ const apiHandler = {
     if (!scopes.includes("read")) return new Response("insufficient_scope", { status: 403 });
     const handler = createMcpHandler(() =>
       createZeroCanvasServer({
-        env: { DB: env.DB, AGENT: env.AGENT as unknown as AgentToolsRpc },
+        env: {
+          DB: env.DB,
+          AGENT: env.AGENT as unknown as AgentToolsRpc,
+          ROOM_TOKEN_SECRET: env.ROOM_TOKEN_SECRET,
+          ZEROCANVAS_APP_URL: env.ZEROCANVAS_APP_URL,
+        },
         props: { ...props, scopes },
         clientId: ctx.auth.clientId ?? "unknown",
       }),
