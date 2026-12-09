@@ -18,7 +18,7 @@
     "@zerocanvas/integrations": "workspace:*",
     "@zerocanvas/model": "workspace:*",
     "@zerocanvas/protocol": "workspace:*",
-    "loro-crdt": "1.18.0"
+    "loro-crdt": "1.19.1"
   },
   "devDependencies": {
     "wrangler": "4.166.0"

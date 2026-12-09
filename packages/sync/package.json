@@ -15,6 +15,6 @@
     "@zerocanvas/model": "workspace:*",
     "@zerocanvas/ops": "workspace:*",
     "@zerocanvas/protocol": "workspace:*",
-    "loro-crdt": "1.18.0"
+    "loro-crdt": "1.19.1"
   }
 }
