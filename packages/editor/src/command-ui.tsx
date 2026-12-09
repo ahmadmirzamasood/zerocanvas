@@ -1,6 +1,17 @@
 "use client";
 
-/** Cmd+K palette and the keyboard shortcut sheet, both fed by the command registry. */
+/** Cmd+K palette, the keyboard shortcut sheet and the right-click menu, all fed by the command registry. */
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@zerocanvas/ui/components/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -9,7 +20,7 @@ import {
   DialogTitle,
 } from "@zerocanvas/ui/components/dialog";
 import { cn } from "@zerocanvas/ui/lib/utils";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, type MouseEvent, type ReactElement, useEffect, useMemo, useState } from "react";
 import {
   type Command,
   type CommandGroup,
@@ -17,6 +28,7 @@ import {
   formatShortcut,
   searchCommands,
 } from "./commands.ts";
+import { contextMenuSections, type MenuTarget } from "./context-menu.ts";
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -145,6 +157,74 @@ export function CommandPalette(props: {
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Leaves text fields their own browser menu (spelling, paste). */
+const isTextField = (t: EventTarget) =>
+  t instanceof Element && Boolean(t.closest("input, textarea, [contenteditable]"));
+
+/**
+ * Right-click (or Shift+F10 / the Menu key on a focused row) opens the commands that apply to
+ * `target`. `onOpen` runs first, so a caller can select what was clicked and the menu lists
+ * commands for it.
+ */
+export function CommandContextMenu(props: {
+  commands: readonly Command[];
+  target: MenuTarget;
+  onOpen?: (e: MouseEvent) => void;
+  children: ReactElement;
+}) {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        onContextMenuCapture={(e) => {
+          if (isTextField(e.target)) e.stopPropagation();
+        }}
+        onContextMenu={props.onOpen}
+      >
+        {props.children}
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        aria-label={props.target === "layer" ? "Layer actions" : "Canvas actions"}
+        data-testid="context-menu"
+      >
+        {/* Inside the content, so the list is built only when the menu opens, from fresh commands. */}
+        <MenuBody commands={props.commands} target={props.target} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+function MenuBody(props: { commands: readonly Command[]; target: MenuTarget }) {
+  const item = (c: Command) => (
+    <ContextMenuItem
+      key={c.id}
+      disabled={!(c.enabled?.() ?? true)}
+      // After the menu closes, so focus is back on the editor (as in the palette).
+      onSelect={() => setTimeout(() => c.run(), 0)}
+    >
+      {c.title}
+      {c.shortcuts?.[0] ? (
+        <ContextMenuShortcut>{formatShortcut(c.shortcuts[0], isMac())}</ContextMenuShortcut>
+      ) : null}
+    </ContextMenuItem>
+  );
+  return contextMenuSections(props.commands, props.target).map((section, i) => (
+    <Fragment key={section.map((e) => (e.kind === "command" ? e.command.id : e.title)).join()}>
+      {i > 0 ? <ContextMenuSeparator /> : null}
+      {section.map((entry) =>
+        entry.kind === "command" ? (
+          item(entry.command)
+        ) : (
+          <ContextMenuSub key={entry.title}>
+            <ContextMenuSubTrigger>{entry.title}</ContextMenuSubTrigger>
+            <ContextMenuSubContent>{entry.items.map(item)}</ContextMenuSubContent>
+          </ContextMenuSub>
+        ),
+      )}
+    </Fragment>
+  ));
 }
 
 const GROUPS: CommandGroup[] = ["Edit", "Select", "Insert", "Arrange", "View", "Pages", "Help"];

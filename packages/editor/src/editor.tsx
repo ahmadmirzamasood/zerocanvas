@@ -25,7 +25,12 @@ import { ASSET_DRAG_TYPE, dropInsertOps, FILE_DROP_SIZE, type InsertDrop } from 
 import { imageNodeFor } from "./assets.ts";
 import { AssetsPanel } from "./assets-panel.tsx";
 import { Canvas, type CanvasApi } from "./canvas.tsx";
-import { CommandPalette, ShortcutSheet, useCommandKeys } from "./command-ui.tsx";
+import {
+  CommandContextMenu,
+  CommandPalette,
+  ShortcutSheet,
+  useCommandKeys,
+} from "./command-ui.tsx";
 import { pinBreakpoint, pinNumbers, resolveAnchor } from "./comments.ts";
 import { CommentsPanel } from "./comments-panel.tsx";
 import {
@@ -511,6 +516,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   );
   // Every shortcut waits while text is edited on the canvas: keys belong to the text.
   useCommandKeys(commands, textEdit !== null);
+  const menuTarget = liveSelection.length ? "layer" : "canvas";
   const finishTextEdit = () => {
     const edit = textEdit;
     setTextEdit(null);
@@ -651,22 +657,38 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                 ) : null,
               layers:
                 doc && page ? (
-                  <LayersPanel
-                    doc={doc}
-                    page={page}
-                    selection={liveSelection}
-                    editing={activeBreakpoint}
-                    onSelect={(ids, bp) => {
-                      setSelection(ids);
+                  <CommandContextMenu
+                    commands={commands}
+                    target={menuTarget}
+                    onOpen={(e) => {
+                      // Right-clicking a row that isn't selected selects it, as on the canvas.
+                      const row = (e.target as Element).closest<HTMLElement>("[data-layer-id]");
+                      const id = row?.dataset.layerId;
+                      const bp = row?.dataset.layerBp as BreakpointId | undefined;
+                      if (!id || !bp || liveSelection.includes(id)) return;
+                      setSelection([id]);
                       setBreakpoint(bp);
                     }}
-                    apply={(ops) => {
-                      apply(ops);
-                    }}
-                    classes={output?.classes ?? EMPTY_CLASSES}
-                    locked={locks.locked}
-                    onToggleLock={locks.toggle}
-                  />
+                  >
+                    <div className="contents">
+                      <LayersPanel
+                        doc={doc}
+                        page={page}
+                        selection={liveSelection}
+                        editing={activeBreakpoint}
+                        onSelect={(ids, bp) => {
+                          setSelection(ids);
+                          setBreakpoint(bp);
+                        }}
+                        apply={(ops) => {
+                          apply(ops);
+                        }}
+                        classes={output?.classes ?? EMPTY_CLASSES}
+                        locked={locks.locked}
+                        onToggleLock={locks.toggle}
+                      />
+                    </div>
+                  </CommandContextMenu>
                 ) : null,
               components: realDoc ? (
                 <ComponentsPanel
@@ -790,109 +812,115 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
           ) : null}
           {view === "design" ? (
             doc && page ? (
-              <Canvas
-                apiRef={canvasApi}
-                breakpoints={doc.breakpoints}
-                editing={activeBreakpoint}
-                onEditingChange={setBreakpoint}
-                fitKey={page.id}
-                contentReady={compiled.status !== "loading"}
-                overlay={(ctx) => (
-                  <SelectionLayer
-                    {...ctx}
-                    doc={doc}
-                    pageRoot={page.root}
-                    renderKey={textEdit ? canvasDoc : output}
+              // Right-click on the canvas: the selection layer selects what's under the pointer
+              // first, so the menu lists the commands for that layer (or for empty canvas).
+              <CommandContextMenu commands={commands} target={menuTarget}>
+                <div className="contents">
+                  <Canvas
+                    apiRef={canvasApi}
+                    breakpoints={doc.breakpoints}
                     editing={activeBreakpoint}
                     onEditingChange={setBreakpoint}
-                    selection={liveSelection}
-                    onSelectionChange={setSelection}
-                    apply={apply}
-                    guides={guides}
-                    locked={locks.locked}
-                    onTextEdit={
-                      viewing || planLock
-                        ? undefined
-                        : (target, bp, caret) => {
-                            const original = targetText(doc, target);
-                            if (original === null) return;
-                            if (bp !== activeBreakpoint) setBreakpoint(bp);
-                            setTextEdit({
-                              target,
-                              bp,
-                              original,
-                              draft: original,
-                              caret: caret ?? original.length,
-                            });
-                          }
-                    }
-                    textEdit={
-                      textEdit
-                        ? {
-                            edit: textEdit,
-                            onDraft: (draft) => setTextEdit((t) => (t ? { ...t, draft } : t)),
-                            onDone: finishTextEdit,
-                          }
-                        : null
-                    }
-                    imageDrop={
-                      viewing || planLock
-                        ? undefined
-                        : {
-                            size: draggedAsset
-                              ? (() => {
-                                  const w = Math.min(draggedAsset.width, 480);
-                                  return {
-                                    width: w,
-                                    height: (w * draggedAsset.height) / draggedAsset.width,
-                                  };
-                                })()
-                              : FILE_DROP_SIZE,
-                            onDrop: (drop, bp, data) => void dropImage(drop, bp, data),
-                          }
-                    }
-                    comments={
-                      host.comments
-                        ? {
-                            pins,
-                            placing,
-                            onPlace: (at) => {
-                              setCommentDraft({ pageId: page.id, ...at });
-                              setActiveThread(null);
-                              setPlacing(false);
-                              setRightTab("comments");
-                            },
-                            onOpen: (id) => {
-                              if (id === "draft") return;
-                              setActiveThread(id);
-                              setRightTab("comments");
-                            },
-                          }
-                        : undefined
+                    fitKey={page.id}
+                    contentReady={compiled.status !== "loading"}
+                    overlay={(ctx) => (
+                      <SelectionLayer
+                        {...ctx}
+                        doc={doc}
+                        pageRoot={page.root}
+                        renderKey={textEdit ? canvasDoc : output}
+                        editing={activeBreakpoint}
+                        onEditingChange={setBreakpoint}
+                        selection={liveSelection}
+                        onSelectionChange={setSelection}
+                        apply={apply}
+                        guides={guides}
+                        locked={locks.locked}
+                        onTextEdit={
+                          viewing || planLock
+                            ? undefined
+                            : (target, bp, caret) => {
+                                const original = targetText(doc, target);
+                                if (original === null) return;
+                                if (bp !== activeBreakpoint) setBreakpoint(bp);
+                                setTextEdit({
+                                  target,
+                                  bp,
+                                  original,
+                                  draft: original,
+                                  caret: caret ?? original.length,
+                                });
+                              }
+                        }
+                        textEdit={
+                          textEdit
+                            ? {
+                                edit: textEdit,
+                                onDraft: (draft) => setTextEdit((t) => (t ? { ...t, draft } : t)),
+                                onDone: finishTextEdit,
+                              }
+                            : null
+                        }
+                        imageDrop={
+                          viewing || planLock
+                            ? undefined
+                            : {
+                                size: draggedAsset
+                                  ? (() => {
+                                      const w = Math.min(draggedAsset.width, 480);
+                                      return {
+                                        width: w,
+                                        height: (w * draggedAsset.height) / draggedAsset.width,
+                                      };
+                                    })()
+                                  : FILE_DROP_SIZE,
+                                onDrop: (drop, bp, data) => void dropImage(drop, bp, data),
+                              }
+                        }
+                        comments={
+                          host.comments
+                            ? {
+                                pins,
+                                placing,
+                                onPlace: (at) => {
+                                  setCommentDraft({ pageId: page.id, ...at });
+                                  setActiveThread(null);
+                                  setPlacing(false);
+                                  setRightTab("comments");
+                                },
+                                onOpen: (id) => {
+                                  if (id === "draft") return;
+                                  setActiveThread(id);
+                                  setRightTab("comments");
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                    )}
+                    renderFrame={(bp) =>
+                      output ? (
+                        <RenderedFrame
+                          doc={canvasDoc ?? doc}
+                          output={output}
+                          pageId={page.id}
+                          breakpoint={bp}
+                          options={treeOptions}
+                        />
+                      ) : (
+                        <div
+                          data-zc-frame={bp}
+                          className="grid h-100 place-items-center p-6 text-center text-sm text-muted-foreground"
+                        >
+                          {compiled.status === "error"
+                            ? `The page couldn't be drawn: ${compiled.message}`
+                            : null}
+                        </div>
+                      )
                     }
                   />
-                )}
-                renderFrame={(bp) =>
-                  output ? (
-                    <RenderedFrame
-                      doc={canvasDoc ?? doc}
-                      output={output}
-                      pageId={page.id}
-                      breakpoint={bp}
-                      options={treeOptions}
-                    />
-                  ) : (
-                    <div
-                      data-zc-frame={bp}
-                      className="grid h-100 place-items-center p-6 text-center text-sm text-muted-foreground"
-                    >
-                      {compiled.status === "error"
-                        ? `The page couldn't be drawn: ${compiled.message}`
-                        : null}
-                    </div>
-                  )
-                }
-              />
+                </div>
+              </CommandContextMenu>
             ) : (
               <p className="grid h-full place-items-center text-sm text-muted-foreground">
                 Loading the document…
