@@ -238,7 +238,12 @@ const apiHandler = {
     const clientId = ctx.auth.clientId ?? "unknown";
     const handler = createMcpHandler(() =>
       createZeroCanvasServer({
-        env: { DB: env.DB, AGENT: env.AGENT as unknown as AgentToolsRpc },
+        env: {
+          DB: env.DB,
+          AGENT: env.AGENT as unknown as AgentToolsRpc,
+          ROOM_TOKEN_SECRET: env.ROOM_TOKEN_SECRET,
+          ZEROCANVAS_APP_URL: env.ZEROCANVAS_APP_URL,
+        },
         props: { ...props, scopes },
         clientId,
         // Read only when a tool marks what it wrote (comment replies), not on every request.

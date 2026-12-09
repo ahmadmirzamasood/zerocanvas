@@ -123,7 +123,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** Reads at most `max` bytes; a longer body is refused without buffering all of it. */
-async function readCapped(request: Request, max: number): Promise<Uint8Array> {
+export async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > max) throw tooLarge(max);
   const reader = request.body?.getReader();
