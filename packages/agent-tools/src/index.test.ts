@@ -50,6 +50,7 @@ describe("tool registry", () => {
   it("has every ARCHITECTURE §9 tool, once, with a schema and an example-bearing description", () => {
     expect([...TOOL_NAMES].sort()).toEqual(
       [
+        "get_design_context",
         "get_project",
         "list_pages",
         "get_page_tree",
