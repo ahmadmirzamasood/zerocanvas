@@ -1,10 +1,17 @@
-import { type ProjectDocument, templateDocument, validateDocument } from "@zerocanvas/model";
+import {
+  childrenOf,
+  type Node,
+  type ProjectDocument,
+  templateDocument,
+  validateDocument,
+} from "@zerocanvas/model";
 import { kitchenSink } from "@zerocanvas/model/testing";
 import { applyTransaction, type Op } from "@zerocanvas/ops";
 import { describe, expect, it } from "vitest";
 import {
   buildNodes,
   FORBIDDEN_CAPABILITIES,
+  parentsOf,
   parseJsx,
   printJsx,
   runTool,
@@ -57,6 +64,7 @@ describe("tool registry", () => {
         "update_node",
         "move_node",
         "delete_nodes",
+        "duplicate_nodes",
         "bind_variable",
         "set_animation",
         "upsert_variables",
@@ -235,6 +243,34 @@ describe("design tools make valid ops", () => {
     expect(doc.nodes.promo).toBeUndefined();
     expect(doc.nodes["promo-u"]).toBeDefined();
     expect((await runTool("delete_nodes", ctxFor(doc), { nodeIds: [body] })).isError).toBe(true);
+  });
+
+  it("duplicate_nodes copies layers after their originals, and one undo removes them (P7-10)", async () => {
+    const before = kitchenSink();
+    const parents = parentsOf(before);
+    const instance = Object.values(before.nodes).find(
+      (n) => n.type === "instance" && parents.has(n.id),
+    );
+    expect(instance).toBeDefined();
+    const id = instance?.id as string;
+    const result = await runTool("duplicate_nodes", ctxFor(before), { nodeIds: [id] });
+    expect(result.isError, result.text).toBeFalsy();
+    const applied = applyTransaction(before, result.ops ?? [], limits);
+    if (!applied.ok) throw new Error(applied.error.message);
+    const copy = result.nodeIds?.[0] as string;
+    expect(result.text).toContain(copy);
+    const { id: _a, ...orig } = before.nodes[id] as Node;
+    const { id: _b, ...dup } = applied.doc.nodes[copy] as Node;
+    expect(dup).toEqual(orig);
+    const siblings = childrenOf(applied.doc.nodes[parents.get(id) as string] as Node);
+    expect(siblings.indexOf(copy)).toBe(siblings.indexOf(id) + 1);
+    const undo = applyTransaction(applied.doc, applied.inverse, limits);
+    expect(undo.ok && undo.doc).toEqual(before);
+    const body = before.pages[0]?.root as string;
+    for (const bad of [body, "nope"])
+      expect((await runTool("duplicate_nodes", ctxFor(before), { nodeIds: [bad] })).isError).toBe(
+        true,
+      );
   });
 
   it("create_component, set_instance_overrides, add_page and update_page", async () => {

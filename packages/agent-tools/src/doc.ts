@@ -1,13 +1,9 @@
 /** Small document lookups the tools share. */
 import { childrenOf, type Node, type Page, type ProjectDocument } from "@zerocanvas/model";
+import { parentsOf } from "@zerocanvas/ops";
 import { ToolError } from "./tool.ts";
 
-export function parentsOf(doc: ProjectDocument): Map<string, string> {
-  const parents = new Map<string, string>();
-  for (const node of Object.values(doc.nodes))
-    for (const child of childrenOf(node)) parents.set(child, node.id);
-  return parents;
-}
+export { parentsOf } from "@zerocanvas/ops";
 
 /** The page whose body contains the node, or null for component layers. */
 export function pageOfNode(

@@ -16,7 +16,7 @@ import {
   type TextSpan,
   type Variable,
 } from "@zerocanvas/model";
-import type { Op } from "@zerocanvas/ops";
+import { duplicateOps, type Op } from "@zerocanvas/ops";
 import { z } from "zod";
 import { nodeOrFail, pageOrFail, parentsOf, subtreeIds } from "./doc.ts";
 import { buildNodes, normalizeProp, parseJsx } from "./jsx.ts";
@@ -183,6 +183,35 @@ export const deleteNodesTool = defineTool({
     }
     const removed = nodeIds.flatMap((id) => subtreeIds(doc, id)).length;
     return { ops, text: `Deleted ${ops.length} layer(s) (${removed} including children).` };
+  },
+});
+
+export const duplicateNodesTool = defineTool({
+  name: "duplicate_nodes",
+  description:
+    "Copy layers with everything inside them, each copy placed right after its original. Copies " +
+    "get new ids and keep component instances, variable bindings and animations. A layer inside " +
+    "another listed layer is copied once, with its parent. Page bodies can't be duplicated. " +
+    "Returns the copies' root ids, in the order given; rename them with update_node.",
+  kind: "write",
+  input: z.strictObject({ nodeIds: z.array(idSchema).min(1).max(100) }),
+  run(ctx, { nodeIds }) {
+    const { doc } = ctx;
+    const parents = parentsOf(doc);
+    for (const id of nodeIds) {
+      nodeOrFail(doc, id);
+      if (!parents.has(id))
+        throw new ToolError(
+          `${id} is a page body or component root; duplicate its children, or use add_page.`,
+        );
+    }
+    const { ops, copies } = duplicateOps(doc, parents, nodeIds, ctx.newId);
+    const nodes = ops.flatMap((op) => (op.op === "insertNodes" ? op.nodes : []));
+    return {
+      ops,
+      nodeIds: nodes.map((n) => n.id),
+      text: `Duplicated ${copies.length} layer(s) (${nodes.length} including children); copy id(s): ${copies.join(", ")}.`,
+    };
   },
 });
 
@@ -502,6 +531,7 @@ export const DESIGN_TOOLS = [
   updateNodeTool,
   moveNodeTool,
   deleteNodesTool,
+  duplicateNodesTool,
   bindVariableTool,
   setAnimationDesignTool,
   upsertVariablesTool,
