@@ -247,7 +247,10 @@ export const getCommentsTool = defineTool({
             `[${c.id}] on ${where(c.nodeId)} by ${quote(c.author, 80)}: ${quote(c.text, 500)}`,
             ...(c.replies ?? [])
               .slice(-10)
-              .map((r) => `  reply by ${quote(r.author, 80)}: ${quote(r.text, 500)}`),
+              .map(
+                (r) =>
+                  `  reply by ${quote(r.author, 80)}${r.via ? ` via agent ${quote(r.via, 80)}` : ""}: ${quote(r.text, 500)}`,
+              ),
           ].join("\n"),
         )
         .join("\n"),

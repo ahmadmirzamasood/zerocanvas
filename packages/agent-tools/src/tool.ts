@@ -17,7 +17,8 @@ export type CommentSummary = {
   nodeId: string | null;
   author: string;
   text: string;
-  replies?: { author: string; text: string }[];
+  /** `via`: the MCP client that wrote the reply for its author (P7-11). */
+  replies?: { author: string; text: string; via?: string | null }[];
 };
 
 export type ToolContext = {
