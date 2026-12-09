@@ -356,6 +356,53 @@ describe("MCP server (T9)", () => {
     expect(node?.type === "frame" && node.children.length).toBe(1);
   });
 
+  it("deletes variables and components, keeping the design, and marks them destructive (P7-15)", async () => {
+    const tools = await rpc(writer, "tools/list");
+    const listed = (
+      (tools.body?.result as { tools?: { name: string; annotations?: unknown }[] }) ?? { tools: [] }
+    ).tools;
+    for (const name of ["delete_nodes", "delete_variables", "delete_component"])
+      expect(listed?.find((t) => t.name === name)?.annotations, name).toMatchObject({
+        destructiveHint: true,
+      });
+    expect(listed?.find((t) => t.name === "insert_nodes")?.annotations).toMatchObject({
+      destructiveHint: false,
+    });
+
+    const body = (await roomDoc(ids.x)).pages[0]?.root as string;
+    const ok = async (name: string, args: Record<string, unknown>) => {
+      const out = await call(writer, name, { projectId: ids.x, ...args });
+      expect(out, out.text).toMatchObject({ isError: false });
+      return out;
+    };
+    await ok("upsert_variables", {
+      variables: [{ id: "mcp-ink", name: "Mcp ink", type: "color", value: "#123456" }],
+    });
+    await ok("insert_nodes", {
+      parentId: body,
+      jsx: '<Stack id="mcp-card" fill="$mcp-ink"><Text id="mcp-card-t">Card</Text></Stack>',
+    });
+    await ok("create_component", { nodeId: "mcp-card" });
+    const component = Object.values((await roomDoc(ids.x)).components).find(
+      (c) => c.root === "mcp-card",
+    );
+    expect(component).toBeDefined();
+
+    await ok("delete_variables", { variableIds: ["mcp-ink"] });
+    let doc = await roomDoc(ids.x);
+    expect(doc.variables["mcp-ink"]).toBeUndefined();
+    expect(doc.nodes["mcp-card"]?.style.desktop.fill).toEqual({ type: "solid", color: "#123456" });
+
+    await ok("delete_component", { componentId: component?.id });
+    doc = await roomDoc(ids.x);
+    expect(doc.components[component?.id as string]).toBeUndefined();
+    expect(Object.values(doc.nodes).some((n) => n.type === "instance")).toBe(false);
+    const copy = Object.values(doc.nodes).find(
+      (n) => n.type === "text" && n.content[0]?.text === "Card",
+    );
+    expect(copy).toBeDefined();
+  });
+
   it("offers built-in skills on every plan and the workspace's own skills on Pro only (P7-8)", async () => {
     const setPlan = (planId: "free" | "pro") =>
       env.DB.prepare("update workspaces set plan_id = ?, plan_expires_at = null where id = ?")

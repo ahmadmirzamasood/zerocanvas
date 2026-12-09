@@ -6,6 +6,15 @@ export {
   type OpErrorCode,
   type OpLimits,
 } from "./apply.ts";
+export {
+  deleteComponentOps,
+  deleteVariableOps,
+  detachOps,
+  instancesOf,
+  mergeStyle,
+  valueAt,
+  variantKey,
+} from "./detach.ts";
 export { diffOps } from "./diff.ts";
 export { duplicateOps, parentsOf } from "./duplicate.ts";
 export * from "./ops.ts";

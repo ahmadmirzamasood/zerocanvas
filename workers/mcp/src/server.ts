@@ -66,6 +66,13 @@ export type McpContext = {
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const error = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
+/** Tools that remove something; MCP clients may confirm them with the user first. */
+const DESTRUCTIVE: ReadonlySet<string> = new Set([
+  "delete_nodes",
+  "delete_variables",
+  "delete_component",
+]);
+
 const projectId = z.string().min(1).max(64).describe("Project id from list_projects");
 
 export function createZeroCanvasServer(ctx: McpContext): McpServer {
@@ -365,7 +372,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
       {
         description: tool.description,
         inputSchema: tool.input.extend({ projectId }),
-        annotations: { readOnlyHint: !write, destructiveHint: tool.name === "delete_nodes" },
+        annotations: { readOnlyHint: !write, destructiveHint: DESTRUCTIVE.has(tool.name) },
       },
       async (args: Record<string, unknown>) => {
         const { projectId: pid, ...input } = args as { projectId: string } & Record<
