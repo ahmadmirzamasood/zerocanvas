@@ -327,6 +327,18 @@ describe("MCP server (T9)", () => {
     });
   });
 
+  it("orients the agent in one call with get_design_context (P7-9)", async () => {
+    const out = await call(writer, "get_design_context", { projectId: ids.x });
+    expect(out, out.text).toMatchObject({ isError: false });
+    // The name comes from D1 through the MCP worker; the rest from the room's document.
+    expect(out.text).toContain('project: "X" (nextjs)');
+    expect(out.text).toMatch(/pages \(1\):/);
+    expect(out.text).toContain("open comment threads: 0");
+    expect(out.text).toContain('<Frame id="from-mcp"');
+    // Project content reaches the agent marked as data, like every read tool.
+    expect(out.text).toContain("<project_data");
+  });
+
   it("deletes variables and components, keeping the design, and marks them destructive (P7-15)", async () => {
     const tools = await rpc(writer, "tools/list");
     const listed = (
