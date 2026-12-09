@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@zerocanvas/ui/components/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@zerocanvas/ui/components/tabs";
 import {
   ComponentIcon,
@@ -37,16 +38,23 @@ const RIGHT: Record<RightTab, string> = {
  */
 export function AgentsPanel() {
   return (
-    <div className="grid gap-2 p-4 text-sm">
+    <div className="grid gap-3 p-4 text-sm">
       <p className="font-medium">Use your own agent</p>
       <p className="text-muted-foreground">
-        Connect Claude Code, Codex, Cursor or any MCP client to this project. It can read the
-        design, make changes you can undo, and take screenshots.
+        Connect Claude Code, Cursor, ChatGPT, Antigravity or any MCP client to this project. It can
+        read the design, make changes you can undo, and take screenshots.
       </p>
       <p className="text-muted-foreground">
-        Add a connection in Settings → Connections. Your agent's model usage is billed by its own
-        provider; ZeroCanvas counts MCP calls, which reset every Monday.
+        Your agent's model usage is billed by its own provider; ZeroCanvas counts MCP calls, which
+        reset every Monday.
       </p>
+      <div>
+        <Button asChild size="sm" variant="outline">
+          <a href="/settings/connections" target="_blank" rel="noreferrer">
+            Open Connections
+          </a>
+        </Button>
+      </div>
     </div>
   );
 }

@@ -160,9 +160,20 @@ test("an MCP client connects through consent and edits only the chosen project",
   });
   expect(resolved.isError ?? false, JSON.stringify(resolved)).toBe(false);
 
-  // P10-4/P7-6: Settings → Connections lists the client with its project by name and when it was
-  // last used, and disconnects it after a confirmation; its token stops working at once.
+  // P10-4/P7-6: Settings → Connections lists external agents to connect, plus the connected client
+  // with its project by name and when it was last used, and disconnects it after confirmation.
   await editor.goto("/settings/connections");
+  const claudeCard = editor.getByTestId("external-agent-claude-code");
+  await expect(claudeCard).toBeVisible();
+  await claudeCard.getByRole("button", { name: "Connect with Claude Code" }).click();
+  const connectDialog = editor.getByRole("dialog", { name: "Connect with Claude Code" });
+  await expect(connectDialog).toBeVisible();
+  await expect(connectDialog).toContainText(
+    `claude mcp add --transport http zerocanvas ${MCP}/mcp`,
+  );
+  await connectDialog.getByRole("button", { name: "Done" }).click();
+  await expect(connectDialog).toBeHidden();
+
   const row = editor.getByTestId("mcp-connection").filter({ hasText: "E2E MCP client" });
   await expect(row).toContainText("Read and change · Shared with MCP");
   await expect(row).toContainText("last used");
