@@ -1,6 +1,6 @@
 /**
- * MCP metering (BILLING §3, SECURITY T9): a per-client, per-minute rate limit and a monthly
- * quota per workspace, both checked and counted in one D1 statement each (`incrementWithinLimit`),
+ * MCP metering (BILLING §3, SECURITY T9): a per-client, per-minute rate limit and a weekly
+ * quota per workspace (weeks start Monday 00:00 UTC), both checked and counted in one D1 statement each (`incrementWithinLimit`),
  * so parallel calls can't slip past. A screenshot counts as several calls.
  */
 import { METRICS, PLANS, type PlanId, usagePeriod } from "@zerocanvas/billing";
@@ -13,9 +13,6 @@ export type UsageStore = {
     max: number,
   ): Promise<number | null>;
 };
-
-/** Extra allowance bought for this period (top-up packs, P10-2). */
-export type TopupStore = { topupTotal(period: string, metric: string): Promise<number> };
 
 export type MeterResult =
   | { ok: true; cost: number }
@@ -30,7 +27,7 @@ async function sha(text: string): Promise<string> {
 
 export async function meterMcpCall(
   usage: UsageStore,
-  input: { plan: PlanId; clientId: string; tool: string; now?: Date; topups?: TopupStore },
+  input: { plan: PlanId; clientId: string; tool: string; now?: Date },
 ): Promise<MeterResult> {
   const now = input.now ?? new Date();
   const limits = PLANS[input.plan].limits;
@@ -48,30 +45,16 @@ export async function meterMcpCall(
       retryAfterSeconds: 60 - now.getUTCSeconds(),
     };
   const cost = input.tool === "screenshot" ? limits.mcpScreenshotCost : 1;
-  const period = usagePeriod(now);
-  let monthly = await usage.incrementWithinLimit(
-    period,
+  const weekly = await usage.incrementWithinLimit(
+    usagePeriod(now),
     METRICS.mcpCalls,
     cost,
-    limits.mcpCallsPerMonth,
+    limits.mcpCallsPerWeek,
   );
-  // Top-ups are read only once the plan's allowance is used up, so most calls cost one query.
-  const extra =
-    monthly === null ? ((await input.topups?.topupTotal(period, METRICS.mcpCalls)) ?? 0) : 0;
-  if (monthly === null && extra > 0)
-    monthly = await usage.incrementWithinLimit(
-      period,
-      METRICS.mcpCalls,
-      cost,
-      limits.mcpCallsPerMonth + extra,
-    );
-  if (monthly === null)
+  if (weekly === null)
     return {
       ok: false,
-      message:
-        extra > 0
-          ? `This workspace has used its ${limits.mcpCallsPerMonth + extra} MCP calls for the month, top-ups included. They reset next month.`
-          : `This workspace has used its ${limits.mcpCallsPerMonth} MCP calls for the month. They reset next month.`,
+      message: `This workspace has used its ${limits.mcpCallsPerWeek} MCP calls for the week. They reset on Monday at 00:00 UTC.`,
     };
   return { ok: true, cost };
 }

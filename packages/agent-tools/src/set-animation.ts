@@ -2,7 +2,7 @@
  * `set_animation` (ARCHITECTURE §9): sets, changes or removes the animation of layers. The
  * input is compact for models: a preset and a few overrides; omitted fields take the
  * defaults. It becomes one `setNodeFields` op per layer, so it is validated like any edit.
- * Wired into AgentSession and MCP in P7.
+ * Exposed over MCP.
  */
 import {
   ANIMATION_DISABLE_BREAKPOINTS,

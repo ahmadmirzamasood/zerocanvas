@@ -57,11 +57,6 @@
         "name": "PROJECT_ROOM",
         "class_name": "ProjectRoom",
         "script_name": "zerocanvas-realtime-dev"
-      },
-      {
-        "name": "AGENT_SESSION",
-        "class_name": "AgentSession",
-        "script_name": "zerocanvas-agent-dev"
       }
     ]
   },
@@ -85,8 +80,11 @@
   "env": {
     "staging": {
       "name": "zerocanvas-jobs-staging",
+      // Spend alerts send from here (docs/runbooks/backups-and-monitoring.md). They also need the
+      // RESEND_API_KEY and ZEROCANVAS_ALERT_EMAIL secrets; without them the alert is only logged.
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "EMAIL_FROM": "ZeroCanvas <noreply@mail.zerocanvas.app>"
       },
       "triggers": {
         "crons": ["17 3 * * *"]
@@ -122,11 +120,6 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-staging"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-staging"
           }
         ]
       },
@@ -185,11 +178,6 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-production"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-production"
           }
         ]
       },

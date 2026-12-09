@@ -20,6 +20,13 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["AgentSession"]
+    },
+    // The built-in agent was removed: deleting the class also deletes its stored chats. The web
+    // app and jobs worker (which no longer bind it) must deploy first; scripts/deploy.ts deploys
+    // this worker last.
+    {
+      "tag": "v2",
+      "deleted_classes": ["AgentSession"]
     }
   ],
   "vars": {
@@ -44,10 +51,6 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "AGENT_SESSION",
-        "class_name": "AgentSession"
-      },
-      {
         "name": "PROJECT_ROOM",
         "class_name": "ProjectRoom",
         "script_name": "zerocanvas-realtime-dev"
@@ -57,6 +60,9 @@
   "env": {
     "staging": {
       "name": "zerocanvas-agent-staging",
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "agent-staging.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "staging"
       },
@@ -80,10 +86,6 @@
       "durable_objects": {
         "bindings": [
           {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession"
-          },
-          {
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-staging"
@@ -93,6 +95,8 @@
     },
     "production": {
       "name": "zerocanvas-agent-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "agent.zerocanvas.app", "custom_domain": true }],
       "vars": {
         "ZEROCANVAS_ENV": "production"
       },
@@ -114,10 +118,6 @@
       ],
       "durable_objects": {
         "bindings": [
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession"
-          },
           {
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",

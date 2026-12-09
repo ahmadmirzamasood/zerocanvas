@@ -39,12 +39,29 @@ export type AssetUsage = {
 };
 
 /** Uploads and file URLs (P5-4). The app checks, sanitizes and stores files server-side. */
+/** Assets the server added to this project for a paste from another one (P4B-12). */
+export type CopiedAssets = {
+  ok: true;
+  /** Source asset id → this project's asset for the same stored file. */
+  assets: Record<string, Asset>;
+  /** Assets that stayed behind, with the reason to show. */
+  refused: { id: string; message: string }[];
+};
+
 export type AssetHost = {
   /** Uploads one file; the asset comes back ready for an `upsertAsset` op. */
   upload: (file: File) => Promise<{ ok: true; asset: Asset } | { ok: false; message: string }>;
   /** An authorized URL for the file, optionally a resized variant. */
   url: (asset: Asset, width?: number) => string;
   usage: () => Promise<AssetUsage | null>;
+  /**
+   * Brings assets of another project in the same workspace into this one (P4B-12), so a
+   * paste keeps their images. Absent where that isn't available.
+   */
+  copy?: (
+    sourceProjectId: string,
+    assetIds: string[],
+  ) => Promise<CopiedAssets | { ok: false; message: string }>;
 };
 
 /** One page exported as an image (Page inspector, Export section). */
@@ -99,9 +116,10 @@ export type EditorHost = {
   sync: SyncSummary;
   /**
    * Applies one transaction (one undo step). Returns the error if it doesn't apply. A `label`
-   * makes it its own History revision with that summary (restores).
+   * makes it its own History revision with that summary (restores). A `group` joins the
+   * previous transaction's undo step when that one had the same group (nudge bursts).
    */
-  apply: (ops: Op[], options?: { label?: string }) => { message: string } | null;
+  apply: (ops: Op[], options?: { label?: string; group?: string }) => { message: string } | null;
   undo: () => void;
   redo: () => void;
   /**
@@ -124,8 +142,6 @@ export type EditorHost = {
   code?: CodeAccess;
   /** Saves the generated project as a ZIP (Pro, P9-8). */
   downloadCode?: () => Promise<{ ok: true } | { ok: false; message: string }>;
-  /** Absent where the agent isn't configured (no agent worker URL). */
-  agent?: AgentHost;
   /** Absent where comments aren't available (tests, previews). */
   comments?: CommentsHost;
   /** Absent where History isn't available (tests, previews). */
@@ -198,20 +214,6 @@ export type CommentsHost = {
   remove: (threadId: string, commentId: string) => Promise<Result<object>>;
   /** Someone else changed comments, or the connection came back: refetch. */
   subscribe: (onChange: () => void) => () => void;
-};
-
-/** A skill the Agent tab's picker offers (P7-5): built-in packs, plus user skills on Pro. */
-export type SkillOption = {
-  id: string;
-  name: string;
-  description: string;
-  source: "builtin" | "user";
-};
-
-/** The design agent (P7-4): a WebSocket to the project's AgentSession, opened with a room token. */
-export type AgentHost = {
-  connect: () => Promise<WebSocket>;
-  skills: () => Promise<SkillOption[]>;
 };
 
 export type CodeAccess = { copy: boolean; export: boolean; githubPush: boolean };

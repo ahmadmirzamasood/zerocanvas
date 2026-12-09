@@ -176,8 +176,7 @@ export const assets = sqliteTable(
 );
 
 /**
- * Third-party credentials per workspace (ARCHITECTURE §11): the BYO Anthropic key (P7-2), later
- * GitHub and Vercel. `encryptedToken` is sealed by `@zerocanvas/integrations` (AES-GCM) before it
+ * Third-party credentials per workspace (ARCHITECTURE §11): GitHub and Vercel. `encryptedToken` is sealed by `@zerocanvas/integrations` (AES-GCM) before it
  * reaches the database; this package never sees plaintext.
  */
 export const integrations = sqliteTable(
@@ -403,39 +402,3 @@ export const webhookEvents = sqliteTable("webhook_events", {
   outcome: text("outcome").notNull(),
   receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
 });
-
-/**
- * Agent runs in progress, one row per turn (BILLING §3 "max concurrent agent runs", P10-3).
- * A run takes a lease that expires on its own, so a crashed turn can't hold a slot forever.
- */
-export const agentRuns = sqliteTable(
-  "agent_runs",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (t) => [index("agent_runs_workspace_idx").on(t.workspaceId, t.expiresAt)],
-);
-
-/**
- * Top-up packs bought (BILLING §3, P10-2): extra agent credits or MCP calls for the usage
- * period they were bought in. One row per paid order, so a redelivered webhook grants nothing.
- */
-export const topups = sqliteTable(
-  "topups",
-  {
-    orderId: text("order_id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    metric: text("metric").notNull(),
-    amount: integer("amount").notNull(),
-    period: text("period").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (t) => [index("topups_workspace_period_idx").on(t.workspaceId, t.period)],
-);

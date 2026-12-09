@@ -8,7 +8,7 @@ const base = {
 };
 const deployed = {
   ZEROCANVAS_ENV: "staging",
-  BETTER_AUTH_URL: "https://staging.zerocanvas.com",
+  BETTER_AUTH_URL: "https://staging.zerocanvas.app",
   BETTER_AUTH_SECRET: "x".repeat(32),
   TURNSTILE_SITE_KEY: "0x4AAAAAAA",
   TURNSTILE_SECRET_KEY: "0x4AAAAAAA-secret",
@@ -26,7 +26,7 @@ describe("parseAuthEnv", () => {
 
   it.each([
     [{ ZEROCANVAS_OAUTH_MOCK: "1" }, /ZEROCANVAS_OAUTH_MOCK/],
-    [{ BETTER_AUTH_URL: "http://staging.zerocanvas.com" }, /https/],
+    [{ BETTER_AUTH_URL: "http://staging.zerocanvas.app" }, /https/],
     [{ TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }, /test keys/],
     [{ RESEND_API_KEY: "" }, /RESEND_API_KEY/],
     [{ GOOGLE_CLIENT_ID: "id" }, /GOOGLE_CLIENT_SECRET/],

@@ -8,14 +8,14 @@ import { compile, loadWorkerCompiler } from "@zerocanvas/compiler-wasm/worker";
 import type { ProjectDocument } from "@zerocanvas/model";
 import { type RoomClaims, verifyRoomToken } from "@zerocanvas/protocol";
 import type { ExportGate } from "./export-limit.ts";
-import type { AgentSecrets } from "./session.ts";
+import type { WorkerSecrets } from "./index.ts";
 import { zip } from "./zip.ts";
 
 const fail = (status: number, code: string) => Response.json({ code }, { status });
 
 export async function exportCode(
   request: Request,
-  env: Env & AgentSecrets,
+  env: Env & WorkerSecrets,
   allowed: ExportGate,
 ): Promise<Response> {
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];

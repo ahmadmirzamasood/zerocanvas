@@ -1,5 +1,5 @@
 /**
- * Tool schemas and handlers shared by AgentSession and the MCP Worker (ARCHITECTURE §9).
+ * Tool schemas and handlers used by the MCP Worker through the tools Worker (ARCHITECTURE §9).
  * Agents get read, design and verify tools only. There is deliberately no tool for
  * publishing, GitHub, Vercel, billing, deleting projects or inviting people, and code is
  * read-only (`read_code_file`): every change is a design op.

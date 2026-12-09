@@ -21,7 +21,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { AgentPanel } from "./agent-panel.tsx";
 import { ASSET_DRAG_TYPE, dropInsertOps, FILE_DROP_SIZE, type InsertDrop } from "./asset-drop.ts";
 import { imageNodeFor } from "./assets.ts";
 import { AssetsPanel } from "./assets-panel.tsx";
@@ -45,20 +44,30 @@ import {
   variantKey,
 } from "./components.ts";
 import { ComponentsPanel } from "./components-panel.tsx";
-import { editorCommands } from "./editor-commands.ts";
+import { editorCommands, ungroupNow } from "./editor-commands.ts";
 import { embedFrameUrl } from "./embeds.ts";
 import { useGuides } from "./guides.ts";
 import { compareDocuments } from "./history.ts";
 import { type CompareState, formatWhen, HistoryPanel, type VersionRef } from "./history-panel.tsx";
 import type { EditorHost } from "./host.ts";
+import { targetText, textEditOps, withDraftText } from "./inline-text.ts";
+import { drawnDraft, type TextEdit } from "./inline-text-editor.tsx";
 import { createNodes, type InsertTool, insertOps, insertTarget } from "./insert.ts";
 import { InsertToolbar } from "./insert-toolbar.tsx";
 import type { ComponentActions } from "./inspector/component-sections.tsx";
 import { CanvasPaint, Inspector } from "./inspector/inspector.tsx";
 import { LayersPanel, useLocks } from "./layers-panel.tsx";
 import { measureLayer } from "./measure-dom.ts";
+import { createNudgeBurst } from "./nudge.ts";
 import { PagesPanel } from "./pages-panel.tsx";
-import { ComingSoon, LeftPanel, type LeftTab, RightPanel, type RightTab } from "./panels.tsx";
+import {
+  AgentsPanel,
+  ComingSoon,
+  LeftPanel,
+  type LeftTab,
+  RightPanel,
+  type RightTab,
+} from "./panels.tsx";
 import { PreviewOverlay } from "./preview.tsx";
 import { type CommentPin, SelectionLayer } from "./selection-layer.tsx";
 import { shareDoc } from "./share-doc.ts";
@@ -77,6 +86,7 @@ import { PublishDialog } from "./publish-dialog.tsx";
 import { type EditorView, TopBar } from "./top-bar.tsx";
 import { markTourSeen, tourSeen } from "./tour.ts";
 import { EditorTour } from "./tour-ui.tsx";
+import { UngroupDialog, type UngroupRequest } from "./ungroup-dialog.tsx";
 import { useClipboard } from "./use-clipboard.ts";
 import { useCompiled } from "./use-compiled.ts";
 
@@ -151,10 +161,11 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const doc = viewDoc ?? realDoc;
   /** Style edits while a variant is edited become that variant's overrides. */
   const apply = useCallback(
-    (ops: Op[]) =>
-      host.apply(realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops),
+    (ops: Op[], options?: { group?: string }) =>
+      host.apply(realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops, options),
     [host, realDoc, mainId, mainKey],
   );
+  const nudgeBurst = useMemo(() => createNudgeBurst(), []);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<EditorView>("design");
   const [breakpoint, setBreakpoint] = useState<BreakpointId>("desktop");
@@ -165,8 +176,6 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   );
   /** Selected layer ids; the last one is the focus (P4-6 adds pointer selection). */
   const [selection, setSelection] = useState<string[]>([]);
-  /** Layers the agent is touching in its current turn (canvas highlight). */
-  const [agentTouching, setAgentTouching] = useState<string[]>([]);
   /** Column guides per breakpoint: a design aid, not part of the site. */
   const [guides, setGuides] = useGuides(realDoc?.id);
   // Web fonts the design uses, loaded through the app's proxy so the canvas matches the site.
@@ -195,6 +204,16 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     [doc, selection],
   );
   const output = compiled.status === "loading" ? null : compiled.output;
+  /** Text edited in place on the canvas (P4B-7); the frames draw its draft until it commits. */
+  const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
+  const canvasDoc = useMemo(
+    () => (doc && textEdit ? withDraftText(doc, textEdit.target, drawnDraft(textEdit.draft)) : doc),
+    [doc, textEdit],
+  );
+  // The layer went away (undo elsewhere, a collaborator, another page): stop editing it.
+  useEffect(() => {
+    if (textEdit && (!doc || targetText(doc, textEdit.target) === null)) setTextEdit(null);
+  }, [doc, textEdit]);
   // Stable for the command list; reads the latest document, output and selection.
   const playLatest = useRef(() => {});
   playLatest.current = () => {
@@ -283,6 +302,8 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const canvasApi = useRef<CanvasApi | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  /** Ungroup waiting for the user to accept losing the layer's styling (P4B-6). */
+  const [ungroupRequest, setUngroupRequest] = useState<UngroupRequest | null>(null);
   const [touring, setTouring] = useState(false);
   // Read after mount: localStorage doesn't exist during the server render.
   const [seenTour, setSeenTour] = useState(true);
@@ -471,6 +492,10 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         playAnimation,
         comments: commentMode,
         clipboard,
+        locked: locks.locked,
+        setLocked: locks.set,
+        nudgeBurst,
+        confirmUngroup: setUngroupRequest,
       }),
     [
       doc,
@@ -484,10 +509,24 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
       commentMode,
       openTour,
       clipboard,
+      locks.locked,
+      locks.set,
+      nudgeBurst,
     ],
   );
-  useCommandKeys(commands);
+  // Every shortcut waits while text is edited on the canvas: keys belong to the text.
+  useCommandKeys(commands, textEdit !== null);
   const menuTarget = liveSelection.length ? "layer" : "canvas";
+  const finishTextEdit = () => {
+    const edit = textEdit;
+    setTextEdit(null);
+    if (!edit || !doc) return;
+    // One op, so one undo step. Nothing typed writes nothing (Escape cancels), even if a
+    // collaborator changed the text meanwhile.
+    const ops = edit.draft === edit.original ? [] : textEditOps(doc, edit.target, edit.draft);
+    const failure = ops.length ? apply(ops) : null;
+    if (failure) setClipboardNotice(`Couldn't change the text: ${failure.message}`);
+  };
 
   const componentActions: ComponentActions | undefined = realDoc
     ? {
@@ -789,7 +828,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                         {...ctx}
                         doc={doc}
                         pageRoot={page.root}
-                        renderKey={output}
+                        renderKey={textEdit ? canvasDoc : output}
                         editing={activeBreakpoint}
                         onEditingChange={setBreakpoint}
                         selection={liveSelection}
@@ -797,7 +836,31 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                         apply={apply}
                         guides={guides}
                         locked={locks.locked}
-                        highlight={agentTouching}
+                        onTextEdit={
+                          viewing || planLock
+                            ? undefined
+                            : (target, bp, caret) => {
+                                const original = targetText(doc, target);
+                                if (original === null) return;
+                                if (bp !== activeBreakpoint) setBreakpoint(bp);
+                                setTextEdit({
+                                  target,
+                                  bp,
+                                  original,
+                                  draft: original,
+                                  caret: caret ?? original.length,
+                                });
+                              }
+                        }
+                        textEdit={
+                          textEdit
+                            ? {
+                                edit: textEdit,
+                                onDraft: (draft) => setTextEdit((t) => (t ? { ...t, draft } : t)),
+                                onDone: finishTextEdit,
+                              }
+                            : null
+                        }
                         imageDrop={
                           viewing || planLock
                             ? undefined
@@ -838,7 +901,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     renderFrame={(bp) =>
                       output ? (
                         <RenderedFrame
-                          doc={doc}
+                          doc={canvasDoc ?? doc}
                           output={output}
                           pageId={page.id}
                           breakpoint={bp}
@@ -914,20 +977,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     />
                   </CanvasPaint.Provider>
                 ) : null,
-              agent:
-                host.agent && realDoc && page ? (
-                  <AgentPanel
-                    host={host.agent}
-                    doc={realDoc}
-                    pageId={page.id}
-                    selection={liveSelection}
-                    onTouching={setAgentTouching}
-                  />
-                ) : (
-                  <ComingSoon title="Agent">
-                    The design agent isn't set up on this server yet.
-                  </ComingSoon>
-                ),
+              agents: <AgentsPanel />,
               history: liveHost.history ? (
                 <HistoryPanel
                   revisions={history.revisions}
@@ -997,6 +1047,23 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
         <PublishDialog publish={host.publish} onClose={() => setPublishing(false)} />
       ) : null}
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} commands={commands} />
+      <UngroupDialog
+        request={ungroupRequest}
+        onCancel={() => setUngroupRequest(null)}
+        onConfirm={(r) => {
+          setUngroupRequest(null);
+          ungroupNow(
+            {
+              doc,
+              editing: activeBreakpoint,
+              measure: (id) => measureLayer(activeBreakpoint, id),
+              apply,
+              setSelection,
+            },
+            r.id,
+          );
+        }}
+      />
       {touring ? <EditorTour onClose={closeTour} /> : null}
       {previewing && realDoc && host.preview ? (
         <PreviewOverlay

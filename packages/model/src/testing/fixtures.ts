@@ -319,6 +319,8 @@ export function kitchenSink(): ProjectDocument {
     textTransform: "uppercase",
     truncate: true,
   };
+  const pic = doc.nodes.pic as Extract<Node, { type: "image" }>;
+  pic.style = { desktop: { focal: { x: 30, y: 70 } }, mobile: { focal: { x: 100, y: 0 } } };
   const card = doc.nodes.card as Extract<Node, { type: "instance" }>;
   card.overrides.nodes.cardTitle = {
     style: { tablet: { textColor: "#ffffff" } },

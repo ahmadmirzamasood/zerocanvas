@@ -2,7 +2,7 @@
   "name": "@zerocanvas/worker-agent",
   "version": "0.0.0",
   "private": true,
-  "description": "AgentSession Durable Object: model loop, tools, metering",
+  "description": "Tools worker: MCP tool calls (AgentTools RPC), screenshots, image and code exports",
   "type": "module",
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir dist",
@@ -16,7 +16,6 @@
     "wrangler": "4.166.0"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.14.0",
     "@cloudflare/puppeteer": "2.0.1",
     "@zerocanvas/agent-tools": "workspace:*",
     "@zerocanvas/billing": "workspace:*",
@@ -27,7 +26,6 @@
     "@zerocanvas/ops": "workspace:*",
     "@zerocanvas/protocol": "workspace:*",
     "@zerocanvas/renderer": "workspace:*",
-    "@zerocanvas/skills": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"

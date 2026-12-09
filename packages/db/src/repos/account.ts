@@ -12,7 +12,7 @@ import {
 /** What lives outside D1 for a user's workspaces, gathered before the rows go (SECURITY T12). */
 export type AccountInventory = {
   workspaceIds: string[];
-  /** Every project, soft-deleted ones included: each has a ProjectRoom and AgentSessions. */
+  /** Every project, soft-deleted ones included: each has a ProjectRoom. */
   projectIds: string[];
   /** Temporary link subdomains, whose site records live in KV. */
   tempLinkHosts: string[];

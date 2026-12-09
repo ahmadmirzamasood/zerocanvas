@@ -22,18 +22,23 @@ import {
 import type { CanvasApi } from "./canvas.tsx";
 import type { Command } from "./commands.ts";
 import { deleteOps, duplicateOps, isAbsolute, reorderOps } from "./gestures.ts";
+import { selectAllTargets } from "./hit.ts";
 import { INSERT_LABEL, INSERT_SHORTCUT, INSERT_TOOLS, type InsertTool } from "./insert.ts";
 import { BREAKPOINT_LABEL } from "./labels.ts";
+import { hideToggleOps, lockToggle } from "./layer-toggles.ts";
+import { type ArrowDir, nudgeOps } from "./nudge.ts";
 import { addPageOps } from "./pages.ts";
 import type { LeftTab, RightTab } from "./panels.tsx";
 import { parentMap } from "./tree.ts";
+import { type UngroupLoss, ungroupable, ungroupLosses, ungroupOps } from "./ungroup.ts";
 
 export type CommandContext = {
   doc: ProjectDocument | null;
   pageRoot: string | null;
   selection: string[];
   editing: BreakpointId;
-  apply: (ops: Op[]) => { message: string } | null;
+  /** `group` joins the previous transaction's undo step when it has the same group. */
+  apply: (ops: Op[], options?: { group?: string }) => { message: string } | null;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -61,7 +66,28 @@ export type CommandContext = {
   comments?: { placing: boolean; setPlacing: (on: boolean) => void };
   /** Copy, cut and paste (P4B-1); the shortcuts reach them through clipboard events. */
   clipboard?: { copy: () => void; cut: () => void; paste: () => void };
+  /** Layers locked on the canvas; Select all skips them (P4B-4). */
+  locked?: ReadonlySet<string>;
+  /** Locks or unlocks layers, as the Layers panel's lock button does (P4B-9). */
+  setLocked?: (ids: string[], locked: boolean) => void;
+  /** Names the undo group of a nudge, so a burst of arrow presses is one step (P4B-5). */
+  nudgeBurst?: (key: string) => string;
+  /**
+   * Asks before an Ungroup that loses styling (P4B-6); the editor calls `ungroupNow` once the
+   * user confirms. Without it, Ungroup runs straight away (Undo restores the layer).
+   */
+  confirmUngroup?: (request: { id: string; name: string; losses: UngroupLoss[] }) => void;
 };
+
+/** Ungroups `id` against the current document and selects its children. */
+export function ungroupNow(
+  ctx: Pick<CommandContext, "doc" | "editing" | "measure" | "apply" | "setSelection">,
+  id: string,
+): void {
+  if (!ctx.doc) return;
+  const r = ungroupOps(ctx.doc, id, ctx.editing, ctx.measure);
+  if (r && !ctx.apply(r.ops)) ctx.setSelection(r.children);
+}
 
 /** Align shortcuts (P4B-2): A/D left and right, H/V centres, W/S top and bottom. */
 const ALIGN_COMMANDS = [
@@ -72,6 +98,13 @@ const ALIGN_COMMANDS = [
   ["middle", "Align vertical centers", "Alt+V"],
   ["bottom", "Align bottom", "Alt+S"],
 ] as const;
+
+const NUDGE_COMMANDS = [
+  ["left", "ArrowLeft"],
+  ["right", "ArrowRight"],
+  ["up", "ArrowUp"],
+  ["down", "ArrowDown"],
+] as const satisfies readonly (readonly [ArrowDir, string])[];
 
 export function editorCommands(ctx: CommandContext): Command[] {
   const { doc, selection } = ctx;
@@ -94,11 +127,61 @@ export function editorCommands(ctx: CommandContext): Command[] {
     ctx.apply(reorderOps(doc, parents, [id], parentId, at));
   };
 
+  const nudgeFor = (dir: ArrowDir, big: boolean) =>
+    doc
+      ? nudgeOps(
+          {
+            doc,
+            parents,
+            selection,
+            bp: ctx.editing,
+            pageRoot: ctx.pageRoot,
+            measure: ctx.measure,
+          },
+          dir,
+          big,
+        )
+      : null;
+  const nudge = (dir: ArrowDir, big: boolean) => {
+    const ops = nudgeFor(dir, big);
+    if (!ops?.length) return;
+    const group = ctx.nudgeBurst?.(`${ctx.editing}:${selection.join(",")}`);
+    ctx.apply(ops, group ? { group } : undefined);
+  };
+
   const groupStack = () => {
     if (!doc || !ctx.measure || selection.includes(ctx.pageRoot ?? "")) return;
     const r = groupIntoStackOps(doc, selection, ctx.editing, ctx.measure, newId);
     if (r && !ctx.apply(r.ops)) ctx.setSelection([r.stackId]);
   };
+
+  const ungroupTarget = () => {
+    const id = single();
+    return doc && id && id !== ctx.pageRoot && ungroupable(doc, parents, id) ? id : null;
+  };
+  const ungroup = () => {
+    const id = ungroupTarget();
+    if (!doc || !id) return;
+    const losses = ungroupLosses(doc, id);
+    if (losses.length && ctx.confirmUngroup)
+      ctx.confirmUngroup({ id, name: doc.nodes[id]?.name ?? "", losses });
+    else ungroupNow(ctx, id);
+  };
+
+  const selectAll = () =>
+    doc && ctx.pageRoot
+      ? selectAllTargets({
+          doc,
+          parents,
+          pageRoot: ctx.pageRoot,
+          selection,
+          bp: ctx.editing,
+          locked: ctx.locked,
+        })
+      : [];
+
+  const hideOps = () => (doc ? hideToggleOps(doc, selection, ctx.editing, ctx.pageRoot) : null);
+  const lockFor = () => (doc ? lockToggle(selection, ctx.locked, ctx.pageRoot) : null);
 
   const commands: Command[] = [
     // Before "Select parent", which also uses Escape: leaving comment mode comes first.
@@ -211,6 +294,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
       run: () => ctx.setSelection([...childrenOf(doc?.nodes[single() as string] as Node)]),
     },
     {
+      id: "select-all",
+      title: "Select all",
+      group: "Select",
+      shortcuts: ["Mod+A"],
+      enabled: () => selectAll().length > 0,
+      run: () => ctx.setSelection(selectAll()),
+    },
+    {
       id: "select-none",
       title: "Select nothing",
       group: "Select",
@@ -243,6 +334,18 @@ export function editorCommands(ctx: CommandContext): Command[] {
       enabled: () => Boolean(single()),
       run: () => move(1),
     },
+    ...NUDGE_COMMANDS.flatMap(([dir, key]) =>
+      [false, true].map(
+        (big): Command => ({
+          id: big ? `nudge-${dir}-big` : `nudge-${dir}`,
+          title: big ? `Nudge ${dir} 10 px` : `Nudge ${dir}`,
+          group: "Arrange",
+          shortcuts: [big ? `Shift+${key}` : key],
+          enabled: () => nudgeFor(dir, big) !== null,
+          run: () => nudge(dir, big),
+        }),
+      ),
+    ),
     {
       id: "add-auto-layout",
       title: "Add auto layout",
@@ -270,6 +373,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
         Boolean(doc && selection.length > 0 && groupable(doc, parents, selection)) &&
         !selection.includes(ctx.pageRoot ?? ""),
       run: () => groupStack(),
+    },
+    {
+      id: "ungroup",
+      title: "Ungroup",
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+G"],
+      enabled: () => ungroupTarget() !== null,
+      run: ungroup,
     },
     ...ALIGN_COMMANDS.map(
       ([mode, title, key]): Command => ({
@@ -300,6 +411,28 @@ export function editorCommands(ctx: CommandContext): Command[] {
         },
       }),
     ),
+    {
+      id: "toggle-hidden",
+      title: `Hide or show on ${BREAKPOINT_LABEL[ctx.editing]}`,
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+H"],
+      enabled: () => Boolean(hideOps()?.length),
+      run: () => {
+        const ops = hideOps();
+        if (ops?.length) ctx.apply(ops);
+      },
+    },
+    {
+      id: "toggle-lock",
+      title: "Lock or unlock",
+      group: "Arrange",
+      shortcuts: ["Mod+Shift+L"],
+      enabled: () => Boolean(ctx.setLocked && lockFor()),
+      run: () => {
+        const r = lockFor();
+        if (r) ctx.setLocked?.(r.ids, r.lock);
+      },
+    },
     {
       id: "toggle-absolute",
       title: "Toggle absolute position",
@@ -336,6 +469,14 @@ export function editorCommands(ctx: CommandContext): Command[] {
       group: "View",
       shortcuts: ["Shift+1"],
       run: () => ctx.canvas.current?.fit(),
+    },
+    {
+      id: "zoom-selection",
+      title: "Zoom to selection",
+      group: "View",
+      shortcuts: ["Shift+2"],
+      enabled: has,
+      run: () => ctx.canvas.current?.zoomToNodes(ctx.editing, selection),
     },
     {
       id: "zoom-100",
@@ -378,7 +519,7 @@ export function editorCommands(ctx: CommandContext): Command[] {
         run: () => ctx.setLeftTab(t),
       }),
     ),
-    ...(["inspect", "agent", "history", "comments"] as const).map(
+    ...(["inspect", "agents", "history", "comments"] as const).map(
       (t): Command => ({
         id: `panel-${t}`,
         title: `Show ${t[0]?.toUpperCase()}${t.slice(1)}`,

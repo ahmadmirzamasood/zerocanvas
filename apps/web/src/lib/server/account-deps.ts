@@ -11,12 +11,10 @@ type RoomStub = {
   purge(): Promise<void>;
   exportDocument(claims: RoomClaims): Promise<ProjectDocument | null>;
 };
-type SessionStub = { purge(): Promise<void> };
 
 /** Account deletion and export reach these bindings; account.ts only sees the interface. */
 export function accountDeps(ctx: WorkspaceContext, env: CloudflareEnv, db: Db): AccountDeps {
   const rooms = env.PROJECT_ROOM as unknown as { getByName(name: string): RoomStub };
-  const sessions = env.AGENT_SESSION as unknown as { getByName(name: string): SessionStub };
   const vars = env as unknown as Record<string, unknown>;
   return {
     db,
@@ -42,7 +40,6 @@ export function accountDeps(ctx: WorkspaceContext, env: CloudflareEnv, db: Db): 
         });
       },
     },
-    sessions: { purge: (name) => sessions.getByName(name).purge() },
     async revokeMcp(workspaceId) {
       const scoped: WorkspaceContext = {
         ...ctx,

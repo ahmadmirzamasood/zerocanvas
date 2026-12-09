@@ -1,4 +1,9 @@
-import type { ApiError, CreateProjectInput, McpConnection, ProjectDto } from "@zerocanvas/protocol";
+import type {
+  ApiError,
+  CreateProjectInput,
+  McpConnectionView,
+  ProjectDto,
+} from "@zerocanvas/protocol";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -51,8 +56,6 @@ export const billingApi = {
   portal: () => call<{ url: string }>("POST", "/api/billing/portal", {}),
   trial: () => call<{ endsAt: string }>("POST", "/api/billing/trial", {}),
   usage: () => call<import("@zerocanvas/protocol").UsageStatus>("GET", "/api/usage"),
-  topup: (pack: "topup-credits" | "topup-mcp") =>
-    call<{ url: string }>("POST", "/api/billing/topup", { pack }),
 };
 
 /** Settings → Connections: MCP clients connected to this workspace. */
@@ -62,7 +65,7 @@ export const accountApi = {
 };
 
 export const connectionsApi = {
-  list: () => call<{ connections: McpConnection[] }>("GET", "/api/mcp/connections"),
+  list: () => call<{ connections: McpConnectionView[] }>("GET", "/api/mcp/connections"),
   revoke: (id: string) =>
     call<{ ok: true }>("DELETE", `/api/mcp/connections/${encodeURIComponent(id)}`),
 };

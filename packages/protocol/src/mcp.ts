@@ -156,6 +156,13 @@ export function verifyMcpConsentGrant(token: string, secret: string, now = Date.
  */
 export const MCP_CONNECTIONS_TTL_SECONDS = 60;
 
+/** A grant id as the app accepts it from the browser (the `:grantId` route segment). */
+export const mcpGrantIdSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
 export const mcpConnectionsRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({
     v: z.literal(1),
@@ -169,23 +176,41 @@ export const mcpConnectionsRequestSchema = z.discriminatedUnion("action", [
     action: z.literal("revoke"),
     sub: z.string().min(1),
     ws: z.string().min(1),
-    grantId: z.string().min(1).max(512),
+    grantId: mcpGrantIdSchema,
     exp: z.number().int(),
   }),
 ]);
 export type McpConnectionsRequest = z.infer<typeof mcpConnectionsRequestSchema>;
 
-/** One connected client, as the MCP worker reports it (no tokens, no project ids). */
+/**
+ * One connected client, as the MCP worker reports it to the app (never tokens). `projectIds` and
+ * `lastUsedAt` default to null so either side can deploy first; grants made before P7-6's
+ * Settings page recorded only a project count.
+ */
 export const mcpConnectionSchema = z.strictObject({
   id: z.string(),
   client: z.string(),
   scopes: z.array(z.enum(MCP_SCOPES)),
   projects: z.number().int().nonnegative().nullable(),
+  projectIds: z.array(z.string().min(1).max(64)).max(MCP_MAX_PROJECTS).nullable().default(null),
   createdAt: z.string(),
+  lastUsedAt: z.string().nullable().default(null),
 });
 export type McpConnection = z.infer<typeof mcpConnectionSchema>;
 export const mcpConnectionsResponseSchema = z.strictObject({
   connections: z.array(mcpConnectionSchema),
+});
+
+/**
+ * What Settings → Connections shows: project ids resolved to names in the signed-in workspace
+ * (a project deleted since is left out, so `projects` can be larger than the names).
+ */
+export const mcpConnectionViewSchema = mcpConnectionSchema
+  .omit({ projectIds: true })
+  .extend({ projectNames: z.array(z.string()).nullable() });
+export type McpConnectionView = z.infer<typeof mcpConnectionViewSchema>;
+export const mcpConnectionsViewResponseSchema = z.strictObject({
+  connections: z.array(mcpConnectionViewSchema),
 });
 
 type ConnectionsInput =

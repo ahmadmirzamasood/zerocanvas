@@ -16,6 +16,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import {
   type Camera,
   fitRect,
+  focusCamera,
   panBy,
   stepZoom,
   worldToScreen,
@@ -39,6 +40,8 @@ function isTyping(target: EventTarget | null): boolean {
 
 export type CanvasApi = {
   fit: () => void;
+  /** Zoom to selection (Shift+2): fits these layers as rendered in the `bp` frame. */
+  zoomToNodes: (bp: BreakpointId, ids: readonly string[]) => void;
   zoomTo: (zoom: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -125,6 +128,33 @@ export function Canvas(props: {
     fit();
   }, [size.width, props.fitKey, frames, heights, fit]);
 
+  const zoomToNodes = useCallback(
+    (bp: BreakpointId, ids: readonly string[]) => {
+      const frame = frames.find((f) => f.breakpoint === bp);
+      const el = world.current?.querySelector<HTMLElement>(`[data-frame="${bp}"]`);
+      if (!frame || !el) return;
+      // Boxes in frame pixels: the on-screen box with the camera's zoom undone.
+      const fr = el.getBoundingClientRect();
+      const zoom = el.offsetWidth > 0 ? fr.width / el.offsetWidth : 1;
+      const boxes = ids.flatMap((id) => {
+        const node = el.querySelector<HTMLElement>(`[data-zc-node="${CSS.escape(id)}"]`);
+        if (!node) return [];
+        const r = node.getBoundingClientRect();
+        return [
+          {
+            x: (r.left - fr.left) / zoom,
+            y: (r.top - fr.top) / zoom,
+            width: r.width / zoom,
+            height: r.height / zoom,
+          },
+        ];
+      });
+      const next = focusCamera(frame.rect, boxes, size);
+      if (next) setCamera(next);
+    },
+    [frames, size],
+  );
+
   const center = useCallback(() => ({ x: size.width / 2, y: size.height / 2 }), [size]);
   const zoomTo = useCallback(
     (zoom: number) => setCamera((c) => (c ? zoomAt(c, center(), zoom) : c)),
@@ -153,12 +183,13 @@ export function Canvas(props: {
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Zoom is driven by commands (Shift+1, Shift+0, Mod+Plus/Minus); Space-to-pan stays here.
+  // Zoom is driven by commands (Shift+1, Shift+2, Shift+0, Mod+Plus/Minus); Space-to-pan stays here.
   useEffect(() => {
     if (!props.apiRef) return;
     props.apiRef.current = {
       fit,
       zoomTo,
+      zoomToNodes,
       zoomIn: () => setCamera((c) => (c ? zoomAt(c, center(), stepZoom(c.zoom, 1)) : c)),
       zoomOut: () => setCamera((c) => (c ? zoomAt(c, center(), stepZoom(c.zoom, -1)) : c)),
     };

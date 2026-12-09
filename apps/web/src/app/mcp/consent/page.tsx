@@ -2,6 +2,7 @@ import { workspacesRepo } from "@zerocanvas/db";
 import { verifyMcpConsentRequest } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerContext } from "@/lib/server/context";
 import { mcpEnv } from "@/lib/server/mcp";
@@ -98,15 +99,20 @@ export default async function McpConsentPage({
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked disabled readOnly /> Read the design and generated code
           </label>
-          {wantsWrite ? (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="write" value="1" defaultChecked /> Change the design.
-              Every change is logged; it can never publish, push or delete projects.
-            </label>
-          ) : null}
+          {/* Offered even when the client asked only for read: MCP clients request the scopes
+              the server advertises, and it advertises only the required `read`. */}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="write" value="1" defaultChecked={wantsWrite} /> Change the
+            design. Every change is logged; it can never publish, push or delete projects.
+          </label>
         </fieldset>
         <p className="text-xs text-muted-foreground">
-          Calls count toward your plan's monthly MCP calls; a screenshot counts as several.
+          Calls count toward your plan's weekly MCP calls; a screenshot counts as several. You can
+          disconnect it at any time in{" "}
+          <Link className="underline underline-offset-4" href="/settings/connections">
+            Settings → Connections
+          </Link>
+          .
         </p>
         <div className="flex gap-2">
           <Button type="submit" name="decision" value="allow" disabled={projects.length === 0}>

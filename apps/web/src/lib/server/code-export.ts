@@ -3,10 +3,10 @@ import type { WorkspaceContext } from "@zerocanvas/auth";
 import { featureFor, planForWorkspace } from "@zerocanvas/billing";
 import { ApiFailure, notFound } from "./api";
 import { parseProjectId } from "./projects";
-import { issueRoomToken } from "./rooms";
+import { issueRoomToken, toolsWorkerUrl } from "./rooms";
 
 /**
- * The project as a ZIP (PRD F23, Pro). The plan is checked here and again by the agent worker,
+ * The project as a ZIP (PRD F23, Pro). The plan is checked here and again by the tools worker,
  * which compiles the project (`workers/agent/src/export-code.ts`). Each export is audit-logged.
  */
 export async function exportCode(
@@ -18,9 +18,10 @@ export async function exportCode(
   if (!project) throw notFound();
   if (!featureFor(planForWorkspace(ctx.workspace), "codeExport"))
     throw new ApiFailure("PLAN_REQUIRED", "Code export is part of Pro.", 403);
-  const { token, agentUrl } = await issueRoomToken(ctx, env, project.id);
-  const res = agentUrl
-    ? await fetch(new URL("/exports/code", agentUrl.replace(/^ws/, "http")), {
+  const { token } = await issueRoomToken(ctx, env, project.id);
+  const endpoint = toolsWorkerUrl(env, "/exports/code");
+  const res = endpoint
+    ? await fetch(endpoint, {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
       }).catch(() => null)

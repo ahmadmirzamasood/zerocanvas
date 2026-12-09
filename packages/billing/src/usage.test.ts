@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { METRICS, UNLIMITED } from "./plans.ts";
-import { nextPeriodStart, TOPUPS, usageLevel } from "./usage.ts";
+import { UNLIMITED } from "./plans.ts";
+import { nextPeriodStart, usageLevel } from "./usage.ts";
 
 describe("usageLevel", () => {
   it("warns from 80% and is full at 100%", () => {
@@ -18,20 +18,16 @@ describe("usageLevel", () => {
   });
 });
 
-describe("top-ups", () => {
-  it("match BILLING §3", () => {
-    expect(TOPUPS["topup-credits"]).toMatchObject({ metric: METRICS.agentCredits, amount: 500 });
-    expect(TOPUPS["topup-mcp"]).toMatchObject({ metric: METRICS.mcpCalls, amount: 10_000 });
-  });
-});
-
 describe("nextPeriodStart", () => {
-  it("is the first of next month, across years", () => {
-    expect(nextPeriodStart(new Date("2026-12-05T10:00:00Z")).toISOString()).toBe(
-      "2027-01-01T00:00:00.000Z",
+  it("is next Monday at 00:00 UTC, across years", () => {
+    expect(nextPeriodStart(new Date("2026-12-07T00:00:00Z")).toISOString()).toBe(
+      "2026-12-14T00:00:00.000Z",
     );
-    expect(nextPeriodStart(new Date("2026-02-28T23:59:00Z")).toISOString()).toBe(
-      "2026-03-01T00:00:00.000Z",
+    expect(nextPeriodStart(new Date("2026-12-13T23:59:00Z")).toISOString()).toBe(
+      "2026-12-14T00:00:00.000Z",
+    );
+    expect(nextPeriodStart(new Date("2026-12-31T10:00:00Z")).toISOString()).toBe(
+      "2027-01-04T00:00:00.000Z",
     );
   });
 });

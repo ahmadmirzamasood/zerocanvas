@@ -314,10 +314,21 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|c| node(self.project, c).map(|cn| effective(&self.style_of(c, cn), bps)))
             .collect::<Result<_, _>>()?;
+        // A focal point means something only where the image is cropped (P4B-10).
+        let crop = matches!(
+            n,
+            Node::Image {
+                fit: ImageFit::Crop,
+                ..
+            }
+        );
         Ok(effective(style, bps)
             .into_iter()
             .enumerate()
-            .map(|(i, (bp, props))| {
+            .map(|(i, (bp, mut props))| {
+                if !crop {
+                    props.focal = None;
+                }
                 let parent = parents
                     .as_ref()
                     .and_then(|ps| ps.get(i))
@@ -689,11 +700,18 @@ impl<'a> Builder<'a> {
             let class = self.class_attr(id, n, parent, &[(fit_class, "object-fit", fit_css)])?;
             return Ok(img.attr(class).node(id));
         }
-        // <figure>/<picture>: the wrapper takes the layout and the image fills it.
+        // <figure>/<picture>: the wrapper takes the layout and the image fills it. A cropped
+        // image takes its focal point (`object-position`, not inherited by default) from the
+        // wrapper, which carries the per-breakpoint classes.
         let class = self.class_attr(id, n, parent, &[])?;
+        let position = if fit == ImageFit::Crop {
+            " object-[inherit]"
+        } else {
+            ""
+        };
         let inner = img.attr(Attr::str(
             self.flavor.class_attr(),
-            format!("size-full {fit_class}"),
+            format!("size-full {fit_class}{position}"),
         ));
         Ok(El::new(tag.as_str())
             .node(id)

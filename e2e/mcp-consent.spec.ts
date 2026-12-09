@@ -40,7 +40,8 @@ test("an MCP client connects through consent and edits only the chosen project",
     response_type: "code",
     client_id,
     redirect_uri: REDIRECT,
-    scope: "read write",
+    // Like Claude Code: it asks for the scopes the server advertises, only the required `read`.
+    scope: "read",
     state: "e2e",
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -51,6 +52,10 @@ test("an MCP client connects through consent and edits only the chosen project",
   await page.goto(auth.toString());
   await expect(page.getByRole("heading", { name: "Connect E2E MCP client" })).toBeVisible();
   await page.getByRole("checkbox", { name: /Shared with MCP/ }).check();
+  // Write is still offered, unticked because the client didn't ask for it; the user grants it.
+  const writeAccess = page.getByRole("checkbox", { name: /Change the design/ });
+  await expect(writeAccess).not.toBeChecked();
+  await writeAccess.check();
   await page.screenshot({ path: "test-results/mcp/consent.png" });
   // The client's redirect target isn't running: read the code from the redirect request.
   const [redirected] = await Promise.all([
@@ -112,20 +117,26 @@ test("an MCP client connects through consent and edits only the chosen project",
   ).toBeVisible();
   await editor.screenshot({ path: "test-results/mcp/editor-after-mcp-write.png" });
 
-  // P10-4: Settings → Connections lists the client and disconnects it; its token stops working.
+  // P10-4/P7-6: Settings → Connections lists the client with its project by name and when it was
+  // last used, and disconnects it after a confirmation; its token stops working at once.
   await editor.goto("/settings/connections");
   const row = editor.getByTestId("mcp-connection").filter({ hasText: "E2E MCP client" });
-  await expect(row).toContainText("Read and change · 1 project");
+  await expect(row).toContainText("Read and change · Shared with MCP");
+  await expect(row).toContainText("last used");
   const shots = process.env.ZEROCANVAS_SCREENSHOTS;
   if (shots) await editor.screenshot({ path: `${shots}/connections.png`, fullPage: true });
   // A click before hydration does nothing; the first DELETE may wait for a cold compile in dev.
-  // Click again only while the button is idle, so a slow request isn't blocked by a retry.
+  // Open the dialog again only while nothing is pending, so a slow request isn't retried.
   const disconnect = row.getByRole("button", { name: "Disconnect E2E MCP client" });
+  const dialog = editor.getByRole("dialog", { name: "Disconnect E2E MCP client?" });
   await expect(async () => {
-    if ((await row.count()) > 0 && (await disconnect.isEnabled()))
+    if ((await row.count()) > 0 && !(await dialog.isVisible()) && (await disconnect.isEnabled()))
       await disconnect.click({ timeout: 5_000 });
-    await expect(row).toHaveCount(0, { timeout: 15_000 });
+    await expect(dialog).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
+  if (shots) await editor.screenshot({ path: `${shots}/connections-confirm.png` });
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await expect(row).toHaveCount(0, { timeout: 30_000 });
   await editor.reload();
   await expect(editor.getByText("No MCP clients are connected.")).toBeVisible();
   const after = await request.post(`${MCP}/mcp`, {

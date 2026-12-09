@@ -135,6 +135,12 @@ describe("invalid documents", () => {
         }),
       /width/,
     );
+    // A crop focal point is a whole percentage on each axis (P4B-10).
+    for (const focal of [{ x: 101, y: 50 }, { x: 50, y: -1 }, { x: 12.5, y: 50 }, { x: 50 }])
+      expectInvalid(
+        (d) => Object.assign(d.nodes.title?.style.desktop as object, { focal }),
+        /focal/,
+      );
     expectInvalid((d) => Object.assign(d.nodes.hero as object, { tag: "h1" }), /^nodes.hero.tag/);
     expectInvalid((d) => Object.assign(d.pages[1] as object, { path: "/About Us" }), /path like/);
   });

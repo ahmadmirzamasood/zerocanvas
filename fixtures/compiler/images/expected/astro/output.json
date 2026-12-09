@@ -19,6 +19,15 @@
       "desktop": "flex: none; width: 320px; height: 180px; object-fit: cover;"
     },
     "n10": {
+      "desktop": "flex: none; width: 320px; height: 180px; background-color: #e5e5e5;"
+    },
+    "n11": {
+      "desktop": "flex: none; width: 320px; height: 180px; background-color: #e5e5e5;"
+    },
+    "n12": {
+      "desktop": "flex: none; width: 120px; height: 40px; object-fit: contain;"
+    },
+    "n13": {
       "desktop": "display: flex; flex-wrap: wrap; gap: 16px;"
     },
     "n2": {
@@ -34,28 +43,30 @@
       "desktop": "flex: none; width: 320px; height: 180px;"
     },
     "n6": {
-      "desktop": "flex: none; width: 320px; height: 180px; object-fit: cover;"
+      "desktop": "flex: none; width: 320px; height: 180px; object-position: 25% 75%; object-fit: cover;",
+      "mobile": "object-position: 60% 0%;"
     },
     "n7": {
-      "desktop": "flex: none; width: 320px; height: 180px; background-color: #e5e5e5;"
+      "desktop": "flex: none; width: 320px; height: 180px;",
+      "tablet": "object-position: 100% 40%;"
     },
     "n8": {
-      "desktop": "flex: none; width: 320px; height: 180px; background-color: #e5e5e5;"
+      "desktop": "flex: none; width: 320px; height: 180px; object-fit: cover;"
     },
     "n9": {
-      "desktop": "flex: none; width: 120px; height: 40px; object-fit: contain;"
+      "desktop": "flex: none; width: 320px; height: 180px; object-fit: cover;"
     }
   },
   "spans": [
     {
-      "end": 1577,
+      "end": 2138,
       "node": "id2",
       "path": "src/pages/index.astro",
       "start": 195
     },
     {
-      "end": 1567,
-      "node": "n10",
+      "end": 2128,
+      "node": "n13",
       "path": "src/pages/index.astro",
       "start": 246
     },
@@ -78,40 +89,58 @@
       "start": 554
     },
     {
-      "end": 857,
+      "end": 874,
       "node": "n4",
       "path": "src/pages/index.astro",
       "start": 678
     },
     {
-      "end": 1047,
+      "end": 1064,
       "node": "n5",
       "path": "src/pages/index.astro",
-      "start": 864
+      "start": 881
     },
     {
-      "end": 1166,
+      "end": 1229,
       "node": "n6",
       "path": "src/pages/index.astro",
-      "start": 1054
+      "start": 1071
     },
     {
-      "end": 1311,
+      "end": 1469,
       "node": "n7",
       "path": "src/pages/index.astro",
-      "start": 1173
+      "start": 1236
     },
     {
-      "end": 1437,
+      "end": 1608,
       "node": "n8",
       "path": "src/pages/index.astro",
-      "start": 1318
+      "start": 1476
     },
     {
-      "end": 1556,
+      "end": 1727,
       "node": "n9",
       "path": "src/pages/index.astro",
-      "start": 1444
+      "start": 1615
+    },
+    {
+      "end": 1872,
+      "node": "n10",
+      "path": "src/pages/index.astro",
+      "start": 1734
+    },
+    {
+      "end": 1998,
+      "node": "n11",
+      "path": "src/pages/index.astro",
+      "start": 1879
+    },
+    {
+      "end": 2117,
+      "node": "n12",
+      "path": "src/pages/index.astro",
+      "start": 2005
     }
   ]
 }

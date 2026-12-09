@@ -18,6 +18,19 @@ describe("renderAuthEmail", () => {
     }
   });
 
+  it("points an existing owner to sign-in, with no expiry and its own footer", async () => {
+    const msg = await renderAuthEmail({
+      kind: "account-exists",
+      to: "a@example.com",
+      url: "http://localhost:3000/sign-in",
+    });
+    expect(msg.subject).toBe("You already have a ZeroCanvas account");
+    expect(msg.html).toContain('href="http://localhost:3000/sign-in"');
+    expect(msg.text).not.toContain("expires");
+    expect(msg.text).toContain("Nothing about your account has changed.");
+    expect(msg.text).not.toContain("Nobody can use the link");
+  });
+
   it("escapes the URL in html", async () => {
     const msg = await renderAuthEmail({
       kind: "magic-link",

@@ -123,10 +123,10 @@ describe("usage and audit", () => {
   it("increments counters per workspace", async () => {
     const ws = await workspacesRepo(t.db).ensurePersonal({ userId: "user-b", name: "B" });
     const repos = forWorkspace(t.db, ws.id);
-    expect(await repos.usage.get("2026-11", "agent_credits")).toBe(0);
-    expect(await repos.usage.increment("2026-11", "agent_credits", 3)).toBe(3);
-    expect(await repos.usage.increment("2026-11", "agent_credits")).toBe(4);
-    expect(await repos.usage.get("2026-11", "agent_credits")).toBe(4);
+    expect(await repos.usage.get("2026-11-23", "mcp_calls")).toBe(0);
+    expect(await repos.usage.increment("2026-11-23", "mcp_calls", 3)).toBe(3);
+    expect(await repos.usage.increment("2026-11-23", "mcp_calls")).toBe(4);
+    expect(await repos.usage.get("2026-11-23", "mcp_calls")).toBe(4);
   });
 
   it("records audit entries for the workspace", async () => {
@@ -294,6 +294,9 @@ describe("assetsRepo", () => {
     const other = forWorkspace(t.db, b.id).assets;
     expect(await other.get(pa.id, mine.id)).toBeNull();
     expect(await other.findByKey(pa.id, mine.r2Key)).toBeNull();
+    // Whether a stored file is still used is answered per workspace (P4B-12).
+    expect(await other.keyInUse(mine.r2Key)).toBe(false);
+    expect(await forWorkspace(t.db, a.id).assets.keyInUse(mine.r2Key)).toBe(true);
     expect((await other.delete(pa.id, mine.id)).deleted).toBeNull();
     expect(await forWorkspace(t.db, a.id).assets.get(pa.id, mine.id)).not.toBeNull();
   });

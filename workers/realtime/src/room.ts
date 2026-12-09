@@ -154,9 +154,9 @@ export class ProjectRoom extends DurableObject<Env> {
   }
 
   /**
-   * Agent access (P7-2). AgentSession calls these over RPC after verifying the user's room
-   * token; only ZeroCanvas workers hold the binding. The agent gets the same rights as the
-   * user, on this project only.
+   * Agent access (P7-2). The tools Worker calls these over RPC for MCP clients after verifying
+   * the user's room token; only ZeroCanvas workers hold the binding. The agent gets the same
+   * rights as the user, on this project only.
    */
   async agentDocument(claims: RoomClaims): Promise<ProjectDocument> {
     if (!(await this.exists(claims))) throw new Error("Project not found");

@@ -34,7 +34,6 @@ pnpm typecheck
 pnpm test                       # Vitest
 pnpm e2e                        # Playwright against local dev stack
 pnpm db:generate / db:migrate   # Drizzle migrations for D1 (local first)
-pnpm eval                       # agent evals (needs ANTHROPIC_API_KEY in your shell only; --reference needs none)
 ```
 If a command doesn't exist yet, it belongs to a P0 task; don't invent alternatives silently.
 

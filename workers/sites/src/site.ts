@@ -35,7 +35,7 @@ const TYPES: Record<string, string> = {
   woff2: "font/woff2",
 };
 
-const ABUSE = "mailto:abuse@zerocanvas.com?subject=Report%20a%20site&body=";
+const ABUSE = "mailto:abuse@zerocanvas.app?subject=Report%20a%20site&body=";
 
 /** The link a request is for, or null when the host is the worker's own. */
 export function siteHost(url: URL, domain: string | undefined): string | null {
@@ -97,7 +97,7 @@ async function unlock(request: Request, env: Env, host: string, hash: string): P
 }
 
 const badge = (site: string) =>
-  `<div style="all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1 system-ui,sans-serif;background:#18181b;border-radius:8px;padding:10px 12px"><a style="color:#fff;text-decoration:none" href="https://zerocanvas.com" rel="nofollow noopener" target="_blank">Made with ZeroCanvas</a><a style="color:#d4d4d8;margin-left:10px" href="${ABUSE}${encodeURIComponent(site)}">Report</a></div>`;
+  `<div style="all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1 system-ui,sans-serif;background:#18181b;border-radius:8px;padding:10px 12px"><a style="color:#fff;text-decoration:none" href="https://zerocanvas.app" rel="nofollow noopener" target="_blank">Made with ZeroCanvas</a><a style="color:#d4d4d8;margin-left:10px" href="${ABUSE}${encodeURIComponent(site)}">Report</a></div>`;
 
 export async function serveSite(request: Request, env: Env, host: string): Promise<Response> {
   const [stored, takedown] = await Promise.all([

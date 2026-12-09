@@ -3,7 +3,7 @@ import { planForWorkspace, signWebhook } from "@zerocanvas/billing";
 import { mockPolar, orderPayload, subscriptionPayload } from "@zerocanvas/billing/testing";
 import { forWorkspace, webhookEventsRepo, workspacesRepo } from "@zerocanvas/db";
 import { createTestDb, insertTestUser, type TestDb } from "@zerocanvas/db/testing";
-import { BILLING_PRODUCT_KEYS, TOPUP_PACK_KEYS } from "@zerocanvas/protocol";
+import { BILLING_PRODUCT_KEYS } from "@zerocanvas/protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -27,11 +27,10 @@ const {
   MOCK_PRODUCTS,
   MOCK_WEBHOOK_SECRET,
   startCheckout,
-  startTopup,
   startTrial,
   usageStatus,
 } = await import("./billing.ts");
-const { PLANS, PRODUCT_KEYS, TOPUP_KEYS } = await import("@zerocanvas/billing");
+const { PLANS, PRODUCT_KEYS, usagePeriod } = await import("@zerocanvas/billing");
 
 const APP = "https://app.test";
 const SECRET = MOCK_WEBHOOK_SECRET;
@@ -298,82 +297,49 @@ describe("billing config", () => {
   });
 });
 
-describe("usage meters and top-ups (P10-2)", () => {
+describe("usage meters (P10-2)", () => {
   let buyer: WorkspaceContext;
-  const request = new Request(`${APP}/api/billing/topup`, { method: "POST" });
-  const period = new Date().toISOString().slice(0, 7);
-  const order = (over: Partial<Parameters<typeof orderPayload>[0]> = {}) =>
-    orderPayload({
-      type: "order.paid",
-      workspaceId: buyer.workspace.id,
-      orderId: "ord_topup_1",
-      productId: MOCK_PRODUCTS["topup-credits"],
-      modifiedAt: new Date(),
-      ...over,
-    });
-  const credits = async () =>
-    (await usageStatus(await context("buyer"), config)).meters.find(
-      (m) => m.id === "agent-credits",
-    );
+  const period = usagePeriod();
+  const calls = async () =>
+    (await usageStatus(await context("buyer"))).meters.find((m) => m.id === "mcp-calls");
 
   beforeAll(async () => {
     await insertTestUser(t.d1, { id: "buyer", email: "buyer@example.com", name: "Buyer" });
     buyer = await context("buyer");
   });
 
-  it("offers no packs on Free and refuses a top-up checkout", async () => {
-    const status = await usageStatus(buyer, config);
-    expect(status.topups).toEqual([]);
-    expect(status.topupsNote).toContain("Pro");
-    expect(status.meters.map((m) => [m.id, m.limit])).toEqual([
-      ["agent-credits", 30],
-      ["mcp-calls", 500],
-      ["projects", 3],
-      ["storage", PLANS.free.limits.assetStorageBytes],
-      ["files", PLANS.free.limits.assetFiles],
+  it("shows this week's MCP calls and the plan's other limits", async () => {
+    const status = await usageStatus(buyer);
+    expect(status.period).toBe(period);
+    expect(new Date(status.resetsAt).getUTCDay()).toBe(1);
+    expect(status.meters.map((m) => [m.id, m.limit, m.weekly])).toEqual([
+      ["mcp-calls", 150, true],
+      ["projects", 3, false],
+      ["storage", PLANS.free.limits.assetStorageBytes, false],
+      ["files", PLANS.free.limits.assetFiles, false],
     ]);
-    await expect(startTopup(buyer, config, "topup-credits", request)).rejects.toMatchObject({
-      code: "PLAN_REQUIRED",
-    });
   });
 
-  it("grants a paid pack once, whatever is redelivered, and only to its workspace", async () => {
+  it("ignores paid one-off orders: there are no top-up packs", async () => {
     await deliver(sub({ workspaceId: buyer.workspace.id, subscriptionId: "sub_buyer" }));
-    buyer = await context("buyer");
-    const status = await usageStatus(buyer, config);
-    expect(status.topups.map((p) => p.key)).toEqual(["topup-credits", "topup-mcp"]);
-    expect((await startTopup(buyer, config, "topup-credits", request)).url).toContain(
-      "product=mock_topup_credits",
-    );
-    expect(await deliver(order())).toHaveProperty("status", 202);
-    // Polar also sends order.updated for the same order: nothing more is granted.
-    const again = await deliver(order({ type: "order.updated" }));
-    expect(await again.json()).toEqual({ stale: "order.updated" });
-    expect(await credits()).toMatchObject({ limit: 2000, topups: 500 });
-    expect(await forWorkspace(t.db, wsId).billing.topupTotal(period, "agent_credits")).toBe(0);
+    const order = orderPayload({
+      type: "order.paid",
+      workspaceId: buyer.workspace.id,
+      orderId: "ord_once",
+      productId: "prod_old_pack",
+      modifiedAt: new Date(),
+    });
+    expect(await (await deliver(order)).json()).toEqual({ ignored: "order.paid" });
+    expect(await calls()).toMatchObject({ limit: 50_000 });
   });
 
-  it("ignores unpaid orders, subscription orders and unknown products", async () => {
-    for (const body of [
-      order({ orderId: "ord_pending", status: "pending" }),
-      order({ orderId: "ord_sub", productId: MOCK_PRODUCTS["pro-monthly"] }),
-      order({ orderId: "ord_other", productId: "prod_unknown" }),
-    ])
-      expect(await (await deliver(body)).json()).toHaveProperty("ignored");
-    expect(await credits()).toMatchObject({ limit: 2000, topups: 500 });
-  });
-
-  it("warns from 80% and is full at 100%, top-ups included", async () => {
+  it("warns from 80% and is full at 100%", async () => {
     const usage = forWorkspace(t.db, buyer.workspace.id).usage;
-    await usage.increment(period, "agent_credits", 1599);
-    expect(await credits()).toMatchObject({ used: 1599, level: "ok" });
-    await usage.increment(period, "agent_credits", 1);
-    expect(await credits()).toMatchObject({ used: 1600, level: "warn" });
-    await usage.increment(period, "agent_credits", 400);
-    expect(await credits()).toMatchObject({ used: 2000, level: "full" });
-  });
-
-  it("keeps the pack keys in step with the protocol", () => {
-    expect([...TOPUP_PACK_KEYS]).toEqual([...TOPUP_KEYS]);
+    await usage.increment(period, "mcp_calls", 39_999);
+    expect(await calls()).toMatchObject({ used: 39_999, level: "ok" });
+    await usage.increment(period, "mcp_calls", 1);
+    expect(await calls()).toMatchObject({ used: 40_000, level: "warn" });
+    await usage.increment(period, "mcp_calls", 10_000);
+    expect(await calls()).toMatchObject({ used: 50_000, level: "full" });
   });
 });

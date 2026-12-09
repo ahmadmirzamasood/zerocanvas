@@ -6,7 +6,7 @@ Never paste these values into chat, commits or issues. Put them in Cloudflare as
 
 ## What to create (once per environment)
 
-Replace `<APP_URL>` with the environment's app origin, e.g. `https://staging.zerocanvas.com` (staging) or `https://app.zerocanvas.com` (production).
+Replace `<APP_URL>` with the environment's app origin, e.g. `https://staging.zerocanvas.app` (staging) or `https://app.zerocanvas.app` (production).
 
 ### 1. Auth secret
 - Generate one per environment: `openssl rand -base64 32`.
@@ -29,9 +29,9 @@ Replace `<APP_URL>` with the environment's app origin, e.g. `https://staging.zer
 4. ZeroCanvas requests `read:user` and `user:email`. GitHub may report an email as unverified; such an email is **not** linked to an existing account (by design).
 
 ### 4. Resend (email)
-1. Create a Resend account and add the sending domain (e.g. `mail.zerocanvas.com`). Add the DNS records Resend shows (SPF, DKIM, and optionally DMARC) and wait until the domain is verified.
+1. Create a Resend account and add the sending domain (e.g. `mail.zerocanvas.app`). Add the DNS records Resend shows (SPF, DKIM, and optionally DMARC) and wait until the domain is verified.
 2. Create an API key with **Sending access** only, restricted to that domain.
-3. Secret: `RESEND_API_KEY`. Var: `EMAIL_FROM`, e.g. `ZeroCanvas <hello@mail.zerocanvas.com>`.
+3. Secret: `RESEND_API_KEY`. Var: `EMAIL_FROM`, e.g. `ZeroCanvas <hello@mail.zerocanvas.app>`.
 
 ### 5. Cloudflare Turnstile
 1. Cloudflare dashboard → Turnstile → Add widget. Hostnames: the app host(s) for that environment. Mode: **Managed**.
@@ -59,6 +59,8 @@ pnpm --filter @zerocanvas/web exec wrangler d1 migrations apply DB --remote --en
 - Request a magic link from `/sign-in`; it signs you in.
 - "Continue with Google" and "Continue with GitHub" each land on `/dashboard`.
 - Sign in with Google using the same email as the password account: you get the same account, not a new one.
+- Sign up with email + password using an address that already has an account. The form answers exactly as for a new address, and that inbox gets "You already have a ZeroCanvas account" with a link to `/sign-in`, never a verification link.
+- Staging sends from `noreply@mail.zerocanvas.app`. An environment still on Resend's shared test sender (`onboarding@resend.dev`) only delivers to the Resend account's own address. If an email doesn't arrive, look in Resend → Logs for a 403.
 
 ## Local development
 `apps/web/.dev.vars.example` (copied to `.dev.vars`) is ready to use:

@@ -1,8 +1,8 @@
 /**
  * Spend watch (P10-7, SECURITY "anomaly alerts on spend"): once a day, totals of what costs us
  * money are compared with thresholds. An alert goes to the log (`[spend-alert]`) and, when
- * configured, by email to the owner, at most once a day. Cloudflare's and Anthropic's own
- * billing alerts are the backstop (docs/runbooks/backups-and-monitoring.md).
+ * configured, by email to the owner, at most once a day. Cloudflare's own billing alerts are
+ * the backstop (docs/runbooks/backups-and-monitoring.md).
  */
 import { METRICS, usagePeriod } from "@zerocanvas/billing";
 import { type Db, platformStatsRepo } from "@zerocanvas/db";
@@ -12,8 +12,6 @@ const GB = 1024 ** 3;
 
 /** Rough unit costs in USD, for an estimate; override with env vars as real bills come in. */
 export const DEFAULT_COSTS = {
-  /** One credit: up to 20k input + 2k output tokens of the default model. */
-  agentCredit: 0.09,
   /** One site build in a container (a few vCPU-minutes). */
   build: 0.02,
   /** R2 storage per GB-month. */
@@ -32,8 +30,9 @@ export const DEFAULT_THRESHOLDS = {
 };
 
 export type SpendSnapshot = {
+  /** The calendar month the estimate covers, e.g. `2026-12`. */
   period: string;
-  agentCredits: number;
+  /** MCP calls this usage week, all workspaces (they cost us requests, not model tokens). */
   mcpCalls: number;
   buildsToday: number;
   buildsThisMonth: number;
@@ -44,10 +43,7 @@ export type SpendSnapshot = {
 export type SpendAlert = { kind: string; message: string };
 
 export function estimateUsd(s: SpendSnapshot, costs = DEFAULT_COSTS): number {
-  const usd =
-    s.agentCredits * costs.agentCredit +
-    s.buildsThisMonth * costs.build +
-    (s.storageBytes / GB) * costs.storageGbMonth;
+  const usd = s.buildsThisMonth * costs.build + (s.storageBytes / GB) * costs.storageGbMonth;
   return Math.round(usd * 100) / 100;
 }
 
@@ -62,7 +58,7 @@ export function checkSpend(
   if (usd > thresholds.monthlyUsd)
     alerts.push({
       kind: "monthly",
-      message: `Estimated spend for ${s.period} is $${usd.toFixed(2)} (alert above $${thresholds.monthlyUsd}): ${s.agentCredits} agent credits, ${s.buildsThisMonth} builds, ${(s.storageBytes / GB).toFixed(1)} GB stored.`,
+      message: `Estimated spend for ${s.period} is $${usd.toFixed(2)} (alert above $${thresholds.monthlyUsd}): ${s.buildsThisMonth} builds, ${(s.storageBytes / GB).toFixed(1)} GB stored.`,
     });
   if (s.buildsToday > thresholds.dailyBuilds)
     alerts.push({
@@ -84,21 +80,18 @@ export function checkSpend(
 
 export async function spendSnapshot(db: Db, now: Date): Promise<SpendSnapshot> {
   const stats = platformStatsRepo(db);
-  const period = usagePeriod(now);
+  const period = now.toISOString().slice(0, 7);
   const monthStart = new Date(`${period}-01T00:00:00Z`);
   const dayAgo = new Date(now.getTime() - DAY_MS);
-  const [agentCredits, mcpCalls, buildsToday, buildsThisMonth, top, storageBytes] =
-    await Promise.all([
-      stats.usageTotal(period, METRICS.agentCredits),
-      stats.usageTotal(period, METRICS.mcpCalls),
-      stats.buildsSince(dayAgo),
-      stats.buildsSince(monthStart),
-      stats.topBuilders(dayAgo, 1),
-      stats.assetBytes(),
-    ]);
+  const [mcpCalls, buildsToday, buildsThisMonth, top, storageBytes] = await Promise.all([
+    stats.usageTotal(usagePeriod(now), METRICS.mcpCalls),
+    stats.buildsSince(dayAgo),
+    stats.buildsSince(monthStart),
+    stats.topBuilders(dayAgo, 1),
+    stats.assetBytes(),
+  ]);
   return {
     period,
-    agentCredits,
     mcpCalls,
     buildsToday,
     buildsThisMonth,

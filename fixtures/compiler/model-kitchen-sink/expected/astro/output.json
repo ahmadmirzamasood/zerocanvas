@@ -107,7 +107,8 @@
       "desktop": "background-image: url(/assets/photo.png); background-size: auto; background-repeat: repeat;"
     },
     "pic": {
-      "desktop": "object-fit: cover;"
+      "desktop": "object-position: 30% 70%; object-fit: cover;",
+      "mobile": "object-position: 100% 0%;"
     },
     "title": {
       "desktop": "font-family: var(--zc-font-inter, \"Inter\"); font-size: 3rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; text-align: center; text-decoration-line: line-through; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #111111;"
@@ -148,13 +149,13 @@
       "start": 74
     },
     {
-      "end": 4996,
+      "end": 5037,
       "node": "id2",
       "path": "src/pages/index.astro",
       "start": 262
     },
     {
-      "end": 4986,
+      "end": 5027,
       "node": "hero",
       "path": "src/pages/index.astro",
       "start": 313
@@ -166,64 +167,64 @@
       "start": 1066
     },
     {
-      "end": 1864,
+      "end": 1905,
       "node": "pic",
       "path": "src/pages/index.astro",
       "start": 1560
     },
     {
-      "end": 2188,
+      "end": 2229,
       "node": "cta",
       "path": "src/pages/index.astro",
-      "start": 1871
+      "start": 1912
     },
     {
-      "end": 2177,
+      "end": 2218,
       "node": "ctaLabel",
       "path": "src/pages/index.astro",
-      "start": 2141
+      "start": 2182
     },
     {
-      "end": 2565,
+      "end": 2606,
       "node": "card",
       "path": "src/pages/index.astro",
-      "start": 2195
+      "start": 2236
     },
     {
-      "end": 2552,
+      "end": 2593,
       "node": "cardTitle",
       "path": "src/pages/index.astro",
-      "start": 2457
+      "start": 2498
     },
     {
-      "end": 3355,
+      "end": 3396,
       "node": "icon",
       "path": "src/pages/index.astro",
-      "start": 2572
+      "start": 2613
     },
     {
-      "end": 3853,
+      "end": 3894,
       "node": "map",
       "path": "src/pages/index.astro",
-      "start": 3362
+      "start": 3403
     },
     {
-      "end": 4391,
+      "end": 4432,
       "node": "widget",
       "path": "src/pages/index.astro",
-      "start": 3860
+      "start": 3901
     },
     {
-      "end": 4662,
+      "end": 4703,
       "node": "mail",
       "path": "src/pages/index.astro",
-      "start": 4398
+      "start": 4439
     },
     {
-      "end": 4971,
+      "end": 5012,
       "node": "blankPic",
       "path": "src/pages/index.astro",
-      "start": 4669
+      "start": 4710
     }
   ]
 }

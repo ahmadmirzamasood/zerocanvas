@@ -1,14 +1,14 @@
 import "server-only";
 /**
  * Image export (PRD F22). The plan's largest scale is checked here, before any rendering starts,
- * and again by the agent worker, which renders the page (`workers/agent/src/export.ts`).
+ * and again by the tools worker, which renders the page (`workers/agent/src/export.ts`).
  */
 import type { WorkspaceContext } from "@zerocanvas/auth";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
 import type { ImageExportInput, ImageExportLimitsDto } from "@zerocanvas/protocol";
 import { ApiFailure, notFound } from "./api";
 import { parseProjectId } from "./projects";
-import { issueRoomToken } from "./rooms";
+import { issueRoomToken, toolsWorkerUrl } from "./rooms";
 
 /** Browser time costs money, so a workspace can't start exports endlessly. Not a plan limit. */
 
@@ -32,14 +32,14 @@ export async function exportImage(
       403,
       { plan: planForWorkspace(ctx.workspace), limit: "imageExportMaxScale", max: maxScale },
     );
-  const { token, agentUrl } = await issueRoomToken(ctx, env, project.id);
+  const { token } = await issueRoomToken(ctx, env, project.id);
   const unavailable = new ApiFailure(
     "EXPORT_UNAVAILABLE",
     "Image export isn't working right now. Try again in a few minutes.",
     503,
   );
-  if (!agentUrl) throw unavailable;
-  const endpoint = new URL("/exports/image", agentUrl.replace(/^ws/, "http"));
+  const endpoint = toolsWorkerUrl(env, "/exports/image");
+  if (!endpoint) throw unavailable;
   const res = await fetch(endpoint, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

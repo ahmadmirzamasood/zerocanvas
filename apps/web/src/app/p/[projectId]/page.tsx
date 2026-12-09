@@ -1,5 +1,4 @@
 import { codeAccess, limitFor, planForWorkspace } from "@zerocanvas/billing";
-import { BUILTIN_SKILLS } from "@zerocanvas/skills";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProjectEditor } from "@/components/editor/project-editor";
@@ -28,18 +27,8 @@ export default async function EditorPage({
     typeof comment === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(comment) ? comment : null;
   const project = await repos.projects.get(projectId);
   if (!project) notFound();
-  const { env } = await getServerContext();
   const plan = planForWorkspace(workspace);
   const editable = await repos.projects.isEditable(project.id, limitFor(plan, "projects"));
-  const agentEnabled = Boolean(
-    (env as unknown as { ZEROCANVAS_AGENT_URL?: string }).ZEROCANVAS_AGENT_URL,
-  );
-  const skills = BUILTIN_SKILLS.map((s) => ({
-    id: s.id,
-    name: s.name,
-    description: s.description,
-    source: "builtin" as const,
-  }));
   return (
     <ProjectEditor
       projectId={project.id}
@@ -47,8 +36,6 @@ export default async function EditorPage({
       previewOrigin={previewOrigin(await getServerContext())}
       codeAccess={codeAccess(plan)}
       readOnly={editable ? null : PLAN_READ_ONLY_MESSAGE}
-      agentEnabled={agentEnabled}
-      skills={skills}
       me={{ id: user.id, name: user.name }}
       initialThreadId={initialThreadId}
       openPublish={publish === "github" || publish === "vercel" ? publish : undefined}

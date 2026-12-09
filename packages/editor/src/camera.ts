@@ -2,7 +2,7 @@
  * Canvas camera (PRD F4): a world → screen transform `screen = world × zoom + (x, y)`.
  * Pure functions; the canvas applies the result as one CSS transform on the world layer.
  */
-import type { Point, Rect } from "@zerocanvas/layout";
+import { type Point, type Rect, unionRects } from "@zerocanvas/layout";
 
 export type Camera = { x: number; y: number; zoom: number };
 
@@ -73,6 +73,30 @@ export function fitRect(
     x: size.width / 2 - (rect.x + rect.width / 2) * zoom,
     y: size.height / 2 - (rect.y + rect.height / 2) * zoom,
   };
+}
+
+/** How far zoom to selection (Shift+2) will magnify a small layer. */
+export const FOCUS_MAX_ZOOM = 4;
+
+/**
+ * The camera for zoom to selection (Shift+2): the union of `boxes` (frame-local, as measured in
+ * the frame at world rect `frame`) centred in the viewport. Empty boxes are layers that don't
+ * render (hidden on that breakpoint) and are skipped; with none left there's nothing to show.
+ */
+export function focusCamera(
+  frame: Rect,
+  boxes: readonly Rect[],
+  size: { width: number; height: number },
+): Camera | null {
+  const shown = boxes.filter((b) => b.width > 0 || b.height > 0);
+  const union = unionRects(shown);
+  if (!union || size.width <= 0 || size.height <= 0) return null;
+  return fitRect(
+    { ...union, x: frame.x + union.x, y: frame.y + union.y },
+    size,
+    48,
+    FOCUS_MAX_ZOOM,
+  );
 }
 
 /** Rounds the zoom to a percentage for display ("33%", "100%"). */

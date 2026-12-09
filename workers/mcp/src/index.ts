@@ -20,6 +20,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
 import { createDb, workspacesRepo } from "@zerocanvas/db";
 import {
+  MCP_MAX_PROJECTS,
   type McpConnection,
   type McpGrantProps,
   type McpScope,
@@ -110,8 +111,14 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId: grant.sub,
-    // Shown in Settings → Connections; the project ids stay in the encrypted props.
-    metadata: { workspaceId: grant.ws, scopes: grant.scopes, projects: grant.projects.length },
+    // Shown in Settings → Connections, which names the projects. The ids aren't secret (they're in
+    // every project URL); what the client may do is enforced from the encrypted props alone.
+    metadata: {
+      workspaceId: grant.ws,
+      scopes: grant.scopes,
+      projects: grant.projects.length,
+      projectIds: grant.projects,
+    },
     scope: approved.request.scope,
     props,
   });
@@ -142,24 +149,61 @@ async function connections(request: Request, env: McpEnv): Promise<Response> {
   const grants = await mine();
   if (req.action === "revoke") {
     // Only a grant of this user in this workspace; anything else looks like it's already gone.
-    if (grants.some((g) => g.id === req.grantId)) await oauth.revokeGrant(req.grantId, req.sub);
+    // revokeGrant deletes the grant and every access and refresh token issued under it.
+    if (grants.some((g) => g.id === req.grantId)) {
+      await oauth.revokeGrant(req.grantId, req.sub);
+      await env.OAUTH_KV.delete(lastUsedKey(req.grantId));
+    }
     return Response.json({ ok: true });
   }
   const list: McpConnection[] = [];
   for (const g of grants) {
-    const client = await oauth.lookupClient(g.clientId);
+    const [client, lastUsedAt] = await Promise.all([
+      oauth.lookupClient(g.clientId),
+      env.OAUTH_KV.get(lastUsedKey(g.id)),
+    ]);
     const scopes = (Array.isArray(g.metadata?.scopes) ? g.metadata.scopes : g.scope).filter(
       (s: unknown): s is McpScope => s === "read" || s === "write",
     );
+    const ids: unknown = g.metadata?.projectIds;
     list.push({
       id: g.id,
       client: (client?.clientName || g.clientId).slice(0, 200),
       scopes,
       projects: typeof g.metadata?.projects === "number" ? g.metadata.projects : null,
+      projectIds: Array.isArray(ids)
+        ? ids.filter((id): id is string => typeof id === "string").slice(0, MCP_MAX_PROJECTS)
+        : null,
       createdAt: new Date(g.createdAt * (g.createdAt < 1e12 ? 1000 : 1)).toISOString(),
+      lastUsedAt,
     });
   }
   return Response.json({ connections: list });
+}
+
+/**
+ * Last use of a connection, for Settings → Connections. Written at most every few minutes per
+ * grant (per isolate) so busy clients don't turn every tool call into a KV write; kept as long as
+ * a refresh token lives, and deleted on revoke.
+ */
+const LAST_USED_EVERY_MS = 5 * 60_000;
+const LAST_USED_TTL_SECONDS = 30 * 24 * 60 * 60;
+const lastUsedWritten = new Map<string, number>();
+const lastUsedKey = (grantId: string) => `zc:last-used:${grantId}`;
+
+function recordLastUsed(env: McpEnv, token: string, execution: ExecutionContext, now = Date.now()) {
+  // Issued tokens are `userId:grantId:secret`.
+  const parts = token.split(":");
+  const grantId = parts[parts.length - 2];
+  if (!grantId) return;
+  if (now - (lastUsedWritten.get(grantId) ?? 0) < LAST_USED_EVERY_MS) return;
+  lastUsedWritten.set(grantId, now);
+  if (lastUsedWritten.size > 10_000) lastUsedWritten.clear();
+  execution.waitUntil(
+    env.OAUTH_KV.put(lastUsedKey(grantId), new Date(now).toISOString(), {
+      expirationTtl: LAST_USED_TTL_SECONDS,
+    }).catch(() => {}),
+  );
 }
 
 const defaultHandler = {
@@ -184,9 +228,10 @@ const apiHandler = {
   async fetch(request: Request, env: McpEnv, execution: ExecutionContext): Promise<Response> {
     // The provider passes the grant's props and the verified token (`auth`).
     const ctx = execution as ExecutionContext<McpGrantProps> & {
-      auth: { clientId?: string; scope: string[] };
+      auth: { clientId?: string; scope: string[]; token: string };
     };
     const props = ctx.props;
+    recordLastUsed(env, ctx.auth.token, execution);
     // A token's scopes can only narrow the grant; take the stricter of the two.
     const scopes = props.scopes.filter((s) => ctx.auth.scope.includes(s));
     if (!scopes.includes("read")) return new Response("insufficient_scope", { status: 403 });

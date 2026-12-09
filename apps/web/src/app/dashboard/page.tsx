@@ -5,8 +5,7 @@ import { SignOutButton } from "@/components/auth/auth-forms";
 import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
 import { ProjectCard, TrashRow } from "@/components/dashboard/projects";
 import { UsageWarning } from "@/components/dashboard/usage-warning";
-import { billingConfig, usageStatus } from "@/lib/server/billing";
-import { getServerContext } from "@/lib/server/context";
+import { usageStatus } from "@/lib/server/billing";
 import { toDto } from "@/lib/server/projects";
 import { requireWorkspace } from "@/lib/server/session";
 
@@ -19,15 +18,11 @@ export const metadata: Metadata = { title: "Dashboard · ZeroCanvas" };
 export default async function DashboardPage() {
   const ctx = await requireWorkspace();
   const { user, workspace, repos } = ctx;
-  const { env } = await getServerContext();
   const [projects, trash] = await Promise.all([repos.projects.list(), repos.projects.listTrash()]);
   const now = Date.now();
   const plan = planForWorkspace(workspace);
   const max = limitFor(plan, "projects");
-  const [readOnly, usage] = await Promise.all([
-    repos.projects.readOnlyIds(max),
-    usageStatus(ctx, billingConfig(env as unknown as Record<string, unknown>)),
-  ]);
+  const [readOnly, usage] = await Promise.all([repos.projects.readOnlyIds(max), usageStatus(ctx)]);
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col gap-8 px-4 py-8">
       <header className="flex items-center justify-between gap-4">

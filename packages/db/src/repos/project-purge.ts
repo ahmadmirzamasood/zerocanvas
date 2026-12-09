@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, isNotNull, lt, sql } from "drizzle-orm";
 import type { Db } from "../client.ts";
-import { builds, projects, tempLinks, workspaceMembers } from "../schema/index.ts";
+import { builds, projects, tempLinks } from "../schema/index.ts";
 
 /** A soft-deleted project past its restore window. */
 export type ExpiredProject = { id: string; workspaceId: string };
@@ -11,8 +11,6 @@ export type ProjectPurgeInventory = {
   buildIds: string[];
   /** The temporary link subdomain, whose site record lives in KV. */
   tempLinkHost: string | null;
-  /** Everyone who may have an AgentSession on it (`<projectId>:<userId>`). */
-  userIds: string[];
 };
 
 /**
@@ -53,7 +51,7 @@ export function projectPurgeRepo(db: Db) {
     },
 
     async inventory(p: ExpiredProject): Promise<ProjectPurgeInventory> {
-      const [buildRows, linkRows, memberRows, projectRows] = await Promise.all([
+      const [buildRows, linkRows] = await Promise.all([
         db
           .select({ id: builds.id })
           .from(builds)
@@ -62,17 +60,10 @@ export function projectPurgeRepo(db: Db) {
           .select({ host: tempLinks.host })
           .from(tempLinks)
           .where(and(eq(tempLinks.workspaceId, p.workspaceId), eq(tempLinks.projectId, p.id))),
-        db
-          .select({ userId: workspaceMembers.userId })
-          .from(workspaceMembers)
-          .where(eq(workspaceMembers.workspaceId, p.workspaceId)),
-        db.select({ createdBy: projects.createdBy }).from(projects).where(project(p)),
       ]);
-      const creator = projectRows[0]?.createdBy;
       return {
         buildIds: buildRows.map((b) => b.id),
         tempLinkHost: linkRows[0]?.host ?? null,
-        userIds: [...new Set([...memberRows.map((m) => m.userId), ...(creator ? [creator] : [])])],
       };
     },
 

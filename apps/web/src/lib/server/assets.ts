@@ -26,7 +26,9 @@ import {
 import type { Asset } from "@zerocanvas/model";
 import {
   type AssetUsageDto,
+  type CopyAssetsInput,
   type CreateUploadInput,
+  copyAssetsInput,
   signUploadToken,
   type UploadTicket,
   verifyUploadToken,
@@ -240,8 +242,9 @@ export async function storeFile(
     { maxFiles: l.files, maxBytes: l.bytes },
   );
   if ("limitReached" in row) {
-    // The object may be new and now unreferenced; leave it only if another row uses it.
-    if (!(await repos.assets.findByKey(projectId, key))) await server.env.FILES.delete(objectKey);
+    // The object may be new and now unreferenced; leave it if any project of the workspace
+    // uses it (a concurrent upload or copy of the same file elsewhere, P4B-12).
+    if (!(await repos.assets.keyInUse(key))) await server.env.FILES.delete(objectKey);
     throw storageFull(l, await repos.assets.usage());
   }
   return toAsset(row);
@@ -257,6 +260,82 @@ export function toAsset(row: AssetRow): Asset {
     bytes: row.bytes,
     key: row.r2Key,
   };
+}
+
+export type CopyAssetsResult = {
+  /** Source asset id → the target project's asset for the same stored file. */
+  assets: Record<string, Asset>;
+  /** Assets that stay behind, with what to tell the user. */
+  refused: { id: string; message: string }[];
+};
+
+/**
+ * Brings assets of another project of the same workspace into this one, for a paste
+ * (P4B-12). Files are stored once per workspace by content, so a copy is a new row pointing
+ * at the same R2 object: it adds no storage, and deleting either project's asset keeps the
+ * object while the other row exists (`deleteAsset`). Both projects are looked up in the
+ * caller's workspace, so nothing crosses workspaces. Each file still has to fit the plan as
+ * it is now: its per-file size, and the file count and storage if the object were new
+ * (it can be, when the source row went meanwhile).
+ */
+export async function copyAssets(
+  ctx: WorkspaceContext,
+  projectId: string,
+  input: CopyAssetsInput,
+  newId: () => string,
+): Promise<CopyAssetsResult> {
+  const { sourceProjectId, assetIds } = copyAssetsInput.parse(input);
+  const target = await activeProject(ctx, projectId);
+  const source = await activeProject(ctx, sourceProjectId);
+  const l = limits(ctx);
+  const out: CopyAssetsResult = { assets: {}, refused: [] };
+  const refuse = (id: string, message: string) => out.refused.push({ id, message });
+  for (const id of assetIds) {
+    const row = await ctx.repos.assets.get(source.id, id);
+    if (!row) {
+      refuse(id, "Its file isn't in the project it was copied from any more.");
+      continue;
+    }
+    const have = await ctx.repos.assets.findByKey(target.id, row.r2Key);
+    if (have) {
+      out.assets[id] = toAsset(have);
+      continue;
+    }
+    if (row.bytes > l.fileBytes) {
+      refuse(
+        id,
+        `This file is ${size(row.bytes)}. Your plan allows files up to ${size(l.fileBytes)}.`,
+      );
+      continue;
+    }
+    try {
+      await countUpload(ctx.repos);
+    } catch (e) {
+      refuse(id, e instanceof Error ? e.message : "Too many files added. Try again later.");
+      continue;
+    }
+    const created = await ctx.repos.assets.createWithinLimits(
+      {
+        id: newId(),
+        projectId: target.id,
+        r2Key: row.r2Key,
+        name: row.name,
+        mime: row.mime,
+        bytes: row.bytes,
+        width: row.width,
+        height: row.height,
+        sha256: row.sha256,
+        createdBy: ctx.user.id,
+      },
+      { maxFiles: l.files, maxBytes: l.bytes },
+    );
+    if ("limitReached" in created) {
+      refuse(id, storageFull(l, await ctx.repos.assets.usage()).message);
+      continue;
+    }
+    out.assets[id] = toAsset(created);
+  }
+  return out;
 }
 
 export async function storageUsage(ctx: WorkspaceContext): Promise<AssetUsageDto> {

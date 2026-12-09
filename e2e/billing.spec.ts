@@ -113,6 +113,29 @@ test("upgrade, cancel and downgrade: only signed webhooks change the plan", asyn
   if (shots) await page.screenshot({ path: `${shots}/billing-read-only-editor.png` });
 });
 
+// The mock pages arrive as server HTML before React has loaded. A click on a button then did
+// nothing (React replays clicks only once its runtime is running), which made the test above
+// fail in CI. Holding back the page's scripts, not its CSS, makes that early click certain.
+test("mock billing buttons wait for hydration", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js"),
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.continue();
+    },
+  );
+  const back = encodeURIComponent(`${ORIGIN}/settings/billing`);
+  await page.goto(`/dev/billing/portal?return=${back}`, { waitUntil: "commit" });
+  const posted = page.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/dev/billing",
+    { timeout: 30_000 },
+  );
+  // "End now" on a Free account sends a revoke, which leaves it on Free.
+  await page.getByRole("button", { name: "End now (as if the period ended)" }).click();
+  await posted;
+  await expect(page).toHaveURL(/\/settings\/billing$/);
+});
+
 test("14-day trial: once per account, no card", async ({ page }) => {
   await page.goto("/settings/billing");
   const startTrial = page.getByRole("button", { name: "Start 14-day free trial" });

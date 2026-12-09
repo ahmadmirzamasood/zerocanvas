@@ -82,6 +82,16 @@ export function createAuth(options: CreateAuthOptions) {
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) =>
         send({ kind: "reset-password", to: user.email, url }),
+      // With verification required, a sign-up for a taken address gets the same answer as a new
+      // one, so the form never reveals who has an account. Without this the real owner would
+      // wait for an email that never comes. Only a pointer to sign-in: a verification link here
+      // could verify a password someone else chose.
+      onExistingUserSignUp: async ({ user }) =>
+        send({
+          kind: "account-exists",
+          to: user.email,
+          url: new URL("/sign-in", env.BETTER_AUTH_URL).toString(),
+        }),
     },
     emailVerification: {
       sendOnSignUp: true,
@@ -108,6 +118,9 @@ export function createAuth(options: CreateAuthOptions) {
                   github: {
                     clientId: env.GITHUB_CLIENT_ID,
                     clientSecret: env.GITHUB_CLIENT_SECRET,
+                    // Without it GitHub skips its screen for an app the user already approved,
+                    // so signing out of ZeroCanvas and back in never offers another account.
+                    prompt: "select_account" as const,
                   },
                 }
               : {}),

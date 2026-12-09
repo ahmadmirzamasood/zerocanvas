@@ -18,9 +18,6 @@ import {
   planForWorkspace,
   polarProvider,
   resolvePlan,
-  TOPUP_KEYS,
-  TOPUPS,
-  type TopupKey,
   trialEnd,
   UNLIMITED,
   usageLevel,
@@ -49,17 +46,13 @@ const envSchema = z.object({
   POLAR_WEBHOOK_SECRET: z.string().optional(),
   POLAR_PRODUCT_PRO_MONTHLY: z.string().optional(),
   POLAR_PRODUCT_PRO_YEARLY: z.string().optional(),
-  POLAR_PRODUCT_TOPUP_CREDITS: z.string().optional(),
-  POLAR_PRODUCT_TOPUP_MCP: z.string().optional(),
 });
 
 /** The local mock's webhook secret and product ids (local only, like the other mocks). */
 export const MOCK_WEBHOOK_SECRET = "whsec_bG9jYWwtZGV2LW9ubHktYmlsbGluZy13ZWJob29rLXNlY3JldA==";
-export const MOCK_PRODUCTS: Record<ProductKey | TopupKey, string> = {
+export const MOCK_PRODUCTS: Record<ProductKey, string> = {
   "pro-monthly": "mock_pro_monthly",
   "pro-yearly": "mock_pro_yearly",
-  "topup-credits": "mock_topup_credits",
-  "topup-mcp": "mock_topup_mcp",
 };
 
 export type BillingConfig = {
@@ -67,7 +60,7 @@ export type BillingConfig = {
   /** Null when payments aren't set up on this server (checkout says so). */
   provider: BillingProvider | null;
   webhookSecret: string | null;
-  products: Partial<Record<ProductKey | TopupKey, string>>;
+  products: Partial<Record<ProductKey, string>>;
   mock: boolean;
 };
 
@@ -89,11 +82,9 @@ export function billingConfig(env: Record<string, unknown>): BillingConfig {
     };
   const server = e.POLAR_SERVER ?? "sandbox";
   const safe = e.ZEROCANVAS_ENV !== "production" || server === "production";
-  const products: Partial<Record<ProductKey | TopupKey, string>> = {};
+  const products: Partial<Record<ProductKey, string>> = {};
   if (e.POLAR_PRODUCT_PRO_MONTHLY) products["pro-monthly"] = e.POLAR_PRODUCT_PRO_MONTHLY;
   if (e.POLAR_PRODUCT_PRO_YEARLY) products["pro-yearly"] = e.POLAR_PRODUCT_PRO_YEARLY;
-  if (e.POLAR_PRODUCT_TOPUP_CREDITS) products["topup-credits"] = e.POLAR_PRODUCT_TOPUP_CREDITS;
-  if (e.POLAR_PRODUCT_TOPUP_MCP) products["topup-mcp"] = e.POLAR_PRODUCT_TOPUP_MCP;
   return {
     appUrl,
     provider:
@@ -108,10 +99,6 @@ export function billingConfig(env: Record<string, unknown>): BillingConfig {
 
 export function productKeyFor(config: BillingConfig, providerProductId: string): ProductKey | null {
   return PRODUCT_KEYS.find((k) => config.products[k] === providerProductId) ?? null;
-}
-
-export function topupKeyFor(config: BillingConfig, providerProductId: string): TopupKey | null {
-  return TOPUP_KEYS.find((k) => config.products[k] === providerProductId) ?? null;
 }
 
 const resolver =
@@ -233,45 +220,24 @@ export async function openPortal(
   }
 }
 
-/** Why a workspace can't buy top-ups right now, or null when it can. */
-function topupBlocker(ctx: WorkspaceContext, config: BillingConfig, now: Date): string | null {
-  if (planForWorkspace(ctx.workspace, now) !== "pro")
-    return "Top-up packs are for Pro workspaces. On Free, usage resets next month.";
-  if (ctx.role !== "owner") return "Only the workspace owner can buy top-up packs.";
-  if (!config.provider || !TOPUP_KEYS.every((k) => config.products[k]))
-    return "Payments aren't set up on this server yet, so top-up packs can't be bought here.";
-  return null;
-}
-
-/** Settings → Usage: every metered limit with this month's use, and the packs on offer. */
+/** Settings → Usage: every metered limit with this week's use. */
 export async function usageStatus(
   ctx: WorkspaceContext,
-  config: BillingConfig,
   now: Date = new Date(),
 ): Promise<UsageStatus> {
   const plan = planForWorkspace(ctx.workspace, now);
   const limits = PLANS[plan].limits;
   const period = usagePeriod(now);
-  const [credits, calls, creditTopups, callTopups, projects, storage] = await Promise.all([
-    ctx.repos.usage.get(period, METRICS.agentCredits),
+  const [calls, projects, storage] = await Promise.all([
     ctx.repos.usage.get(period, METRICS.mcpCalls),
-    ctx.repos.billing.topupTotal(period, METRICS.agentCredits),
-    ctx.repos.billing.topupTotal(period, METRICS.mcpCalls),
     ctx.repos.projects.countActive(),
     ctx.repos.assets.usage(),
   ]);
-  const meter = (
-    m: Omit<UsageMeter, "level" | "limit" | "topups"> & { limit: number; topups?: number },
-  ): UsageMeter => {
-    const limit = m.limit + (m.topups ?? 0);
-    return {
-      ...m,
-      topups: m.topups ?? 0,
-      limit: limit === UNLIMITED ? null : limit,
-      level: usageLevel(m.used, limit),
-    };
-  };
-  const blocker = topupBlocker(ctx, config, now);
+  const meter = (m: Omit<UsageMeter, "level" | "limit"> & { limit: number }): UsageMeter => ({
+    ...m,
+    limit: m.limit === UNLIMITED ? null : m.limit,
+    level: usageLevel(m.used, m.limit),
+  });
   return {
     plan,
     planName: PLANS[plan].name,
@@ -279,21 +245,11 @@ export async function usageStatus(
     resetsAt: nextPeriodStart(now).toISOString(),
     meters: [
       meter({
-        id: "agent-credits",
-        label: "Agent credits",
-        used: credits,
-        limit: limits.agentCreditsPerMonth,
-        topups: creditTopups,
-        monthly: true,
-        unit: "count",
-      }),
-      meter({
         id: "mcp-calls",
         label: "MCP calls",
         used: calls,
-        limit: limits.mcpCallsPerMonth,
-        topups: callTopups,
-        monthly: true,
+        limit: limits.mcpCallsPerWeek,
+        weekly: true,
         unit: "count",
       }),
       meter({
@@ -301,7 +257,7 @@ export async function usageStatus(
         label: "Projects",
         used: projects,
         limit: limits.projects,
-        monthly: false,
+        weekly: false,
         unit: "count",
       }),
       meter({
@@ -309,7 +265,7 @@ export async function usageStatus(
         label: "Asset storage",
         used: storage.bytes,
         limit: limits.assetStorageBytes,
-        monthly: false,
+        weekly: false,
         unit: "bytes",
       }),
       meter({
@@ -317,44 +273,11 @@ export async function usageStatus(
         label: "Asset files",
         used: storage.files,
         limit: limits.assetFiles,
-        monthly: false,
+        weekly: false,
         unit: "count",
       }),
     ],
-    topups: blocker
-      ? []
-      : TOPUP_KEYS.map((key) => ({ key, label: TOPUPS[key].label, price: TOPUPS[key].price })),
-    topupsNote: blocker,
   };
-}
-
-/** Hosted checkout for a top-up pack. The allowance arrives with the paid-order webhook. */
-export async function startTopup(
-  ctx: WorkspaceContext,
-  config: BillingConfig,
-  pack: TopupKey,
-  request: Request,
-  now: Date = new Date(),
-): Promise<{ url: string }> {
-  requireOwner(ctx);
-  const blocker = topupBlocker(ctx, config, now);
-  const productId = config.products[pack];
-  if (planForWorkspace(ctx.workspace, now) !== "pro")
-    throw new ApiFailure("PLAN_REQUIRED", blocker ?? "Top-up packs are for Pro workspaces.", 403);
-  if (!config.provider || !productId) throw unavailable();
-  try {
-    return await config.provider.createCheckout({
-      workspaceId: ctx.workspace.id,
-      productId,
-      successUrl: `${config.appUrl}/settings/usage?topup={CHECKOUT_ID}`,
-      returnUrl: `${config.appUrl}/settings/usage`,
-      customerEmail: ctx.user.email,
-      customerIp: request.headers.get("cf-connecting-ip") ?? undefined,
-    });
-  } catch (e) {
-    if (e instanceof BillingProviderError) throw providerDown();
-    throw e;
-  }
 }
 
 /** The 14-day Pro trial: once per account, verified email, no card (BILLING §4). */
@@ -441,35 +364,6 @@ export async function handleBillingWebhook(
       receivedAt: now,
     });
 
-  if (event.kind === "order") {
-    const pack = event.productId ? topupKeyFor(config, event.productId) : null;
-    const workspace = event.workspaceId ? await workspacesRepo(db).get(event.workspaceId) : null;
-    // Only a paid, unrefunded top-up order grants anything; subscription orders are handled
-    // by the subscription events. A refund later doesn't take back what was granted.
-    if (!pack || !workspace || !event.paid || event.status !== "paid") {
-      await record(workspace?.id ?? null, "ignored");
-      return accepted({ ignored: event.type });
-    }
-    const repos = forWorkspace(db, workspace.id);
-    const granted = await repos.billing.grantTopup({
-      orderId: `polar:${event.orderId}`,
-      metric: TOPUPS[pack].metric,
-      amount: TOPUPS[pack].amount,
-      period: usagePeriod(now),
-      now,
-    });
-    if (granted)
-      await repos.audit.record({
-        actorUserId: null,
-        action: "billing.topup",
-        targetType: "workspace",
-        targetId: workspace.id,
-        meta: { pack, amount: TOPUPS[pack].amount },
-        now,
-      });
-    await record(workspace.id, granted ? "applied" : "stale");
-    return accepted({ [granted ? "applied" : "stale"]: event.type });
-  }
   if (event.kind !== "subscription") {
     await record(null, "ignored");
     return accepted({ ignored: event.type });
