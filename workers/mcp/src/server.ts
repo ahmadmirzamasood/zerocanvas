@@ -1,6 +1,6 @@
 /**
  * The MCP server (PRD F24, ARCHITECTURE §9): the agent tools, each taking a `projectId`, plus
- * `list_projects` and the skill tools `list_skills` and `get_skill` (P7-8). Every call is checked against the grant (workspace,
+ * `list_projects`, the skill tools `list_skills` and `get_skill` (P7-8) and `prepare_image_upload` (P7-12). Every call is checked against the grant (workspace,
  * projects, scopes) and the workspace's membership, metered, and — for write tools — audit-logged.
  * The tools themselves run in the agent worker (`AgentTools`), which commits writes to ProjectRoom.
  */
@@ -13,6 +13,13 @@ import type { McpGrantProps, RoomClaims } from "@zerocanvas/protocol";
 import { z } from "zod";
 import { meterMcpCall } from "./meter.ts";
 import { getSkillText, listSkillsText } from "./skills.ts";
+import {
+  issueMcpUpload,
+  PREPARE_IMAGE_UPLOAD,
+  prepareImageUploadDescription,
+  prepareImageUploadInput,
+  uploadRefusal,
+} from "./uploads.ts";
 
 export type ToolCallResult = {
   text: string;
@@ -31,7 +38,13 @@ export type AgentToolsRpc = {
 };
 
 export type McpContext = {
-  env: { DB: D1Database; AGENT: AgentToolsRpc };
+  env: {
+    DB: D1Database;
+    AGENT: AgentToolsRpc;
+    /** Signs image upload URLs the app accepts (P7-12). */
+    ROOM_TOKEN_SECRET: string;
+    ZEROCANVAS_APP_URL: string;
+  };
   props: McpGrantProps;
   clientId: string;
 };
@@ -147,6 +160,58 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
         out = getSkillText(skillId, a.userSkills, await a.repos.skills.get(out.needsUserRow));
       if (!out.ok) return error(out.message);
       return { content: [{ type: "text", text: out.text }] };
+    },
+  );
+
+  server.registerTool(
+    PREPARE_IMAGE_UPLOAD,
+    {
+      description: prepareImageUploadDescription,
+      inputSchema: prepareImageUploadInput.extend({ projectId }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args: { projectId: string; fileName: string; bytes: number }) => {
+      const a = await access(args.projectId);
+      if (!a.ok || !a.project) return error(a.ok ? "Project not found." : a.message);
+      if (!a.editable)
+        return error(
+          "This project is read-only on the workspace's current plan. Upgrade, or delete a newer project, to edit it.",
+        );
+      if (!props.scopes.includes("write"))
+        return error("This connection is read-only. Reconnect and allow changes to add images.");
+      const metered = await meterMcpCall(a.repos.usage, {
+        plan: a.plan,
+        clientId: ctx.clientId,
+        tool: PREPARE_IMAGE_UPLOAD,
+      });
+      if (!metered.ok) return error(metered.message);
+      const refused = await uploadRefusal(a.plan, a.repos.assets, args.bytes);
+      const issued = refused
+        ? null
+        : await issueMcpUpload({
+            plan: a.plan,
+            userId: props.userId,
+            workspaceId: props.workspaceId,
+            projectId: a.project.id,
+            fileName: args.fileName,
+            appUrl: ctx.env.ZEROCANVAS_APP_URL,
+            secret: ctx.env.ROOM_TOKEN_SECRET,
+          });
+      await a.repos.audit.record({
+        actorUserId: props.userId,
+        action: "mcp.write",
+        targetType: "project",
+        targetId: a.project.id,
+        meta: {
+          tool: PREPARE_IMAGE_UPLOAD,
+          client: ctx.clientId.slice(0, 200),
+          ok: issued !== null,
+          changes: 0,
+          bytes: args.bytes,
+        },
+      });
+      if (!issued) return error(refused ?? "The upload couldn't start.");
+      return { content: [{ type: "text" as const, text: issued.text }] };
     },
   );
 
