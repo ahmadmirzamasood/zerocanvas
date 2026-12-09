@@ -21,7 +21,7 @@ export async function openComments(
         nodeId: t.nodeId,
         author: first.authorName,
         text: first.body,
-        replies: rest.map((c) => ({ author: c.authorName, text: c.body })),
+        replies: rest.map((c) => ({ author: c.authorName, text: c.body, via: c.agentClient })),
       },
     ];
   });

@@ -190,6 +190,17 @@ export class ProjectRoom extends DurableObject<Env> {
   }
 
   /**
+   * Tells the open editors that comments changed (P7-11: an MCP client replied or resolved), as
+   * a browser's `notify` message does. Never opens or seeds a room that isn't there.
+   */
+  async agentNotify(claims: RoomClaims, topic: "comments"): Promise<void> {
+    if (this.purged || !this.meta()) return;
+    this.assertProject(claims);
+    const out: RoomServerMessage = { t: "notify", topic, by: claims.sub };
+    for (const peer of this.ctx.getWebSockets()) this.send(peer, out);
+  }
+
+  /**
    * Data export (P10-5): the project's current document, or null for a room that never
    * opened (the project is still its template). Unlike `agentDocument` it never seeds a room.
    */

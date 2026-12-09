@@ -28,11 +28,18 @@ type RoomRpc = {
     ops: unknown[],
     summary?: string,
   ): Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }>;
+  agentNotify(claims: RoomClaims, topic: "comments"): Promise<void>;
 };
 
 const fail = (text: string): ToolCallResult => ({ text, isError: true, changes: 0, nodeIds: [] });
 
 export class AgentTools extends WorkerEntrypoint<Env> {
+  /** Comments changed outside the document (MCP comment tools, P7-11): editors refetch. */
+  async notifyComments(claims: RoomClaims): Promise<void> {
+    const room = this.env.PROJECT_ROOM.getByName(claims.pid) as unknown as RoomRpc;
+    await room.agentNotify(claims, "comments");
+  }
+
   async callTool(
     claims: RoomClaims,
     name: string,
