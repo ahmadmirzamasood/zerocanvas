@@ -239,17 +239,20 @@ export const getCommentsTool = defineTool({
     const where = (nodeId: string | null) =>
       nodeId === null ? "page" : ctx.doc.nodes[nodeId] ? nodeId : `${nodeId} (layer deleted)`;
     const quote = (s: string, n: number) => JSON.stringify(clip(s, n));
+    // A visitor can type a team member's name, so say which authors have no account.
+    const by = (c: { author: string; guest?: boolean }) =>
+      `${c.guest ? "unverified site visitor " : ""}${quote(c.author, 80)}`;
     return {
       text: comments
         .slice(0, 50)
         .map((c) =>
           [
-            `[${c.id}] on ${where(c.nodeId)} by ${quote(c.author, 80)}: ${quote(c.text, 500)}`,
+            `[${c.id}] on ${where(c.nodeId)} by ${by(c)}: ${quote(c.text, 500)}`,
             ...(c.replies ?? [])
               .slice(-10)
               .map(
                 (r) =>
-                  `  reply by ${quote(r.author, 80)}${r.via ? ` via agent ${quote(r.via, 80)}` : ""}: ${quote(r.text, 500)}`,
+                  `  reply by ${by(r)}${r.via ? ` via agent ${quote(r.via, 80)}` : ""}: ${quote(r.text, 500)}`,
               ),
           ].join("\n"),
         )

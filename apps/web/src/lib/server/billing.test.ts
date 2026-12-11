@@ -252,6 +252,21 @@ describe("checkout, trial and status", () => {
     expect(status).toMatchObject({ plan: "free", trialAvailable: false, trial: { active: false } });
   });
 
+  it("treats +tags and Gmail dots as the same account for the trial", async () => {
+    const as = async (userId: string, email: string) => {
+      await insertTestUser(t.d1, { id: userId, email, name: userId });
+      const ctx = await context(userId);
+      return { ...ctx, user: { ...ctx.user, email } };
+    };
+    await startTrial(await as("alias-1", "jo.doe@gmail.com"));
+    await expect(startTrial(await as("alias-2", "JoDoe+2@googlemail.com"))).rejects.toMatchObject({
+      code: "TRIAL_USED",
+    });
+    // Dots only mean nothing at Gmail; elsewhere they are different people.
+    await startTrial(await as("alias-3", "jo.doe@example.org"));
+    await startTrial(await as("alias-4", "jodoe@example.org"));
+  });
+
   it("reports what Settings → Billing needs", async () => {
     const status = await billingStatus(await context("other"), t.db, config);
     expect(status).toMatchObject({

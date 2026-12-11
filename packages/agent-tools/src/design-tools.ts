@@ -166,9 +166,12 @@ export const moveNodeTool = defineTool({
   },
 });
 
+/** A guard against one injected instruction wiping a project; history still restores it. */
+const MAX_DELETED_LAYERS = 500;
+
 export const deleteNodesTool = defineTool({
   name: "delete_nodes",
-  description: "Delete layers and everything inside them. Page bodies can't be deleted.",
+  description: `Delete layers and everything inside them, up to ${MAX_DELETED_LAYERS} layers a call. Page bodies can't be deleted.`,
   kind: "write",
   input: z.strictObject({ nodeIds: z.array(idSchema).min(1).max(200) }),
   run({ doc }, { nodeIds }) {
@@ -188,7 +191,11 @@ export const deleteNodesTool = defineTool({
       }
       if (!covered) ops.push({ op: "deleteNode", nodeId: id });
     }
-    const removed = nodeIds.flatMap((id) => subtreeIds(doc, id)).length;
+    const removed = new Set(nodeIds.flatMap((id) => subtreeIds(doc, id))).size;
+    if (removed > MAX_DELETED_LAYERS)
+      throw new ToolError(
+        `That would delete ${removed} layers; one call can delete ${MAX_DELETED_LAYERS}. Check this is what the user asked for, then delete smaller parts.`,
+      );
     return { ops, text: `Deleted ${ops.length} layer(s) (${removed} including children).` };
   },
 });

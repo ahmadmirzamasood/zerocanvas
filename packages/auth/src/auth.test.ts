@@ -3,7 +3,7 @@ import { createTestDb, type TestDb } from "@zerocanvas/db/testing";
 import type { EmailMessage } from "@zerocanvas/emails";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Auth, createAuth } from "./auth.ts";
-import { parseAuthEnv } from "./env.ts";
+import { parseAuthEnv, TURNSTILE_TEST_SECRET_KEY, TURNSTILE_TEST_SITE_KEY } from "./env.ts";
 import { encodeMockCode, type MockProfile } from "./mock-oauth.ts";
 
 const BASE = "http://localhost:3000";
@@ -239,6 +239,46 @@ describe("OAuth (real providers)", () => {
       );
       const { url } = (await res.json()) as { url: string };
       expect(new URL(url).searchParams.get("prompt"), provider).toBe("select_account");
+    }
+  });
+});
+
+describe("Turnstile", () => {
+  // Per-IP limits don't stop someone who changes IP, so guessing and mail-sending need a check.
+  it("is asked for wherever a password is tried or an email is sent", async () => {
+    const guarded = createAuth({
+      db: t.db,
+      env: parseAuthEnv({
+        ZEROCANVAS_ENV: "local",
+        BETTER_AUTH_URL: BASE,
+        BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+        TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+        TURNSTILE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+      }),
+      email: { send: async () => {} },
+    });
+    const paths = [
+      "/sign-up/email",
+      "/sign-in/email",
+      "/sign-in/magic-link",
+      "/request-password-reset",
+      "/send-verification-email",
+    ];
+    for (const path of paths) {
+      const res = await guarded.handler(
+        new Request(`${BASE}/api/auth${path}`, {
+          method: "POST",
+          headers: {
+            origin: BASE,
+            "content-type": "application/json",
+            "x-forwarded-for": "10.8.8.8",
+          },
+          body: JSON.stringify({ email: "x@example.com", password: "correct horse battery" }),
+        }),
+      );
+      // No token in the request: refused before Cloudflare or the handler is called.
+      expect(res.status, path).toBe(400);
+      expect(((await res.json()) as { message: string }).message, path).toMatch(/captcha/i);
     }
   });
 });

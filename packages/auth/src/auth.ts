@@ -17,8 +17,17 @@ export type CreateAuthOptions = {
 
 export const PERSONAL_WORKSPACE_NAME = "Personal";
 
-/** Endpoints that need a Turnstile token: the ones that can create an account. */
-export const CAPTCHA_ENDPOINTS = ["/sign-up/email", "/sign-in/magic-link"];
+/**
+ * Endpoints that need a Turnstile token: the ones that create an account, try a password or send
+ * an email. The per-IP limits below don't stop someone who keeps changing IP.
+ */
+export const CAPTCHA_ENDPOINTS = [
+  "/sign-up/email",
+  "/sign-in/email",
+  "/sign-in/magic-link",
+  "/request-password-reset",
+  "/send-verification-email",
+];
 
 /**
  * Per-IP limits on top of Better Auth's default (100 per 10 s). Stored in D1, so they hold

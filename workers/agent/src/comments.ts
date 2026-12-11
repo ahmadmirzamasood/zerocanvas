@@ -12,6 +12,8 @@ export async function openComments(
   projectId: string,
 ): Promise<CommentSummary[]> {
   const threads = await repos.comments.list(projectId, { open: true });
+  // Only visitors' comments carry an email of their own (client review, P9-3).
+  const guest = (c: { guestEmail: string | null }) => (c.guestEmail ? { guest: true } : {});
   return threads.flatMap((t) => {
     const [first, ...rest] = t.comments;
     if (!first) return [];
@@ -20,8 +22,14 @@ export async function openComments(
         id: t.id,
         nodeId: t.nodeId,
         author: first.authorName,
+        ...guest(first),
         text: first.body,
-        replies: rest.map((c) => ({ author: c.authorName, text: c.body, via: c.agentClient })),
+        replies: rest.map((c) => ({
+          author: c.authorName,
+          ...guest(c),
+          text: c.body,
+          via: c.agentClient,
+        })),
       },
     ];
   });
