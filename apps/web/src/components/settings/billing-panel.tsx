@@ -17,7 +17,7 @@ const PRO_POINTS = [
   "Unlimited projects, 150 pages each",
   "Code export, GitHub push and unlimited Vercel sites without the badge",
   "Client comments and approval on temporary links",
-  "50,000 MCP calls a week for your own agent (Claude Code, Codex, Cursor and others)",
+  "50,000 MCP calls a week for your own agent (Claude Code, Grok Build and Codex)",
   "1 year of history, 25 GB of assets",
 ];
 

@@ -10,6 +10,15 @@ import { z } from "zod";
 
 export const MCP_SCOPES = ["read", "write"] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
+export const ALLOWED_MCP_CLIENTS = ["Claude Code", "Grok Build", "Codex"] as const;
+export type AllowedMcpClient = (typeof ALLOWED_MCP_CLIENTS)[number];
+
+/** Returns true when an OAuth client name matches one of the supported MCP clients. */
+export function isAllowedMcpClient(clientName: string): boolean {
+  const normalized = clientName.trim().toLowerCase();
+  return ALLOWED_MCP_CLIENTS.some((name) => name.toLowerCase() === normalized);
+}
+
 export const MCP_CONSENT_TTL_SECONDS = 10 * 60;
 /** Projects one connection may reach. */
 export const MCP_MAX_PROJECTS = 50;

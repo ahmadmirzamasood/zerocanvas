@@ -20,6 +20,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
 import { createDb, workspacesRepo } from "@zerocanvas/db";
 import {
+  isAllowedMcpClient,
   MCP_MAX_PROJECTS,
   type McpConnection,
   type McpGrantProps,
@@ -55,6 +56,13 @@ async function authorize(request: Request, env: McpEnv): Promise<Response> {
   const oauth = env.OAUTH_PROVIDER;
   const authRequest = await oauth.parseAuthRequest(request);
   const described = await oauth.describeConsent(authRequest);
+  if (!isAllowedMcpClient(described.clientName)) {
+    return page(
+      403,
+      "Client not supported",
+      "Only Claude Code, Grok Build and Codex can connect to ZeroCanvas.",
+    );
+  }
   const tx = await oauth.beginConsent(authRequest);
   const scopes = authRequest.scope.filter((s): s is McpScope => s === "read" || s === "write");
   const token = await signMcpConsentRequest(

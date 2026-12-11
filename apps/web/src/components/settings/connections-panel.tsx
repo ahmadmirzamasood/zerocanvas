@@ -93,13 +93,12 @@ export function ConnectionsPanel({
           approved.
         </p>
       </div>
-
       <div className="grid gap-3">
         <div className="grid gap-0.5">
           <h2 className="text-base font-semibold">Connect an external agent</h2>
           <p className="text-sm text-muted-foreground">
-            Choose an agent to get a one-click install link or setup command. You will pick which
-            projects to share when it connects.
+            Choose an agent to get a setup command. You will pick which projects to share when it
+            connects.
           </p>
         </div>
         {mcpEndpoint === null ? (
@@ -137,7 +136,7 @@ export function ConnectionsPanel({
                         setConnecting(agent);
                       }}
                     >
-                      {agent.id === "other" ? "Connect MCP client" : `Connect with ${agent.name}`}
+                      {`Connect with ${agent.name}`}
                     </Button>
                   </div>
                 </li>
@@ -157,7 +156,7 @@ export function ConnectionsPanel({
         </div>
         {connections && connections.length === 0 ? (
           <p className="rounded-xl border bg-muted/40 p-5 text-sm text-muted-foreground">
-            No MCP clients are connected. When you connect one, such as Claude Code, it shows here.
+            No MCP clients are connected. Connect Claude Code, Grok Build or Codex to see it here.
           </p>
         ) : null}
         {connections?.length ? (
@@ -218,11 +217,7 @@ export function ConnectionsPanel({
       >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {connecting?.id === "other"
-                ? "Connect an MCP client"
-                : `Connect with ${connecting?.name}`}
-            </DialogTitle>
+            <DialogTitle>{`Connect with ${connecting?.name}`}</DialogTitle>
             <DialogDescription>{setup?.instruction}</DialogDescription>
           </DialogHeader>
           {setup && mcpEndpoint ? (

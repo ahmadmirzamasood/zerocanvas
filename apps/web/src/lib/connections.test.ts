@@ -47,35 +47,17 @@ describe("externalAgentSetup", () => {
     }
   });
 
-  it("builds a valid Cursor deep link with base64 config", () => {
-    const setup = externalAgentSetup("cursor", endpoint);
-    expect(setup.deepLink?.href).toMatch(
-      /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=zerocanvas&config=/,
-    );
-    const configParam = new URL(setup.deepLink?.href ?? "").searchParams.get("config");
-    expect(configParam).toBeTruthy();
-    expect(JSON.parse(atob(configParam ?? ""))).toEqual({ url: endpoint });
-  });
-
-  it("builds a valid VS Code deep link with URL-encoded JSON", () => {
-    const setup = externalAgentSetup("vscode", endpoint);
-    expect(setup.deepLink?.href.startsWith("vscode:mcp/install?")).toBe(true);
-    const raw = decodeURIComponent((setup.deepLink?.href ?? "").split("?")[1] ?? "");
-    expect(JSON.parse(raw)).toEqual({ name: "zerocanvas", type: "http", url: endpoint });
-  });
-
-  it("includes Claude Code, Cursor, ChatGPT, and Antigravity", () => {
+  it("includes only Claude Code, Grok Build, and Codex", () => {
     const ids = EXTERNAL_AGENTS.map((a) => a.id);
-    expect(ids).toEqual(
-      expect.arrayContaining(["claude-code", "cursor", "chatgpt", "antigravity"]),
-    );
-    expect(externalAgentSetup("chatgpt", endpoint).snippet).toBe(endpoint);
-    expect(externalAgentSetup("antigravity", endpoint).snippet).toContain(endpoint);
+    expect(ids).toEqual(["claude-code", "grok-build", "codex"]);
   });
 
-  it("builds CLI commands for Claude Code and Codex", () => {
+  it("builds CLI commands for Claude Code, Grok Build, and Codex", () => {
     expect(externalAgentSetup("claude-code", endpoint).snippet).toBe(
       `claude mcp add --transport http zerocanvas ${endpoint}`,
+    );
+    expect(externalAgentSetup("grok-build", endpoint).snippet).toBe(
+      `grok mcp add --transport http zerocanvas ${endpoint}`,
     );
     expect(externalAgentSetup("codex", endpoint).snippet).toBe(
       `codex mcp add zerocanvas --url ${endpoint}`,
@@ -86,15 +68,15 @@ describe("externalAgentSetup", () => {
 describe("isAgentConnected", () => {
   it("matches connected client names case-insensitively", () => {
     const claudeCode = EXTERNAL_AGENTS.find((a) => a.id === "claude-code");
-    const cursor = EXTERNAL_AGENTS.find((a) => a.id === "cursor");
-    const other = EXTERNAL_AGENTS.find((a) => a.id === "other");
-    expect(claudeCode && cursor && other).toBeTruthy();
-    if (!claudeCode || !cursor || !other) return;
+    const grokBuild = EXTERNAL_AGENTS.find((a) => a.id === "grok-build");
+    const codex = EXTERNAL_AGENTS.find((a) => a.id === "codex");
+    expect(claudeCode && grokBuild && codex).toBeTruthy();
+    if (!claudeCode || !grokBuild || !codex) return;
 
     const connections = [{ client: "Claude Code CLI" }];
     expect(isAgentConnected(claudeCode, connections)).toBe(true);
-    expect(isAgentConnected(cursor, connections)).toBe(false);
-    expect(isAgentConnected(other, connections)).toBe(false);
+    expect(isAgentConnected(grokBuild, connections)).toBe(false);
+    expect(isAgentConnected(codex, connections)).toBe(false);
     expect(isAgentConnected(claudeCode, null)).toBe(false);
   });
 });

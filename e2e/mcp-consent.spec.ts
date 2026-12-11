@@ -24,7 +24,7 @@ test("an MCP client connects through consent and edits only the chosen project",
 
   const reg = await request.post(`${MCP}/oauth/register`, {
     data: {
-      client_name: "E2E MCP client",
+      client_name: "Claude Code",
       redirect_uris: [REDIRECT],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
@@ -50,7 +50,7 @@ test("an MCP client connects through consent and edits only the chosen project",
     auth.searchParams.set(k, v);
 
   await page.goto(auth.toString());
-  await expect(page.getByRole("heading", { name: "Connect E2E MCP client" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connect Claude Code" })).toBeVisible();
   await page.getByRole("checkbox", { name: /Shared with MCP/ }).check();
   // Write is still offered, unticked because the client didn't ask for it; the user grants it.
   const writeAccess = page.getByRole("checkbox", { name: /Change the design/ });
@@ -147,7 +147,7 @@ test("an MCP client connects through consent and edits only the chosen project",
   await editor.getByTestId("comment-thread").filter({ hasText: "say hello?" }).click();
   const agentReply = editor.getByTestId("comment").filter({ hasText: "Done: it now says hello." });
   await expect(agentReply).toBeVisible();
-  await expect(agentReply.getByTestId("comment-agent")).toHaveText("via E2E MCP client");
+  await expect(agentReply.getByTestId("comment-agent")).toHaveText("via Claude Code");
   await editor.screenshot({ path: "test-results/mcp/editor-agent-reply.png" });
   if (process.env.ZEROCANVAS_SCREENSHOTS)
     await editor.screenshot({
@@ -174,15 +174,15 @@ test("an MCP client connects through consent and edits only the chosen project",
   await connectDialog.getByRole("button", { name: "Done" }).click();
   await expect(connectDialog).toBeHidden();
 
-  const row = editor.getByTestId("mcp-connection").filter({ hasText: "E2E MCP client" });
+  const row = editor.getByTestId("mcp-connection").filter({ hasText: "Claude Code" });
   await expect(row).toContainText("Read and change · Shared with MCP");
   await expect(row).toContainText("last used");
   const shots = process.env.ZEROCANVAS_SCREENSHOTS;
   if (shots) await editor.screenshot({ path: `${shots}/connections.png`, fullPage: true });
   // A click before hydration does nothing; the first DELETE may wait for a cold compile in dev.
   // Open the dialog again only while nothing is pending, so a slow request isn't retried.
-  const disconnect = row.getByRole("button", { name: "Disconnect E2E MCP client" });
-  const dialog = editor.getByRole("dialog", { name: "Disconnect E2E MCP client?" });
+  const disconnect = row.getByRole("button", { name: "Disconnect Claude Code" });
+  const dialog = editor.getByRole("dialog", { name: "Disconnect Claude Code?" });
   await expect(async () => {
     if ((await row.count()) > 0 && !(await dialog.isVisible()) && (await disconnect.isEnabled()))
       await disconnect.click({ timeout: 5_000 });
