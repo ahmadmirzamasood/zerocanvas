@@ -217,11 +217,7 @@ export function ConnectionsPanel({
       >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {connecting?.id === "other"
-                ? "Connect an MCP client"
-                : `Connect with ${connecting?.name}`}
-            </DialogTitle>
+            <DialogTitle>{`Connect with ${connecting?.name}`}</DialogTitle>
             <DialogDescription>{setup?.instruction}</DialogDescription>
           </DialogHeader>
           {setup && mcpEndpoint ? (

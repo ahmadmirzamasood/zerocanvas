@@ -134,7 +134,7 @@ async function authorize(
   expect(consent.origin + consent.pathname).toBe(`${APP}/mcp/consent`);
   const request = await verifyMcpConsentRequest(consent.searchParams.get("request") ?? "", SECRET);
   expect(request).toMatchObject({
-    client: "Test client",
+    client: "Claude Code",
     scopes: input.requested === "read" ? ["read"] : ["read", "write"],
     redirectHost: "localhost",
   });
