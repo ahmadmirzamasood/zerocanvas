@@ -552,7 +552,7 @@ describe("MCP server (T9)", () => {
     // Earlier tests left Alice connected; the list shows it with its projects, never tokens.
     const before = await list("alice", ids.wsA);
     expect(before.length).toBeGreaterThan(0);
-    expect(before[0]).toMatchObject({ client: "Test client", projectIds: [ids.x] });
+    expect(before[0]).toMatchObject({ client: "Claude Code", projectIds: [ids.x] });
     expect(JSON.stringify(before)).not.toMatch(/alice:[\w-]+:[\w-]+/);
     const bobs = (await list("bob", ids.wsB)).map((c) => c.id);
     for (const c of before) expect(bobs).not.toContain(c.id);
@@ -676,13 +676,13 @@ describe("MCP comment tools (P7-11)", () => {
       authorId: "carol",
       authorName: "Carol",
       body: "Done: the hero is blue now.",
-      agentClient: "Test client",
+      agentClient: "Claude Code",
       mentions: [],
     });
     expect(stored?.comments[0]?.agentClient).toBeNull();
     // get_comments shows which reply an agent wrote.
     expect((await call(token, "get_comments", { projectId: editable })).text).toContain(
-      'reply by "Carol" via agent "Test client"',
+      'reply by "Carol" via agent "Claude Code"',
     );
 
     const resolved = await call(token, "set_comment_resolved", {
