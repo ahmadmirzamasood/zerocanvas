@@ -17,16 +17,7 @@ export function describeProjects(
   return names ? `${names} and ${deleted}` : deleted;
 }
 
-export type ExternalAgentId =
-  | "claude-code"
-  | "cursor"
-  | "chatgpt"
-  | "antigravity"
-  | "codex"
-  | "vscode"
-  | "claude-desktop"
-  | "windsurf"
-  | "other";
+export type ExternalAgentId = "claude-code" | "grok-build" | "codex";
 
 export type ExternalAgent = {
   id: ExternalAgentId;
@@ -54,25 +45,11 @@ export const EXTERNAL_AGENTS: readonly ExternalAgent[] = [
     matchNames: ["claude code"],
   },
   {
-    id: "cursor",
-    name: "Cursor",
-    summary: "AI code editor with one-click MCP install.",
-    kind: "ide",
-    matchNames: ["cursor"],
-  },
-  {
-    id: "chatgpt",
-    name: "ChatGPT",
-    summary: "OpenAI's ChatGPT via custom MCP connectors.",
-    kind: "desktop",
-    matchNames: ["chatgpt"],
-  },
-  {
-    id: "antigravity",
-    name: "Antigravity",
-    summary: "Google Antigravity IDE and agentic workspace.",
-    kind: "ide",
-    matchNames: ["antigravity"],
+    id: "grok-build",
+    name: "Grok Build",
+    summary: "xAI's coding agent.",
+    kind: "cli",
+    matchNames: ["grok build"],
   },
   {
     id: "codex",
@@ -80,34 +57,6 @@ export const EXTERNAL_AGENTS: readonly ExternalAgent[] = [
     summary: "OpenAI's CLI coding agent.",
     kind: "cli",
     matchNames: ["codex"],
-  },
-  {
-    id: "vscode",
-    name: "VS Code",
-    summary: "Visual Studio Code with GitHub Copilot and MCP.",
-    kind: "ide",
-    matchNames: ["visual studio code", "vs code", "vscode"],
-  },
-  {
-    id: "claude-desktop",
-    name: "Claude Desktop",
-    summary: "Claude desktop app via custom connectors.",
-    kind: "desktop",
-    matchNames: ["claude desktop", "claude.ai"],
-  },
-  {
-    id: "windsurf",
-    name: "Windsurf",
-    summary: "AI editor configured via mcp_config.json.",
-    kind: "ide",
-    matchNames: ["windsurf"],
-  },
-  {
-    id: "other",
-    name: "Other MCP client",
-    summary: "Any agent supporting Streamable HTTP MCP and OAuth 2.1.",
-    kind: "generic",
-    matchNames: [],
   },
 ];
 
@@ -128,83 +77,17 @@ export function externalAgentSetup(
         snippetLabel: "Terminal command",
         snippet: `claude mcp add --transport http zerocanvas ${mcpEndpoint}`,
       };
-    case "cursor": {
-      const config = btoa(JSON.stringify({ url: mcpEndpoint }));
+    case "grok-build":
       return {
-        deepLink: {
-          label: "Open in Cursor",
-          href: `cursor://anysphere.cursor-deeplink/mcp/install?name=zerocanvas&config=${encodeURIComponent(config)}`,
-        },
-        instruction:
-          "Open Cursor directly to install ZeroCanvas, or add this entry to ~/.cursor/mcp.json.",
-        snippetLabel: "Manual config (~/.cursor/mcp.json)",
-        snippet: JSON.stringify({ mcpServers: { zerocanvas: { url: mcpEndpoint } } }, null, 2),
-      };
-    }
-    case "chatgpt":
-      return {
-        instruction:
-          "In ChatGPT, open Settings → Apps & Connectors → Create, select OAuth, and paste this URL.",
-        snippetLabel: "MCP server URL",
-        snippet: mcpEndpoint,
-      };
-    case "antigravity":
-      return {
-        instruction:
-          "In Antigravity, open MCP Servers → Manage MCP Servers → View raw config and add this entry.",
-        snippetLabel: "Config (mcp_config.json)",
-        snippet: JSON.stringify(
-          { mcpServers: { zerocanvas: { serverUrl: mcpEndpoint } } },
-          null,
-          2,
-        ),
+        instruction: "Run this command in your terminal to register ZeroCanvas with Grok Build.",
+        snippetLabel: "Terminal command",
+        snippet: `grok mcp add --transport http zerocanvas ${mcpEndpoint}`,
       };
     case "codex":
       return {
         instruction: "Run this command in your terminal to register ZeroCanvas with Codex.",
         snippetLabel: "Terminal command",
         snippet: `codex mcp add zerocanvas --url ${mcpEndpoint}`,
-      };
-    case "vscode": {
-      const payload = JSON.stringify({ name: "zerocanvas", type: "http", url: mcpEndpoint });
-      return {
-        deepLink: {
-          label: "Open in VS Code",
-          href: `vscode:mcp/install?${encodeURIComponent(payload)}`,
-        },
-        instruction:
-          "Open VS Code directly to install ZeroCanvas, or add this server to .vscode/mcp.json.",
-        snippetLabel: "Manual config (.vscode/mcp.json)",
-        snippet: JSON.stringify(
-          { servers: { zerocanvas: { type: "http", url: mcpEndpoint } } },
-          null,
-          2,
-        ),
-      };
-    }
-    case "claude-desktop":
-      return {
-        instruction:
-          "In Claude Desktop, open Settings → Connectors → Add custom connector and paste this URL.",
-        snippetLabel: "MCP server URL",
-        snippet: mcpEndpoint,
-      };
-    case "windsurf":
-      return {
-        instruction: "Add this server entry to ~/.codeium/windsurf/mcp_config.json and reload.",
-        snippetLabel: "Config (~/.codeium/windsurf/mcp_config.json)",
-        snippet: JSON.stringify(
-          { mcpServers: { zerocanvas: { serverUrl: mcpEndpoint } } },
-          null,
-          2,
-        ),
-      };
-    case "other":
-      return {
-        instruction:
-          "Point your MCP client at this Streamable HTTP endpoint (OAuth 2.1 with PKCE).",
-        snippetLabel: "MCP config",
-        snippet: JSON.stringify({ mcpServers: { zerocanvas: { url: mcpEndpoint } } }, null, 2),
       };
   }
 }

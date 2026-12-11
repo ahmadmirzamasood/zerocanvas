@@ -85,12 +85,12 @@ const b64u = (bytes: Uint8Array) =>
     .replace(/=+$/, "");
 
 /** Registers an MCP client (RFC 7591 dynamic registration), as Claude Code does. */
-async function register(): Promise<string> {
+async function register(clientName = "Claude Code"): Promise<string> {
   const reg = await server.fetch(`${MCP}/oauth/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: "Test client",
+      client_name: clientName,
       redirect_uris: [REDIRECT],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
@@ -585,7 +585,7 @@ describe("MCP server (T9)", () => {
       .toMatch(/^\d{4}-\d{2}-\d{2}T/);
     const [fresh] = await list("alice", ids.wsA);
     expect(fresh).toMatchObject({
-      client: "Test client",
+      client: "Claude Code",
       scopes: ["read"],
       projects: 2,
       projectIds: [ids.x, ids.y],
@@ -598,6 +598,25 @@ describe("MCP server (T9)", () => {
     expect(await refreshed.json()).toMatchObject({ error: "invalid_grant" });
     expect(await list("alice", ids.wsA)).toEqual([]);
   }, 60_000);
+
+  it("rejects unsupported MCP clients at /authorize", async () => {
+    const clientId = await register("Cursor");
+    const authUrl = new URL(`${MCP}/authorize`);
+    for (const [k, v] of Object.entries({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      scope: "read",
+      state: "s",
+      code_challenge: b64u(new Uint8Array(32)),
+      code_challenge_method: "S256",
+      resource: `${MCP}/mcp`,
+    }))
+      authUrl.searchParams.set(k, v);
+    const res = await server.fetch(authUrl.toString(), { redirect: "manual" });
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("Only Claude Code, Grok Build and Codex");
+  }, 30_000);
 });
 
 describe("MCP comment tools (P7-11)", () => {

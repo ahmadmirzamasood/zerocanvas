@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALLOWED_MCP_CLIENTS,
+  isAllowedMcpClient,
   signMcpConnectionsRequest,
   signMcpConsentGrant,
   signMcpConsentRequest,
@@ -119,5 +121,18 @@ describe("MCP upload tokens (P7-12)", () => {
     const list = await signMcpConnectionsRequest({ action: "list", sub: "u1", ws: "w1" }, SECRET);
     expect(await verifyMcpUploadToken(list, SECRET)).toMatchObject({ ok: false });
     expect(await verifyMcpUploadToken("nope", SECRET)).toEqual({ ok: false, reason: "invalid" });
+  });
+});
+
+describe("MCP client allowlist", () => {
+  it("allows only Claude Code, Grok Build and Codex", () => {
+    expect(ALLOWED_MCP_CLIENTS).toEqual(["Claude Code", "Grok Build", "Codex"]);
+    expect(isAllowedMcpClient("Claude Code")).toBe(true);
+    expect(isAllowedMcpClient("Grok Build")).toBe(true);
+    expect(isAllowedMcpClient("Codex")).toBe(true);
+    expect(isAllowedMcpClient("  claude code  ")).toBe(true);
+    expect(isAllowedMcpClient("Cursor")).toBe(false);
+    expect(isAllowedMcpClient("Windsurf")).toBe(false);
+    expect(isAllowedMcpClient("")).toBe(false);
   });
 });

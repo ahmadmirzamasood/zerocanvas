@@ -33,16 +33,16 @@ const RIGHT: Record<RightTab, string> = {
 };
 
 /**
- * ZeroCanvas has no built-in agent: people bring the one they already use (Claude Code, Codex,
- * Cursor and others) and connect it over MCP, so this tab says how.
+ * ZeroCanvas has no built-in agent: people bring Claude Code, Grok Build or Codex and connect it
+ * over MCP, so this tab says how.
  */
 export function AgentsPanel() {
   return (
     <div className="grid gap-3 p-4 text-sm">
       <p className="font-medium">Use your own agent</p>
       <p className="text-muted-foreground">
-        Connect Claude Code, Cursor, ChatGPT, Antigravity or any MCP client to this project. It can
-        read the design, make changes you can undo, and take screenshots.
+        Connect Claude Code, Grok Build or Codex to this project. It can read the design, make
+        changes you can undo, and take screenshots.
       </p>
       <p className="text-muted-foreground">
         Your agent's model usage is billed by its own provider; ZeroCanvas counts MCP calls, which
