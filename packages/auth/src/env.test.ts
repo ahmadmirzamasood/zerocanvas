@@ -3,6 +3,7 @@ import { AuthConfigError, enabledOAuthProviders, parseAuthEnv } from "./env.ts";
 import { decodeMockCode, encodeMockCode } from "./mock-oauth.ts";
 
 const base = {
+  ZEROCANVAS_ENV: "local",
   BETTER_AUTH_URL: "http://localhost:3000",
   BETTER_AUTH_SECRET: "x".repeat(32),
 };
@@ -18,6 +19,12 @@ const deployed = {
 describe("parseAuthEnv", () => {
   it("accepts a minimal local env", () => {
     expect(parseAuthEnv(base).ZEROCANVAS_ENV).toBe("local");
+  });
+
+  // A deploy that lost the variable must not pass for local, where dev-only routes answer.
+  it("refuses an env that doesn't say where it runs", () => {
+    const { ZEROCANVAS_ENV: _, ...unnamed } = base;
+    expect(() => parseAuthEnv(unnamed)).toThrow(/ZEROCANVAS_ENV/);
   });
 
   it("accepts a complete deployed env", () => {

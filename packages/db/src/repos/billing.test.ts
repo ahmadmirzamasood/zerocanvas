@@ -76,6 +76,25 @@ describe("billingRepo", () => {
     expect(await workspacesRepo(t.db).get(wsA)).toMatchObject({ planId: "free" });
   });
 
+  it("keeps the newest event's plan when an older one is handled at the same time", async () => {
+    await insertTestUser(t.d1, { id: "user-race", email: "race@example.com" });
+    const ws = await workspacesRepo(t.db).ensurePersonal({ userId: "user-race", name: "R" });
+    const billing = forWorkspace(t.db, ws.id).billing;
+    const subscriptionId = "sub_race";
+    const revoked = sub({
+      subscriptionId,
+      status: "canceled",
+      providerModifiedAt: new Date("2026-12-10T00:00:00Z"),
+    });
+    // Both read "nothing stored" before either writes.
+    await Promise.all([
+      billing.applySubscription(revoked, resolve),
+      billing.applySubscription(sub({ subscriptionId }), resolve),
+    ]);
+    expect((await billing.subscription())?.status).toBe("canceled");
+    expect(await workspacesRepo(t.db).get(ws.id)).toMatchObject({ planId: "free" });
+  });
+
   it("starts a trial once per email hash, even from two workspaces at once", async () => {
     const start = new Date("2026-12-05T00:00:00Z");
     const ends = new Date("2026-12-19T00:00:00Z");

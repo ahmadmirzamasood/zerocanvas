@@ -63,6 +63,9 @@ async function activeProject(ctx: WorkspaceContext, projectId: string) {
   return project;
 }
 
+/** A tiny file can declare an enormous picture that exhausts whatever decodes it. */
+const MAX_IMAGE_PIXELS = 100_000_000;
+
 /** Files added per workspace and hour, across uploads and photo imports. */
 export const UPLOADS_PER_HOUR = 200;
 
@@ -208,6 +211,14 @@ export async function storeFile(
     throw new ApiFailure("UPLOAD_REJECTED", "This image file is damaged or incomplete.", 415, {
       reason: "DIMENSIONS",
     });
+  // SVG is drawn from shapes: its declared size costs nothing to read.
+  if (sniffed.mime !== "image/svg+xml" && dims.width * dims.height > MAX_IMAGE_PIXELS)
+    throw new ApiFailure(
+      "UPLOAD_REJECTED",
+      "This image is over 100 megapixels. Resize it and try again.",
+      415,
+      { reason: "DIMENSIONS" },
+    );
   const sha = await sha256Hex(bytes);
   const key = `assets/${sha}.${sniffed.ext}`;
   const objectKey = `ws/${c.ws}/${key}`;

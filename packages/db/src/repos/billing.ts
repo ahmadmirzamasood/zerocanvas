@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../client.ts";
 import { subscriptions, trials, webhookEvents, workspaces } from "../schema/index.ts";
 
@@ -38,11 +38,11 @@ export function billingRepo(db: Db, workspaceId: string) {
     return row ?? null;
   }
 
-  const writePlan = (plan: StoredPlan) =>
+  const writePlan = (plan: StoredPlan, only?: SQL) =>
     db
       .update(workspaces)
       .set({ planId: plan.planId, planExpiresAt: plan.planExpiresAt })
-      .where(eq(workspaces.id, workspaceId));
+      .where(and(eq(workspaces.id, workspaceId), only));
 
   return {
     subscription,
@@ -64,6 +64,9 @@ export function billingRepo(db: Db, workspaceId: string) {
       const next: Subscription = { ...input, workspaceId, updatedAt: now };
       const t = await trial();
       const plan = resolve({ subscription: next, trialEndsAt: t?.endsAt ?? null });
+      // Another delivery may have stored a newer event since the read above: then the upsert
+      // does nothing, and neither must the plan.
+      const stored = sql`exists (select 1 from ${subscriptions} where ${subscriptions.workspaceId} = ${workspaceId} and ${subscriptions.providerModifiedAt} = ${input.providerModifiedAt.getTime()})`;
       await db.batch([
         db
           .insert(subscriptions)
@@ -73,7 +76,7 @@ export function billingRepo(db: Db, workspaceId: string) {
             set: { ...input, updatedAt: now },
             setWhere: sql`${subscriptions.providerModifiedAt} <= ${input.providerModifiedAt.getTime()}`,
           }),
-        writePlan(plan),
+        writePlan(plan, stored),
       ]);
       return "applied";
     },

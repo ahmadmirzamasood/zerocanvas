@@ -106,9 +106,22 @@ const resolver =
   ({ subscription, trialEndsAt }) =>
     resolvePlan({ subscription, trialEndsAt }, now);
 
+/** One mailbox, one spelling: `+tags` are dropped, and dots too where Gmail ignores them. */
+function mailbox(email: string): string {
+  const address = email.trim().toLowerCase();
+  const at = address.lastIndexOf("@");
+  let local = address.slice(0, at).split("+")[0] ?? "";
+  let domain = address.slice(at + 1);
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    local = local.replaceAll(".", "");
+    domain = "gmail.com";
+  }
+  return `${local}@${domain}`;
+}
+
 /** A one-way hash of the normalized address: trials are once per account, kept after deletion. */
 export async function emailHash(email: string): Promise<string> {
-  const data = new TextEncoder().encode(`zerocanvas-trial:${email.trim().toLowerCase()}`);
+  const data = new TextEncoder().encode(`zerocanvas-trial:${mailbox(email)}`);
   const digest = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

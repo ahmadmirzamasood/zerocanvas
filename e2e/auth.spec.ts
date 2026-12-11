@@ -56,6 +56,7 @@ test("email + password: sign up, verify by email, sign out, sign in", async ({ p
   const pwForm = page.getByRole("form", { name: "Sign in with password" });
   await pwForm.getByLabel("Email").fill(email);
   await pwForm.getByLabel("Password").fill(password);
+  await waitForTurnstile(page);
   await pwForm.getByRole("button", { name: "Sign in" }).click();
   await expect(pwForm.getByRole("alert")).toContainText("Verify your email");
 
@@ -66,6 +67,7 @@ test("email + password: sign up, verify by email, sign out, sign in", async ({ p
   await expect(page).toHaveURL(/\/sign-in/);
   await pwForm.getByLabel("Email").fill(email);
   await pwForm.getByLabel("Password").fill(password);
+  await waitForTurnstile(page);
   await pwForm.getByRole("button", { name: "Sign in" }).click();
   await expectSignedIn(page, email);
 });

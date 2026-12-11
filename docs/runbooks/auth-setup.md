@@ -36,7 +36,7 @@ Replace `<APP_URL>` with the environment's app origin, e.g. `https://staging.zer
 ### 5. Cloudflare Turnstile
 1. Cloudflare dashboard → Turnstile → Add widget. Hostnames: the app host(s) for that environment. Mode: **Managed**.
 2. Var: `TURNSTILE_SITE_KEY` (public). Secret: `TURNSTILE_SECRET_KEY`.
-3. Turnstile guards the endpoints that can create an account: `/api/auth/sign-up/email` and `/api/auth/sign-in/magic-link`.
+3. Turnstile guards the endpoints that create an account, try a password or send an email: `/api/auth/sign-up/email`, `/sign-in/email`, `/sign-in/magic-link`, `/request-password-reset` and `/send-verification-email`.
 
 ### 6. Put them on the Worker
 From `apps/web`, for each environment (`staging` shown):
@@ -66,5 +66,5 @@ pnpm --filter @zerocanvas/web exec wrangler d1 migrations apply DB --remote --en
 `apps/web/.dev.vars.example` (copied to `.dev.vars`) is ready to use:
 - `ZEROCANVAS_OAUTH_MOCK=1` replaces Google and GitHub with a local consent page at `/api/dev/oauth/authorize`. Better Auth still runs its real OAuth flow (state, PKCE, callback, linking).
 - With no `RESEND_API_KEY`, emails print to the `pnpm dev` log (`[dev email] ... link=...`) and can be read at `/api/dev/mail?to=<email>`. Both dev routes return 404 outside local.
-- Turnstile test keys always pass. The widget still loads from `challenges.cloudflare.com`, so local sign-up needs internet.
+- Turnstile test keys always pass. The widget still loads from `challenges.cloudflare.com`, so local sign-up and email sign-in need internet.
 - To try real Google/GitHub locally, create separate dev OAuth apps with `http://localhost:3000/api/auth/callback/<provider>`, fill the `*_CLIENT_ID/SECRET` values and clear `ZEROCANVAS_OAUTH_MOCK`.

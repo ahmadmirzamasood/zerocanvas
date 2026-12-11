@@ -16,9 +16,8 @@ vi.mock("./api", () => ({
   notFound: () => new Error("not found"),
 }));
 
-const { copyAssets, countUpload, deleteAsset, issueUpload, UPLOADS_PER_HOUR } = await import(
-  "./assets.ts"
-);
+const { copyAssets, countUpload, deleteAsset, issueUpload, storeFile, UPLOADS_PER_HOUR } =
+  await import("./assets.ts");
 
 let t: TestDb;
 let repos: ReturnType<typeof forWorkspace>;
@@ -33,6 +32,44 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await t?.dispose();
+});
+
+describe("image dimensions (SECURITY: uploads)", () => {
+  const png = (width: number, height: number) => {
+    const b = new Uint8Array(24);
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    new DataView(b.buffer).setUint32(16, width);
+    new DataView(b.buffer).setUint32(20, height);
+    return b;
+  };
+  const store = async (width: number, height: number) => {
+    // A workspace of its own, so these files don't count against the other tests' storage.
+    await insertTestUser(t.d1, { id: `dim-${width}`, email: `dim-${width}@example.com` });
+    const ws = await workspacesRepo(t.db).ensurePersonal({ userId: `dim-${width}`, name: "D" });
+    const repos = forWorkspace(t.db, ws.id);
+    const project = await repos.projects.create({
+      name: "P",
+      framework: "nextjs",
+      templateId: "blank",
+      createdBy: `dim-${width}`,
+    });
+    const server = {
+      db: t.db,
+      env: { FILES: { head: async () => null, put: async () => {}, delete: async () => {} } },
+    } as unknown as Parameters<typeof storeFile>[0];
+    const c = { ws: ws.id, sub: `dim-${width}` };
+    let n = 0;
+    const id = () => `dim-${width}x${height}-${n++}`;
+    return storeFile(server, repos, project.id, c, "a.png", png(width, height), id);
+  };
+
+  it("refuses a small file that unpacks into more than 100 megapixels", async () => {
+    await expect(store(20_000, 20_000)).rejects.toMatchObject({
+      code: "UPLOAD_REJECTED",
+      status: 415,
+    });
+    await expect(store(10_000, 10_000)).resolves.toMatchObject({ width: 10_000 });
+  });
 });
 
 describe("upload rate limit (SECURITY: rate limits on uploads)", () => {
