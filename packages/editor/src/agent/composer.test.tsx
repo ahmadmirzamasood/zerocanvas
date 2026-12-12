@@ -149,4 +149,48 @@ describe("AgentsPanel desktop bridge gating", () => {
     expect(html).toContain('data-testid="usage-limit-pause-divider"');
     expect(html).not.toContain("Use your own agent");
   });
+
+  it("renders project MCP connect prompt and connected status in DesktopAgentPanel", () => {
+    const base: DesktopAgentHost = {
+      providers: PROVIDERS,
+      selection: {
+        provider: "claudeAgent",
+        model: "claude-sonnet-5",
+        options: { effort: "high" },
+      },
+      onSelectionChange: () => {},
+      onSendPrompt: () => {},
+      onConnectMcp: () => {},
+    };
+
+    const disconnectedHtml = renderToStaticMarkup(
+      <AgentsPanel
+        desktopAgent={{
+          ...base,
+          mcpStatus: { connected: false, projectId: "proj_1", scopes: [] },
+        }}
+      />,
+    );
+    expect(disconnectedHtml).toContain('data-testid="desktop-mcp-status"');
+    expect(disconnectedHtml).toContain("Connect ZeroCanvas MCP to edit this project");
+    expect(disconnectedHtml).toContain("Connect");
+
+    const connectedHtml = renderToStaticMarkup(
+      <AgentsPanel
+        desktopAgent={{
+          ...base,
+          mcpStatus: {
+            connected: true,
+            projectId: "proj_1",
+            mcpUrl: "https://mcp.zerocanvas.app",
+            clientName: "Claude Code",
+            scopes: ["read", "write"],
+          },
+          outputText: "Added hero heading.",
+        }}
+      />,
+    );
+    expect(connectedHtml).toContain("ZeroCanvas MCP connected (Claude Code)");
+    expect(connectedHtml).toContain("Added hero heading.");
+  });
 });

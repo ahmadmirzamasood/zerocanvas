@@ -4,12 +4,31 @@
 import type {
   AgentModelSelection,
   AgentProvider,
+  McpInjectionTransport,
   ModelCatalogEntry,
   ProviderAdapterCapabilities,
   ProviderDetectionStatus,
   ProviderRuntimeEvent,
   ProviderSessionSummary,
+  ZEROCANVAS_MCP_SERVER_NAME,
 } from "@zerocanvas/protocol";
+
+export type McpServerInjection =
+  | {
+      name: typeof ZEROCANVAS_MCP_SERVER_NAME;
+      transport: "http";
+      url: string;
+      bearerToken: string;
+      projectId: string;
+    }
+  | {
+      name: typeof ZEROCANVAS_MCP_SERVER_NAME;
+      transport: "stdio";
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+      projectId: string;
+    };
 
 export type ProviderConfigOverride = {
   binaryPath?: string;
@@ -22,6 +41,9 @@ export type StartSessionInput = {
   selection: AgentModelSelection;
   binaryPath?: string;
   env?: NodeJS.ProcessEnv;
+  projectId?: string;
+  mcpInjection?: McpServerInjection;
+  mcpTransport?: McpInjectionTransport;
 };
 
 export type SendTurnInput = {

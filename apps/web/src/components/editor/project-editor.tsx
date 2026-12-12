@@ -20,6 +20,7 @@ import { catalogFont, GOOGLE_FONTS } from "@zerocanvas/integrations";
 import type { DocClient, DocState } from "@zerocanvas/sync";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDesktopAgentHost } from "./use-desktop-agent";
 
 async function roomToken(projectId: string) {
   const res = await fetch(`/api/projects/${projectId}/room-token`, { method: "POST" });
@@ -290,6 +291,7 @@ export function ProjectEditor({
   initialThreadId,
   openPublish,
   readOnly,
+  mcpUrl = null,
 }: {
   projectId: string;
   projectName: string;
@@ -297,6 +299,8 @@ export function ProjectEditor({
   codeAccess: CodeAccess;
   /** The usercontent origin for Preview, or null where it isn't configured. */
   previewOrigin: string | null;
+  /** Remote ZeroCanvas MCP URL (used by Desktop bridge when present). */
+  mcpUrl?: string | null;
   /** The signed-in user (comment author). */
   me: { id: string; name: string };
   initialThreadId: string | null;
@@ -392,6 +396,7 @@ export function ProjectEditor({
     () => (previewOrigin ? { origin: previewOrigin } : undefined),
     [previewOrigin],
   );
+  const desktopAgent = useDesktopAgentHost(projectId, mcpUrl);
   const host = useMemo<EditorHost>(
     () => ({
       projectName,
@@ -424,6 +429,7 @@ export function ProjectEditor({
       comments,
       history,
       publish,
+      desktopAgent,
     }),
     [
       projectId,
@@ -438,6 +444,7 @@ export function ProjectEditor({
       comments,
       history,
       publish,
+      desktopAgent,
     ],
   );
 

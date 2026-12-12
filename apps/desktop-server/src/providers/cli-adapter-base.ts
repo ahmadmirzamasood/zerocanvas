@@ -22,6 +22,7 @@ import {
   spawnCliProcess,
 } from "./probe.ts";
 import type {
+  McpServerInjection,
   ProviderAdapter,
   ProviderConfigOverride,
   ProviderEventListener,
@@ -32,6 +33,7 @@ import type {
 export type CliTurnSpec = {
   args: string[];
   stdinText?: string;
+  env?: Record<string, string>;
 };
 
 export type ActiveTurnState = {
@@ -47,6 +49,8 @@ export type CliSessionState = {
   selection: AgentModelSelection;
   binaryPath: string;
   env?: NodeJS.ProcessEnv;
+  mcpInjection?: McpServerInjection;
+  cleanup?: () => void;
   activeTurn: ActiveTurnState | null;
 };
 
@@ -197,23 +201,35 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
 
     const now = new Date().toISOString();
     const sessionId = randomUUID();
+    const projectId = input.projectId ?? input.mcpInjection?.projectId;
     const summary: ProviderSessionSummary = {
       sessionId,
       provider: this.provider,
       cwd: input.cwd,
       model: input.selection.model,
       status: "idle",
+      ...(projectId ? { projectId } : {}),
+      ...(input.mcpInjection
+        ? { mcpInjected: true, mcpTransport: input.mcpInjection.transport }
+        : {}),
       createdAt: now,
       updatedAt: now,
     };
 
-    this.sessions.set(sessionId, {
+    const sessionState: CliSessionState = {
       summary,
       selection: input.selection,
       binaryPath: resolved.path,
       env: merged.env,
+      mcpInjection: input.mcpInjection,
       activeTurn: null,
-    });
+    };
+    const cleanup = this.onSessionStarted(sessionState);
+    if (cleanup) {
+      sessionState.cleanup = cleanup;
+    }
+
+    this.sessions.set(sessionId, sessionState);
 
     this.emit({
       type: "session.started",
@@ -258,10 +274,11 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     }
 
     const turnId = randomUUID();
-    const spec = this.buildTurnSpec(state.selection, input.prompt);
+    const spec = this.buildTurnSpec(state.selection, input.prompt, state);
+    const childEnv = spec.env ? { ...(state.env ?? process.env), ...spec.env } : state.env;
     const child = spawnCliProcess(state.binaryPath, spec.args, {
       cwd: state.summary.cwd,
-      env: state.env,
+      env: childEnv,
       stdio: spec.stdinText !== undefined ? "pipe" : "ignore-stdin",
     });
 
@@ -400,6 +417,14 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     state.summary.status = "stopped";
     state.summary.activeTurnId = undefined;
     state.summary.updatedAt = new Date().toISOString();
+    if (state.cleanup) {
+      try {
+        state.cleanup();
+      } catch {
+        // Best-effort cleanup of per-session temporary files.
+      }
+      state.cleanup = undefined;
+    }
 
     this.emit({
       type: "session.stopped",
@@ -502,8 +527,16 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     }
   }
 
+  protected onSessionStarted(_session: CliSessionState): (() => void) | undefined {
+    return undefined;
+  }
+
   protected abstract modelDiscoveryArgs(): string[];
-  protected abstract buildTurnSpec(selection: AgentModelSelection, prompt: string): CliTurnSpec;
+  protected abstract buildTurnSpec(
+    selection: AgentModelSelection,
+    prompt: string,
+    session?: CliSessionState,
+  ): CliTurnSpec;
   protected abstract translateNativeEvent(
     sessionId: string,
     turn: ActiveTurnState,

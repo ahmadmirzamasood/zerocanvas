@@ -8,6 +8,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type DesktopServerReady, redactLogs } from "@zerocanvas/protocol";
+import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import { createDesktopServer } from "./server.ts";
 
@@ -28,12 +29,16 @@ const cacheDir =
 const registry = new ProviderRegistry({
   cacheFilePath: join(cacheDir, "model-discovery-cache.json"),
 });
+const mcpManager = new ZeroCanvasMcpManager({
+  grantsFilePath: join(cacheDir, "mcp-grants.json"),
+});
 
 const handle = await createDesktopServer({
   token,
   allowedOrigins,
   port,
   registry,
+  mcpManager,
   autoDetectOnStart: true,
 });
 

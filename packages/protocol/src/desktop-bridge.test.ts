@@ -6,6 +6,10 @@ import {
   DESKTOP_WS_PROTOCOL,
   desktopBridgeInfoSchema,
   desktopHealthResponseSchema,
+  desktopMcpConnectRequestSchema,
+  desktopMcpConnectResponseSchema,
+  desktopMcpDisconnectRequestSchema,
+  desktopMcpStatusSchema,
   desktopProvidersSnapshotSchema,
   desktopServerReadySchema,
   desktopWsClientMessageSchema,
@@ -13,6 +17,7 @@ import {
   parseDesktopWsSubprotocolToken,
   providerRuntimeEventSchema,
   providerSessionSummarySchema,
+  ZEROCANVAS_MCP_SERVER_NAME,
 } from "./desktop-bridge.ts";
 
 const VALID_TOKEN = "a".repeat(43);
@@ -181,11 +186,67 @@ describe("desktop bridge protocol schemas", () => {
         type: "session.start",
         id: "req-1",
         cwd: "/tmp/project",
+        projectId: "proj_123",
+        mcpTransport: "stdio",
         selection: {
           provider: "codex",
           model: "gpt-6-astra",
           options: { reasoningEffort: "high" },
         },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("validates desktop MCP status, connect, disconnect, and WS status schemas", () => {
+    const now = "2026-12-12T16:00:00.000Z";
+    expect(ZEROCANVAS_MCP_SERVER_NAME).toBe("zerocanvas");
+
+    const status = {
+      connected: true,
+      projectId: "proj_abc123",
+      mcpUrl: "https://mcp.zerocanvas.app",
+      clientName: "Claude Code" as const,
+      scopes: ["read", "write"] as const,
+      expiresAt: now,
+    };
+    expect(desktopMcpStatusSchema.safeParse(status).success).toBe(true);
+    expect(
+      desktopMcpStatusSchema.safeParse({
+        ...status,
+        projectId: "../bad-id",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      desktopMcpConnectRequestSchema.safeParse({
+        projectId: "proj_abc123",
+        mcpUrl: "https://mcp.zerocanvas.app",
+        provider: "claudeAgent",
+      }).success,
+    ).toBe(true);
+    expect(
+      desktopMcpConnectRequestSchema.safeParse({
+        projectId: "proj_abc123",
+        mcpUrl: "javascript:alert(1)",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      desktopMcpConnectResponseSchema.safeParse({
+        status: "needs_consent",
+        authUrl: "https://mcp.zerocanvas.app/authorize?client_id=abc",
+        state: "s".repeat(32),
+        mcpStatus: { connected: false, projectId: "proj_abc123", scopes: [] },
+      }).success,
+    ).toBe(true);
+
+    expect(desktopMcpDisconnectRequestSchema.safeParse({ projectId: "proj_abc123" }).success).toBe(
+      true,
+    );
+    expect(
+      desktopWsServerMessageSchema.safeParse({
+        type: "mcp.status",
+        status,
       }).success,
     ).toBe(true);
   });

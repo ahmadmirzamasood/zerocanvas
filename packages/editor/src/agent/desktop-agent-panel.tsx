@@ -5,7 +5,7 @@
  * (`docs/engineering/DESKTOP_AGENTS.md §1, §4.3, §6`). Hosted web mode never renders this panel.
  */
 import { Button } from "@zerocanvas/ui/components/button";
-import { RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
+import { Link2Icon, RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import type { DesktopAgentHost } from "../host.ts";
 import { ComposerEffortBars } from "./composer-effort-bars.tsx";
@@ -23,6 +23,7 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
   const activeEffort = getSelectionEffort(desktop.selection);
   const readyCount = desktop.providers.filter((p) => p.installed && p.authenticated).length;
   const running = Boolean(desktop.running);
+  const mcpNeedsConnect = Boolean(desktop.mcpStatus && !desktop.mcpStatus.connected);
 
   const submit = () => {
     const trimmed = prompt.trim();
@@ -63,6 +64,43 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
             </button>
           ) : null}
         </div>
+
+        {desktop.mcpStatus ? (
+          <div
+            className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
+            data-testid="desktop-mcp-status"
+          >
+            <span className="truncate text-muted-foreground">
+              {desktop.mcpStatus.connected
+                ? `ZeroCanvas MCP connected${desktop.mcpStatus.clientName ? ` (${desktop.mcpStatus.clientName})` : ""}`
+                : "Connect ZeroCanvas MCP to edit this project"}
+            </span>
+            {mcpNeedsConnect && desktop.onConnectMcp ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void desktop.onConnectMcp?.()}
+              >
+                <Link2Icon className="mr-1 size-3" aria-hidden />
+                Connect
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {desktop.mcpError ? (
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+            {desktop.mcpError}
+          </p>
+        ) : null}
+
+        {desktop.outputText ? (
+          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-xs text-foreground">
+            {desktop.outputText}
+          </div>
+        ) : null}
 
         {desktop.usageSnapshots && desktop.usageSnapshots.length > 0 ? (
           <UsageLimitCapsules snapshots={desktop.usageSnapshots} />
