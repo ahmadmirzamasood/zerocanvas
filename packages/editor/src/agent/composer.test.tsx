@@ -1,0 +1,152 @@
+import {
+  DEFAULT_MODEL_CATALOG,
+  type ProviderDetectionStatus,
+  type ProviderUsageSnapshot,
+  type UsageLimitRecovery,
+} from "@zerocanvas/protocol";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { DesktopAgentHost } from "../host.ts";
+import { AgentsPanel } from "../panels.tsx";
+import { ComposerEffortBars } from "./composer-effort-bars.tsx";
+import { ComposerModelPicker } from "./composer-model-picker.tsx";
+import { UsageLimitCapsules, UsageLimitPauseDivider } from "./usage-limit-ui.tsx";
+
+const PROVIDERS: ProviderDetectionStatus[] = [
+  { provider: "claudeAgent", installed: true, authenticated: true, version: "2.1.0" },
+  { provider: "codex", installed: true, authenticated: false, version: "0.42.0" },
+  { provider: "opencode", installed: false, authenticated: false },
+];
+
+const SNAPSHOTS: ProviderUsageSnapshot[] = [
+  {
+    provider: "claudeAgent",
+    status: "ok",
+    fetchedAt: "2026-12-12T11:59:00.000Z",
+    windows: [
+      {
+        id: "5h",
+        label: "5h",
+        usedPercent: 62,
+        resetAt: "2026-12-12T14:00:00.000Z",
+      },
+    ],
+  },
+];
+
+const RECOVERY: UsageLimitRecovery = {
+  id: "rec-1",
+  turnId: "turn-1",
+  resetAt: "2026-12-12T12:04:30.000Z",
+  autoResume: true,
+  state: "waiting",
+  provider: "claudeAgent",
+  providerInstanceId: "default",
+  model: "claude-sonnet-5",
+  bindingKey: "bind-abc",
+  policyEpoch: 1,
+};
+
+const NOW = Date.parse("2026-12-12T12:00:00.000Z");
+
+describe("ComposerEffortBars", () => {
+  it("renders nothing when the model has an empty effort ladder", () => {
+    const html = renderToStaticMarkup(
+      <ComposerEffortBars levels={[]} value={null} onChange={() => {}} />,
+    );
+    expect(html).toBe("");
+  });
+
+  it("renders effort bars and active label when levels exist", () => {
+    const levels = DEFAULT_MODEL_CATALOG.claudeAgent[0]?.capabilities.reasoningEffortLevels ?? [];
+    const html = renderToStaticMarkup(
+      <ComposerEffortBars levels={levels} value="ultrathink" onChange={() => {}} />,
+    );
+    expect(html).toContain('data-testid="composer-effort-bars"');
+    expect(html).toContain('aria-label="Reasoning effort: Ultrathink"');
+    expect(html).toContain("Ultrathink");
+  });
+});
+
+describe("ComposerModelPicker", () => {
+  it("renders active model trigger and fast mode indicator", () => {
+    const html = renderToStaticMarkup(
+      <ComposerModelPicker
+        providers={PROVIDERS}
+        selection={{
+          provider: "claudeAgent",
+          model: "claude-sonnet-5",
+          options: { fastMode: true, effort: "high" },
+        }}
+        onChange={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="composer-model-picker"');
+    expect(html).toContain("Claude Sonnet 5");
+    expect(html).toContain('aria-label="Fast mode on"');
+  });
+});
+
+describe("UsageLimitCapsules and UsageLimitPauseDivider", () => {
+  it("renders quota capsules with percentage and reset countdown", () => {
+    const html = renderToStaticMarkup(<UsageLimitCapsules snapshots={SNAPSHOTS} nowMs={NOW} />);
+    expect(html).toContain('data-testid="usage-limit-capsules"');
+    expect(html).toContain("Claude");
+    expect(html).toContain("62%");
+    expect(html).toContain("2h");
+  });
+
+  it("renders pause divider with countdown and cancel button while waiting", () => {
+    const html = renderToStaticMarkup(
+      <UsageLimitPauseDivider recovery={RECOVERY} onCancel={() => {}} nowMs={NOW} />,
+    );
+    expect(html).toContain('data-testid="usage-limit-pause-divider"');
+    expect(html).toContain("Claude rate limit reached · Auto-resuming in 4m 30s");
+    expect(html).toContain("Cancel");
+  });
+
+  it("renders resuming state without a cancel button", () => {
+    const html = renderToStaticMarkup(
+      <UsageLimitPauseDivider
+        recovery={{ ...RECOVERY, state: "resuming" }}
+        onCancel={() => {}}
+        nowMs={NOW}
+      />,
+    );
+    expect(html).toContain("Resuming Claude turn…");
+    expect(html).not.toContain(">Cancel<");
+  });
+});
+
+describe("AgentsPanel desktop bridge gating", () => {
+  it("keeps the in-editor composer hidden in hosted web mode", () => {
+    const html = renderToStaticMarkup(<AgentsPanel />);
+    expect(html).toContain("Use your own agent");
+    expect(html).toContain("Open Connections");
+    expect(html).not.toContain("desktop-agent-composer");
+  });
+
+  it("mounts the desktop composer when desktopAgent bridge is injected", () => {
+    const desktopAgent: DesktopAgentHost = {
+      providers: PROVIDERS,
+      selection: {
+        provider: "claudeAgent",
+        model: "claude-sonnet-5",
+        options: { effort: "high" },
+      },
+      onSelectionChange: () => {},
+      usageSnapshots: SNAPSHOTS,
+      usageLimitRecovery: RECOVERY,
+      onCancelRecovery: () => {},
+      onSendPrompt: () => {},
+    };
+    const html = renderToStaticMarkup(<AgentsPanel desktopAgent={desktopAgent} />);
+    expect(html).toContain('data-testid="desktop-agent-composer"');
+    expect(html).toContain("1 local agent ready");
+    expect(html).toContain('data-testid="composer-model-picker"');
+    expect(html).toContain('data-testid="composer-effort-bars"');
+    expect(html).toContain('data-testid="usage-limit-capsules"');
+    expect(html).toContain('data-testid="usage-limit-pause-divider"');
+    expect(html).not.toContain("Use your own agent");
+  });
+});
