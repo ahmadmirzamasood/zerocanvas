@@ -5,7 +5,10 @@
  * `ZEROCANVAS_DESKTOP_ALLOWED_ORIGINS`. Prints a single JSON ready line on stdout once bound to
  * `127.0.0.1` and exits cleanly when signaled or when stdin closes (parent exit).
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { type DesktopServerReady, redactLogs } from "@zerocanvas/protocol";
+import { ProviderRegistry } from "./providers/registry.ts";
 import { createDesktopServer } from "./server.ts";
 
 redactLogs();
@@ -20,10 +23,18 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(1);
 }
 
+const cacheDir =
+  process.env.ZEROCANVAS_DESKTOP_CACHE_DIR?.trim() || join(homedir(), ".zerocanvas", "desktop");
+const registry = new ProviderRegistry({
+  cacheFilePath: join(cacheDir, "model-discovery-cache.json"),
+});
+
 const handle = await createDesktopServer({
   token,
   allowedOrigins,
   port,
+  registry,
+  autoDetectOnStart: true,
 });
 
 const ready: DesktopServerReady = {
