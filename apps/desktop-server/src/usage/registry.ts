@@ -11,7 +11,11 @@ import {
 } from "@zerocanvas/protocol";
 import { ClaudeUsageFetcher } from "./claude-fetcher.ts";
 import { CodexUsageFetcher } from "./codex-fetcher.ts";
-import { buildIsolatedEnv, sanitizeUsageDetail } from "./credentials.ts";
+import {
+  buildIsolatedEnv,
+  fingerprintCredentialSource,
+  sanitizeUsageDetail,
+} from "./credentials.ts";
 import type {
   ProviderAccountConfig,
   ProviderUsageFetchContext,
@@ -56,6 +60,7 @@ export class ProviderUsageRegistry {
   private readonly now: () => number;
   private readonly timeoutMs?: number;
   private accounts: ProviderAccountConfig[];
+  private readonly accountChangeListeners = new Set<() => void>();
 
   constructor(options: ProviderUsageRegistryOptions = {}) {
     this.baseEnv = options.env ?? process.env;
@@ -76,6 +81,72 @@ export class ProviderUsageRegistry {
 
   setAccounts(accounts: readonly ProviderAccountConfig[]): void {
     this.accounts = [...accounts];
+    for (const listener of [...this.accountChangeListeners]) {
+      try {
+        listener();
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  }
+
+  onAccountsChanged(listener: () => void): () => void {
+    this.accountChangeListeners.add(listener);
+    return () => {
+      this.accountChangeListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Computes an opaque, non-secret fingerprint of the active credentials for a provider/account.
+   * Used by `UsageLimitRecoveryReactor` to bind auto-resume to the exact credentials active when
+   * the rate limit was hit (`docs/engineering/DESKTOP_AGENTS.md §6.2`).
+   */
+  async getCredentialFingerprint(
+    provider: AgentProvider,
+    instanceId?: ProviderInstanceId,
+  ): Promise<string> {
+    const normalizedInstance = instanceId && instanceId !== "default" ? instanceId : undefined;
+    const configured =
+      this.accounts.find(
+        (account) =>
+          account.provider === provider &&
+          (normalizedInstance
+            ? account.instanceId === normalizedInstance
+            : !account.instanceId || account.instanceId === "default"),
+      ) ?? null;
+
+    const account: ProviderAccountConfig = configured ?? {
+      provider,
+      ...(normalizedInstance ? { instanceId: normalizedInstance } : {}),
+      isolateCredentials: Boolean(normalizedInstance),
+    };
+    const isolateCredentials = account.isolateCredentials ?? Boolean(account.instanceId);
+    const fetcher = this.fetchers.get(provider);
+    if (fetcher?.cacheKey) {
+      const ctx: ProviderUsageFetchContext = {
+        provider,
+        instanceId: account.instanceId,
+        configDir: account.configDir,
+        env: buildIsolatedEnv(this.baseEnv, account.env, isolateCredentials),
+        isolateCredentials,
+        binaryPath: account.binaryPath,
+        timeoutMs: this.timeoutMs,
+      };
+      try {
+        const key = await fetcher.cacheKey(ctx);
+        if (key && key.length > 0) return key;
+      } catch {
+        // Fall through to deterministic config fingerprint below.
+      }
+    }
+
+    return fingerprintCredentialSource([
+      provider,
+      account.instanceId ?? "default",
+      account.configDir,
+      account.binaryPath,
+    ]);
   }
 
   invalidate(provider?: AgentProvider, instanceId?: ProviderInstanceId): void {

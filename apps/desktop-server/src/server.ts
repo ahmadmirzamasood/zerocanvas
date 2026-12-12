@@ -33,6 +33,7 @@ import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
 import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import type { McpServerInjection } from "./providers/types.ts";
+import { UsageLimitRecoveryReactor } from "./usage/recovery-reactor.ts";
 import { ProviderUsageRegistry } from "./usage/registry.ts";
 import { TokenAnalyticsTracker } from "./usage/transcript-analytics.ts";
 
@@ -51,6 +52,10 @@ export type DesktopServerOptions = {
   usageRegistry?: ProviderUsageRegistry;
   /** Optional local transcript & turn token analytics tracker. */
   tokenAnalytics?: TokenAnalyticsTracker;
+  /** Optional rate-limit auto-recovery reactor (created with defaults when omitted). */
+  recoveryReactor?: UsageLimitRecoveryReactor;
+  /** Extra milliseconds to wait past `resetAt` before auto-resuming (default `0`). */
+  recoveryResumeBufferMs?: number;
   /**
    * How injected `zerocanvas` MCP entries reach `workers/mcp`:
    * - `"direct"` (default): points directly at `<mcpUrl>/mcp` with the short-lived OAuth bearer token.
@@ -70,6 +75,7 @@ export type DesktopServerHandle = {
   mcpManager: ZeroCanvasMcpManager;
   usageRegistry: ProviderUsageRegistry;
   tokenAnalytics: TokenAnalyticsTracker;
+  recoveryReactor: UsageLimitRecoveryReactor;
   close: () => Promise<void>;
 };
 
@@ -178,6 +184,25 @@ export async function createDesktopServer(
   const mcpManager = options.mcpManager ?? new ZeroCanvasMcpManager();
   const usageRegistry = options.usageRegistry ?? new ProviderUsageRegistry();
   const tokenAnalytics = options.tokenAnalytics ?? new TokenAnalyticsTracker();
+  const recoveryReactor =
+    options.recoveryReactor ??
+    new UsageLimitRecoveryReactor({
+      getCredentialFingerprint: (provider, instanceId) =>
+        usageRegistry.getCredentialFingerprint(provider, instanceId),
+      isSessionResumable: (sessionId) => {
+        const adapter = registry.findAdapterForSession(sessionId);
+        const summary = adapter?.inspectSession(sessionId);
+        return Boolean(summary && summary.status === "idle");
+      },
+      dispatchResume: async ({ sessionId, prompt, selection }) => {
+        const adapter = registry.findAdapterForSession(sessionId);
+        if (!adapter) {
+          throw new Error(`Session "${sessionId}" was not found.`);
+        }
+        return adapter.sendTurn({ sessionId, prompt, selection });
+      },
+      resumeBufferMs: options.recoveryResumeBufferMs,
+    });
   const mcpInjectionMode = options.mcpInjectionMode ?? "direct";
   let boundHttpUrl = "";
 
@@ -214,6 +239,7 @@ export async function createDesktopServer(
 
   const unsubscribeRegistry = registry.subscribe((event) => {
     broadcastWs({ type: "provider.event", event });
+    void recoveryReactor.handleProviderEvent(event);
     if (event.type === "turn.completed" && event.usage) {
       const adapter = registry.findAdapterForSession(event.sessionId);
       const session = adapter?.inspectSession(event.sessionId);
@@ -241,6 +267,20 @@ export async function createDesktopServer(
   });
   const unsubscribeMcp = mcpManager.subscribe((status) => {
     broadcastWs({ type: "mcp.status", status });
+  });
+  const unsubscribeAccounts = usageRegistry.onAccountsChanged(() => {
+    recoveryReactor.bumpPolicyEpoch();
+  });
+  const unsubscribeRecovery = recoveryReactor.subscribe((update) => {
+    if (!closed) {
+      broadcastWs({
+        type: "recovery.state",
+        sessionId: update.sessionId,
+        recovery: update.recovery,
+        fields: update.fields,
+        ...(update.reason ? { reason: update.reason } : {}),
+      });
+    }
   });
 
   wss.on("connection", (ws) => {
@@ -353,6 +393,17 @@ export async function createDesktopServer(
               projectId: msg.projectId,
               mcpInjection,
             });
+            recoveryReactor.registerSession({
+              sessionId: summary.sessionId,
+              provider: summary.provider,
+              providerInstanceId: msg.providerInstanceId,
+              model: summary.model,
+              selection: msg.selection,
+              cwd: msg.cwd,
+              projectId: msg.projectId,
+              binaryPath: msg.binaryPath,
+              mcpTransport: msg.mcpTransport,
+            });
             sendWs(ws, { type: "session.ack", id: msg.id, sessionId: summary.sessionId });
             return;
           }
@@ -368,11 +419,18 @@ export async function createDesktopServer(
               });
               return;
             }
+            const prepared = await recoveryReactor.prepareTurnAdmission(
+              msg.sessionId,
+              msg.selection,
+            );
             const { turnId } = await adapter.sendTurn({
               sessionId: msg.sessionId,
               prompt: msg.prompt,
               selection: msg.selection,
             });
+            if (prepared) {
+              recoveryReactor.commitTurnAdmission(msg.sessionId, turnId, msg.prompt, prepared);
+            }
             sendWs(ws, {
               type: "session.ack",
               id: msg.id,
@@ -393,6 +451,7 @@ export async function createDesktopServer(
               });
               return;
             }
+            recoveryReactor.recordUserStop(msg.sessionId, msg.turnId);
             await adapter.interruptTurn(msg.sessionId, msg.turnId);
             sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
             return;
@@ -409,7 +468,25 @@ export async function createDesktopServer(
               });
               return;
             }
+            recoveryReactor.recordUserStop(msg.sessionId);
             await adapter.stopSession(msg.sessionId);
+            recoveryReactor.removeSession(msg.sessionId);
+            sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
+            return;
+          }
+
+          if (msg.type === "recovery.cancel") {
+            const state = recoveryReactor.getState(msg.sessionId);
+            if (!state) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${msg.sessionId}" was not found.`,
+              });
+              return;
+            }
+            recoveryReactor.cancelRecovery(msg.sessionId, msg.recoveryId);
             sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
           }
         } catch (err) {
@@ -516,6 +593,67 @@ export async function createDesktopServer(
     if (req.method === "GET" && pathname === "/sessions") {
       sendJson(res, 200, { sessions: registry.listSessions() }, auth.origin);
       return;
+    }
+
+    const recoveryMatch = /^\/sessions\/([^/]+)\/recovery(\/cancel)?$/.exec(pathname);
+    if (recoveryMatch) {
+      const sessionId = decodeURIComponent(recoveryMatch[1] ?? "");
+      const isCancel = Boolean(recoveryMatch[2]);
+      if (req.method === "GET" && !isCancel) {
+        const state = recoveryReactor.getState(sessionId);
+        if (!state) {
+          sendJson(
+            res,
+            404,
+            {
+              error: {
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${sessionId}" was not found.`,
+              },
+            },
+            auth.origin,
+          );
+          return;
+        }
+        sendJson(res, 200, state, auth.origin);
+        return;
+      }
+      if (req.method === "POST" && isCancel) {
+        void (async () => {
+          try {
+            const raw = await readBody(req, 16 * 1024);
+            const body = raw.trim().length > 0 ? (JSON.parse(raw) as Record<string, unknown>) : {};
+            const recoveryId =
+              typeof body?.recoveryId === "string" && body.recoveryId.trim().length > 0
+                ? body.recoveryId.trim()
+                : undefined;
+            const state = recoveryReactor.cancelRecovery(sessionId, recoveryId);
+            if (!state) {
+              sendJson(
+                res,
+                404,
+                {
+                  error: {
+                    code: "SESSION_NOT_FOUND",
+                    message: `Session "${sessionId}" was not found.`,
+                  },
+                },
+                auth.origin,
+              );
+              return;
+            }
+            sendJson(res, 200, state, auth.origin);
+          } catch {
+            sendJson(
+              res,
+              400,
+              { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+              auth.origin,
+            );
+          }
+        })();
+        return;
+      }
     }
 
     if (req.method === "GET" && pathname === "/usage") {
@@ -802,6 +940,9 @@ export async function createDesktopServer(
     closed = true;
     unsubscribeRegistry();
     unsubscribeMcp();
+    unsubscribeAccounts();
+    unsubscribeRecovery();
+    recoveryReactor.dispose();
     await registry.stopAll();
     for (const client of wss.clients) {
       client.terminate();
@@ -828,6 +969,7 @@ export async function createDesktopServer(
     mcpManager,
     usageRegistry,
     tokenAnalytics,
+    recoveryReactor,
     close,
   };
 }

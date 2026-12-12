@@ -84,15 +84,18 @@ describe("agent-usage schemas", () => {
       providerInstanceId: "acct_personal",
       model: "claude-sonnet-5",
       bindingKey: "sha256:abc123",
+      recoveryIdentity: "recid:def456",
       policyEpoch: 3,
     });
     expect(recovery.state).toBe("waiting");
+    expect(recovery.recoveryIdentity).toBe("recid:def456");
 
     const fields = usageLimitRecoveryFieldsSchema.parse({
       usageLimitRecoverySource: {
         admissionSequence: 1,
         turnId: "turn_42",
         bindingKey: "sha256:abc123",
+        recoveryIdentity: "recid:def456",
         policyEpoch: 3,
       },
       usageLimitRecovery: recovery,

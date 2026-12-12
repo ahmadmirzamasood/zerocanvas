@@ -249,5 +249,47 @@ describe("desktop bridge protocol schemas", () => {
         status,
       }).success,
     ).toBe(true);
+
+    expect(
+      desktopWsClientMessageSchema.safeParse({
+        type: "recovery.cancel",
+        id: "cancel-1",
+        sessionId: "sess-1",
+        recoveryId: "rec-1",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      desktopWsServerMessageSchema.safeParse({
+        type: "recovery.state",
+        sessionId: "sess-1",
+        recovery: {
+          id: "rec-1",
+          turnId: "turn-1",
+          resetAt: now,
+          autoResume: true,
+          state: "waiting",
+          provider: "claudeAgent",
+          providerInstanceId: "work",
+          model: "claude-sonnet-5",
+          bindingKey: "sha256:abc123",
+          recoveryIdentity: "recid:def456",
+          policyEpoch: 2,
+        },
+        fields: {
+          usageLimitRecoverySource: {
+            admissionSequence: 1,
+            turnId: "turn-1",
+            bindingKey: "sha256:abc123",
+            recoveryIdentity: "recid:def456",
+            policyEpoch: 2,
+          },
+          usageLimitRecovery: null,
+          usageLimitRecoveryCancelledTurnId: null,
+          usageLimitRecoveryCancelledAt: null,
+          usageLimitRecoveryLastResetAt: now,
+        },
+      }).success,
+    ).toBe(true);
   });
 });
