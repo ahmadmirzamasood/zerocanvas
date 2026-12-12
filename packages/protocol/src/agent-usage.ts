@@ -65,6 +65,8 @@ export const usageLimitRecoverySchema = z.strictObject({
   model: z.string().max(128),
   /** Opaque, non-secret fingerprint of the account and launch configuration. */
   bindingKey: nonEmpty,
+  /** Opaque identity binding this recovery record to a specific session, turn, and binding. */
+  recoveryIdentity: nonEmpty.optional(),
   policyEpoch: z.number().int().min(0),
   goalStartedAt: isoDateTime.nullable().optional(),
   goalPausedAt: isoDateTime.nullable().optional(),
@@ -75,6 +77,7 @@ export const usageLimitRecoverySourceSchema = z.strictObject({
   admissionSequence: z.number().int().min(0).optional(),
   turnId: nonEmpty,
   bindingKey: nonEmpty,
+  recoveryIdentity: nonEmpty.optional(),
   policyEpoch: z.number().int().min(0),
 });
 export type UsageLimitRecoverySource = z.infer<typeof usageLimitRecoverySourceSchema>;

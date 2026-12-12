@@ -21,6 +21,7 @@ import {
   type ModelCatalogEntry,
   type ProviderDetectionStatus,
   type ProviderUsageSnapshot,
+  type UsageLimitRecovery,
 } from "@zerocanvas/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -49,6 +50,7 @@ export function useDesktopAgentHost(
   const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [usageSnapshots, setUsageSnapshots] = useState<readonly ProviderUsageSnapshot[]>([]);
+  const [usageLimitRecovery, setUsageLimitRecovery] = useState<UsageLimitRecovery | null>(null);
   const [mcpStatus, setMcpStatus] = useState<DesktopMcpStatus | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -157,6 +159,23 @@ export function useDesktopAgentHost(
         return;
       }
 
+      if (msg.type === "recovery.state") {
+        if (!sessionIdRef.current || msg.sessionId === sessionIdRef.current) {
+          setUsageLimitRecovery(msg.recovery);
+          if (msg.recovery?.state === "waiting") {
+            setRunning(false);
+            setMcpError(null);
+          } else if (msg.recovery?.state === "resuming") {
+            setRunning(true);
+            setMcpError(null);
+          } else if (!msg.recovery && msg.reason) {
+            setRunning(false);
+            setMcpError(msg.reason);
+          }
+        }
+        return;
+      }
+
       if (msg.type === "session.ack" && !msg.turnId) {
         sessionIdRef.current = msg.sessionId;
         const queuedPrompt = pendingPromptRef.current;
@@ -188,7 +207,9 @@ export function useDesktopAgentHost(
           if (ev.outputText) setOutputText(ev.outputText);
         } else if (ev.type === "turn.failed") {
           setRunning(false);
-          setMcpError(ev.message);
+          if (!ev.resetAt) {
+            setMcpError(ev.message);
+          }
         } else if (ev.type === "turn.interrupted") {
           setRunning(false);
         }
@@ -207,6 +228,7 @@ export function useDesktopAgentHost(
       sessionIdRef.current = null;
       sessionProviderRef.current = null;
       pendingPromptRef.current = null;
+      setUsageLimitRecovery(null);
       wsRef.current = null;
       ws.close();
     };
@@ -289,6 +311,22 @@ export function useDesktopAgentHost(
     [bridge, nextId, projectId, selection],
   );
 
+  const onCancelRecovery = useCallback(
+    (recoveryId: string) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
+      ws.send(
+        JSON.stringify({
+          type: "recovery.cancel",
+          id: nextId("cancel"),
+          sessionId: sessionIdRef.current,
+          recoveryId,
+        }),
+      );
+    },
+    [nextId],
+  );
+
   const onStopTurn = useCallback(() => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
@@ -324,6 +362,8 @@ export function useDesktopAgentHost(
       favorites,
       onToggleFavorite,
       usageSnapshots,
+      usageLimitRecovery,
+      onCancelRecovery,
       running,
       mcpStatus,
       onConnectMcp,
@@ -341,6 +381,8 @@ export function useDesktopAgentHost(
     favorites,
     onToggleFavorite,
     usageSnapshots,
+    usageLimitRecovery,
+    onCancelRecovery,
     running,
     mcpStatus,
     onConnectMcp,

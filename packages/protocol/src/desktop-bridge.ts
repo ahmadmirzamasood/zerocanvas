@@ -18,6 +18,8 @@ import {
   providerInstanceIdSchema,
   providerUsageSnapshotSchema,
   turnTokenUsageSchema,
+  usageLimitRecoveryFieldsSchema,
+  usageLimitRecoverySchema,
 } from "./agent-usage.ts";
 import { ALLOWED_MCP_CLIENTS, MCP_SCOPES } from "./mcp.ts";
 
@@ -305,6 +307,8 @@ export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
     id: nonEmptyId,
     cwd: z.string().trim().min(1).max(1024),
     selection: agentModelSelectionSchema,
+    /** Stable local account route; defaults to `"default"` when omitted. */
+    providerInstanceId: providerInstanceIdSchema.optional(),
     binaryPath: z.string().trim().min(1).max(512).optional(),
     /** When set, `apps/desktop-server` auto-injects the project-scoped `zerocanvas` MCP server. */
     projectId: projectIdSchema.optional(),
@@ -328,6 +332,12 @@ export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("session.stop"),
     id: nonEmptyId,
     sessionId: nonEmptyId,
+  }),
+  z.strictObject({
+    type: z.literal("recovery.cancel"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
+    recoveryId: nonEmptyId.optional(),
   }),
 ]);
 export type DesktopWsClientMessage = z.infer<typeof desktopWsClientMessageSchema>;
@@ -369,6 +379,13 @@ export const desktopWsServerMessageSchema = z.discriminatedUnion("type", [
     snapshots: z.array(providerUsageSnapshotSchema),
     analytics: desktopTokenAnalyticsSummarySchema,
     fetchedAt: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("recovery.state"),
+    sessionId: nonEmptyId,
+    recovery: usageLimitRecoverySchema.nullable(),
+    fields: usageLimitRecoveryFieldsSchema,
+    reason: z.string().trim().min(1).max(300).optional(),
   }),
   z.strictObject({
     type: z.literal("error"),
