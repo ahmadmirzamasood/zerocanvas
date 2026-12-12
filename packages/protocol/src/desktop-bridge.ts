@@ -33,6 +33,26 @@ export const MCP_INJECTION_TRANSPORTS = ["http", "stdio"] as const;
 export const mcpInjectionTransportSchema = z.enum(MCP_INJECTION_TRANSPORTS);
 export type McpInjectionTransport = z.infer<typeof mcpInjectionTransportSchema>;
 
+/** Providers that share the common `AcpSessionRuntime` (DESKTOP_AGENTS.md §3.3). */
+export const ACP_PROVIDERS = [
+  "cursor",
+  "devin",
+  "antigravity",
+  "grok",
+  "droid",
+  "opencode",
+] as const;
+export const acpProviderSchema = z.enum(ACP_PROVIDERS);
+export type AcpProvider = z.infer<typeof acpProviderSchema>;
+
+export const MCP_CONNECTOR_TRANSPORTS = ["stdio", "http"] as const;
+export const mcpConnectorTransportSchema = z.enum(MCP_CONNECTOR_TRANSPORTS);
+export type McpConnectorTransport = z.infer<typeof mcpConnectorTransportSchema>;
+
+export const MCP_CONNECTOR_STATUSES = ["disconnected", "connecting", "connected", "error"] as const;
+export const mcpConnectorStatusSchema = z.enum(MCP_CONNECTOR_STATUSES);
+export type McpConnectorStatus = z.infer<typeof mcpConnectorStatusSchema>;
+
 const loopbackHttpUrlSchema = z
   .string()
   .url()
@@ -154,6 +174,100 @@ export const desktopMcpDisconnectRequestSchema = z.strictObject({
   projectId: projectIdSchema,
 });
 export type DesktopMcpDisconnectRequest = z.infer<typeof desktopMcpDisconnectRequestSchema>;
+
+/** Outbound connector name; refuses the reserved `zerocanvas` server name. */
+export const desktopMcpConnectorNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/, "Connector name may only contain letters, digits, '-' and '_'.")
+  .refine((name) => name.toLowerCase() !== ZEROCANVAS_MCP_SERVER_NAME, {
+    message: `Connector name "${ZEROCANVAS_MCP_SERVER_NAME}" is reserved for ZeroCanvas MCP.`,
+  });
+
+export const desktopMcpConnectorOAuthConfigSchema = z.strictObject({
+  authorizationUrl: httpOrHttpsUrlSchema,
+  tokenUrl: httpOrHttpsUrlSchema,
+  clientId: z.string().trim().min(1).max(256),
+  scopes: z.array(z.string().trim().min(1).max(128)).max(16).optional(),
+});
+export type DesktopMcpConnectorOAuthConfig = z.infer<typeof desktopMcpConnectorOAuthConfigSchema>;
+
+/** Desktop-only outbound MCP connector configuration (stdio or remote HTTP/OAuth). */
+export const desktopMcpConnectorConfigSchema = z.discriminatedUnion("transport", [
+  z.strictObject({
+    id: nonEmptyId,
+    name: desktopMcpConnectorNameSchema,
+    transport: z.literal("stdio"),
+    command: z.string().trim().min(1).max(512),
+    args: z.array(z.string().max(1024)).max(64).default([]),
+    cwd: z.string().trim().min(1).max(1024).optional(),
+    env: z.record(z.string().min(1).max(128), z.string().max(4096)).optional(),
+    startupTimeoutMs: z.number().int().min(200).max(60_000).optional(),
+    enabled: z.boolean().default(true),
+  }),
+  z.strictObject({
+    id: nonEmptyId,
+    name: desktopMcpConnectorNameSchema,
+    transport: z.literal("http"),
+    url: httpOrHttpsUrlSchema,
+    headers: z.record(z.string().min(1).max(128), z.string().max(4096)).optional(),
+    oauth: desktopMcpConnectorOAuthConfigSchema.optional(),
+    startupTimeoutMs: z.number().int().min(200).max(60_000).optional(),
+    enabled: z.boolean().default(true),
+  }),
+]);
+export type DesktopMcpConnectorConfig = z.infer<typeof desktopMcpConnectorConfigSchema>;
+
+/** Request payload to register or update a desktop-only outbound MCP connector. */
+export const desktopMcpConnectorUpsertRequestSchema = z.discriminatedUnion("transport", [
+  z.strictObject({
+    id: nonEmptyId.optional(),
+    name: desktopMcpConnectorNameSchema,
+    transport: z.literal("stdio"),
+    command: z.string().trim().min(1).max(512),
+    args: z.array(z.string().max(1024)).max(64).default([]),
+    cwd: z.string().trim().min(1).max(1024).optional(),
+    env: z.record(z.string().min(1).max(128), z.string().max(4096)).optional(),
+    startupTimeoutMs: z.number().int().min(200).max(60_000).optional(),
+    enabled: z.boolean().default(true),
+  }),
+  z.strictObject({
+    id: nonEmptyId.optional(),
+    name: desktopMcpConnectorNameSchema,
+    transport: z.literal("http"),
+    url: httpOrHttpsUrlSchema,
+    headers: z.record(z.string().min(1).max(128), z.string().max(4096)).optional(),
+    oauth: desktopMcpConnectorOAuthConfigSchema.optional(),
+    startupTimeoutMs: z.number().int().min(200).max(60_000).optional(),
+    enabled: z.boolean().default(true),
+  }),
+]);
+export type DesktopMcpConnectorUpsertRequest = z.infer<
+  typeof desktopMcpConnectorUpsertRequestSchema
+>;
+
+/** Sanitized status of a desktop-only outbound MCP connector (never exposes secrets or env). */
+export const desktopMcpConnectorStatusSchema = z.strictObject({
+  id: nonEmptyId,
+  name: desktopMcpConnectorNameSchema,
+  transport: mcpConnectorTransportSchema,
+  status: mcpConnectorStatusSchema,
+  enabled: z.boolean(),
+  toolCount: z.number().int().min(0).optional(),
+  pid: z.number().int().positive().optional(),
+  oauthConnected: z.boolean().optional(),
+  connectedAt: isoTimestamp.optional(),
+  error: z.string().trim().min(1).max(500).optional(),
+});
+export type DesktopMcpConnectorStatus = z.infer<typeof desktopMcpConnectorStatusSchema>;
+
+export const desktopMcpConnectorsSnapshotSchema = z.strictObject({
+  connectors: z.array(desktopMcpConnectorStatusSchema),
+  updatedAt: isoTimestamp,
+});
+export type DesktopMcpConnectorsSnapshot = z.infer<typeof desktopMcpConnectorsSnapshotSchema>;
 
 /** Explicit capability flags advertised by a local ProviderAdapter (DESKTOP_AGENTS.md §3.2). */
 export const providerAdapterCapabilitiesSchema = z.strictObject({
