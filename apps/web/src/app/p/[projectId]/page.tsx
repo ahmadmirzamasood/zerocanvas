@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProjectEditor } from "@/components/editor/project-editor";
 import { getServerContext } from "@/lib/server/context";
+import { mcpEnv } from "@/lib/server/mcp";
 import { previewOrigin } from "@/lib/server/preview";
 import { isProjectId, PLAN_READ_ONLY_MESSAGE } from "@/lib/server/projects";
 import { requireWorkspace } from "@/lib/server/session";
@@ -29,11 +30,14 @@ export default async function EditorPage({
   if (!project) notFound();
   const plan = planForWorkspace(workspace);
   const editable = await repos.projects.isEditable(project.id, limitFor(plan, "projects"));
+  const serverCtx = await getServerContext();
+  const mcp = mcpEnv(serverCtx.env as unknown as Record<string, unknown>);
   return (
     <ProjectEditor
       projectId={project.id}
       projectName={project.name}
-      previewOrigin={previewOrigin(await getServerContext())}
+      previewOrigin={previewOrigin(serverCtx)}
+      mcpUrl={mcp?.ZEROCANVAS_MCP_URL ?? null}
       codeAccess={codeAccess(plan)}
       readOnly={editable ? null : PLAN_READ_ONLY_MESSAGE}
       me={{ id: user.id, name: user.name }}

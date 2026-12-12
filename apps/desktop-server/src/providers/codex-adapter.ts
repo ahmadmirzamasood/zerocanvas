@@ -9,9 +9,11 @@ import type {
   ProviderAdapterCapabilities,
   ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
+import { formatCodexMcpArgs } from "../mcp/injection.ts";
 import {
   type ActiveTurnState,
   BaseCliProviderAdapter,
+  type CliSessionState,
   type CliTurnSpec,
 } from "./cli-adapter-base.ts";
 
@@ -30,7 +32,11 @@ export class CodexAdapter extends BaseCliProviderAdapter {
     return ["models", "--json"];
   }
 
-  protected buildTurnSpec(selection: AgentModelSelection, prompt: string): CliTurnSpec {
+  protected buildTurnSpec(
+    selection: AgentModelSelection,
+    prompt: string,
+    session?: CliSessionState,
+  ): CliTurnSpec {
     if (selection.provider !== "codex") {
       throw new Error(`Expected codex selection, received ${selection.provider}.`);
     }
@@ -43,8 +49,19 @@ export class CodexAdapter extends BaseCliProviderAdapter {
     if (selection.options?.fastMode) {
       args.push("-c", "fast_mode=true");
     }
+
+    let env: Record<string, string> | undefined;
+    if (session?.mcpInjection) {
+      const mcp = formatCodexMcpArgs(session.mcpInjection);
+      args.push(...mcp.args);
+      env = {
+        ...mcp.env,
+        ZEROCANVAS_PROJECT_ID: session.mcpInjection.projectId,
+      };
+    }
+
     args.push(prompt);
-    return { args };
+    return { args, ...(env ? { env } : {}) };
   }
 
   protected translateNativeEvent(

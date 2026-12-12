@@ -5,15 +5,20 @@
  * `ProviderRuntimeEvent`s, maps `api-effort` values to `--effort` flags, and prepends
  * `prompt-prefix` effort directives (`ultrathink` / `ultracode`) to the prompt.
  */
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type AgentModelSelection,
   CLAUDE_API_EFFORT_OPTIONS,
   type ProviderAdapterCapabilities,
   type ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
+import { formatClaudeMcpConfig } from "../mcp/injection.ts";
 import {
   type ActiveTurnState,
   BaseCliProviderAdapter,
+  type CliSessionState,
   type CliTurnSpec,
 } from "./cli-adapter-base.ts";
 
@@ -21,6 +26,7 @@ const API_EFFORT_SET = new Set<string>(CLAUDE_API_EFFORT_OPTIONS);
 
 export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
   readonly provider = "claudeAgent" as const;
+  private readonly mcpConfigPaths = new Map<string, string>();
   readonly capabilities: ProviderAdapterCapabilities = {
     supportsModelSwitch: true,
     supportsTurnSteer: false,
@@ -30,11 +36,33 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
     supportsUsagePolling: true,
   };
 
+  protected override onSessionStarted(session: CliSessionState): (() => void) | undefined {
+    if (!session.mcpInjection) return undefined;
+    const dir = join(tmpdir(), "zerocanvas-mcp-configs");
+    mkdirSync(dir, { recursive: true });
+    const filePath = join(dir, `claude-${session.summary.sessionId}.json`);
+    const config = formatClaudeMcpConfig(session.mcpInjection);
+    writeFileSync(filePath, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
+    this.mcpConfigPaths.set(session.summary.sessionId, filePath);
+    return () => {
+      this.mcpConfigPaths.delete(session.summary.sessionId);
+      try {
+        rmSync(filePath, { force: true });
+      } catch {
+        // Ignore if already removed.
+      }
+    };
+  }
+
   protected modelDiscoveryArgs(): string[] {
     return ["models", "--json"];
   }
 
-  protected buildTurnSpec(selection: AgentModelSelection, prompt: string): CliTurnSpec {
+  protected buildTurnSpec(
+    selection: AgentModelSelection,
+    prompt: string,
+    session?: CliSessionState,
+  ): CliTurnSpec {
     if (selection.provider !== "claudeAgent") {
       throw new Error(`Expected claudeAgent selection, received ${selection.provider}.`);
     }
@@ -48,6 +76,11 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
       selection.model,
     ];
 
+    const mcpConfigPath = session ? this.mcpConfigPaths.get(session.summary.sessionId) : undefined;
+    if (mcpConfigPath) {
+      args.push("--mcp-config", mcpConfigPath);
+    }
+
     const effort = selection.options?.effort;
     if (effort) {
       if (API_EFFORT_SET.has(effort)) {
@@ -59,7 +92,10 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
     }
 
     args.push("-p", finalPrompt);
-    return { args };
+    const env = session?.mcpInjection
+      ? { ZEROCANVAS_PROJECT_ID: session.mcpInjection.projectId }
+      : undefined;
+    return { args, ...(env ? { env } : {}) };
   }
 
   protected translateNativeEvent(

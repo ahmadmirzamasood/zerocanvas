@@ -13,12 +13,17 @@ import {
   modelCatalogEntrySchema,
 } from "./agent-models.ts";
 import { providerDetectionStatusSchema } from "./agent-usage.ts";
+import { ALLOWED_MCP_CLIENTS, MCP_SCOPES } from "./mcp.ts";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 export const DESKTOP_LOOPBACK_HOST = "127.0.0.1" as const;
 export const DESKTOP_WS_PROTOCOL = "zerocanvas-desktop.v1" as const;
 export const DESKTOP_MAX_WS_MESSAGE_BYTES = 1024 * 1024;
 export const DESKTOP_IPC_GET_RUNTIME_CONFIG = "zerocanvas:desktop:get-runtime-config" as const;
+export const ZEROCANVAS_MCP_SERVER_NAME = "zerocanvas" as const;
+export const MCP_INJECTION_TRANSPORTS = ["http", "stdio"] as const;
+export const mcpInjectionTransportSchema = z.enum(MCP_INJECTION_TRANSPORTS);
+export type McpInjectionTransport = z.infer<typeof mcpInjectionTransportSchema>;
 
 const loopbackHttpUrlSchema = z
   .string()
@@ -84,6 +89,63 @@ export type DesktopHealthResponse = z.infer<typeof desktopHealthResponseSchema>;
 
 const isoTimestamp = z.iso.datetime({ offset: true });
 const nonEmptyId = z.string().trim().min(1).max(128);
+const projectIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/);
+const httpOrHttpsUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return url.protocol === "http:" || url.protocol === "https:";
+    },
+    { message: "URL must use http:// or https://" },
+  );
+
+/** Project-scoped ZeroCanvas MCP OAuth status exposed by `apps/desktop-server` (never tokens). */
+export const desktopMcpStatusSchema = z.strictObject({
+  connected: z.boolean(),
+  projectId: projectIdSchema,
+  mcpUrl: httpOrHttpsUrlSchema.optional(),
+  clientName: z.enum(ALLOWED_MCP_CLIENTS).optional(),
+  scopes: z.array(z.enum(MCP_SCOPES)).max(2),
+  expiresAt: isoTimestamp.optional(),
+});
+export type DesktopMcpStatus = z.infer<typeof desktopMcpStatusSchema>;
+
+/** Request to start or verify a project-scoped ZeroCanvas MCP OAuth 2.1 connection. */
+export const desktopMcpConnectRequestSchema = z.strictObject({
+  projectId: projectIdSchema,
+  mcpUrl: httpOrHttpsUrlSchema,
+  provider: agentProviderSchema.optional(),
+  clientName: z.enum(ALLOWED_MCP_CLIENTS).optional(),
+});
+export type DesktopMcpConnectRequest = z.infer<typeof desktopMcpConnectRequestSchema>;
+
+/** Response from `POST /mcp/oauth/start` on `apps/desktop-server`. */
+export const desktopMcpConnectResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("connected"),
+    mcpStatus: desktopMcpStatusSchema,
+  }),
+  z.strictObject({
+    status: z.literal("needs_consent"),
+    authUrl: httpOrHttpsUrlSchema,
+    state: z.string().min(16).max(256),
+    mcpStatus: desktopMcpStatusSchema,
+  }),
+]);
+export type DesktopMcpConnectResponse = z.infer<typeof desktopMcpConnectResponseSchema>;
+
+/** Request to clear a cached project-scoped ZeroCanvas MCP OAuth grant on desktop. */
+export const desktopMcpDisconnectRequestSchema = z.strictObject({
+  projectId: projectIdSchema,
+});
+export type DesktopMcpDisconnectRequest = z.infer<typeof desktopMcpDisconnectRequestSchema>;
 
 /** Explicit capability flags advertised by a local ProviderAdapter (DESKTOP_AGENTS.md §3.2). */
 export const providerAdapterCapabilitiesSchema = z.strictObject({
@@ -114,6 +176,9 @@ export const providerSessionSummarySchema = z.strictObject({
   model: z.string().trim().min(1).max(128),
   status: providerSessionStatusSchema,
   activeTurnId: nonEmptyId.optional(),
+  projectId: projectIdSchema.optional(),
+  mcpInjected: z.boolean().optional(),
+  mcpTransport: mcpInjectionTransportSchema.optional(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -227,6 +292,10 @@ export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
     cwd: z.string().trim().min(1).max(1024),
     selection: agentModelSelectionSchema,
     binaryPath: z.string().trim().min(1).max(512).optional(),
+    /** When set, `apps/desktop-server` auto-injects the project-scoped `zerocanvas` MCP server. */
+    projectId: projectIdSchema.optional(),
+    /** Transport used when injecting `zerocanvas` MCP (`http` bearer or local `stdio` proxy). */
+    mcpTransport: mcpInjectionTransportSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("session.send_turn"),
@@ -275,6 +344,10 @@ export const desktopWsServerMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("provider.event"),
     event: providerRuntimeEventSchema,
+  }),
+  z.strictObject({
+    type: z.literal("mcp.status"),
+    status: desktopMcpStatusSchema,
   }),
   z.strictObject({
     type: z.literal("error"),

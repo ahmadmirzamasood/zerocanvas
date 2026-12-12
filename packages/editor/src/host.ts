@@ -11,6 +11,7 @@ import type {
   CommentMember,
   CommentThreadView,
   CommentView,
+  DesktopMcpStatus,
   GitHubPublishInput,
   GitHubPublishStatus,
   HistoryLimits,
@@ -175,6 +176,12 @@ export type DesktopAgentHost = {
   usageLimitRecovery?: UsageLimitRecovery | null;
   onCancelRecovery?: (recoveryId: string) => void;
   running?: boolean;
+  /** Project-scoped ZeroCanvas MCP connection status on Desktop (P11-5). */
+  mcpStatus?: DesktopMcpStatus | null;
+  onConnectMcp?: () => void | Promise<void>;
+  mcpError?: string | null;
+  /** Latest streamed assistant output for the active thread. */
+  outputText?: string;
   onSendPrompt: (prompt: string) => void | Promise<void>;
   onStopTurn?: () => void;
   onRefreshProviders?: () => void;

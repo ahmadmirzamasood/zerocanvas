@@ -13,6 +13,8 @@ import {
   DESKTOP_WS_PROTOCOL,
   type DesktopHealthResponse,
   type DesktopWsServerMessage,
+  desktopMcpConnectRequestSchema,
+  desktopMcpDisconnectRequestSchema,
   desktopWsClientMessageSchema,
 } from "@zerocanvas/protocol";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
@@ -23,7 +25,10 @@ import {
   verifyHttpRequest,
   verifyWsUpgrade,
 } from "./auth.ts";
+import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
+import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
+import type { McpServerInjection } from "./providers/types.ts";
 
 export type DesktopServerOptions = {
   token: string;
@@ -34,6 +39,14 @@ export type DesktopServerOptions = {
   requireOrigin?: boolean;
   /** Optional provider registry (created with defaults when omitted). */
   registry?: ProviderRegistry;
+  /** Optional ZeroCanvas MCP OAuth manager (created with defaults when omitted). */
+  mcpManager?: ZeroCanvasMcpManager;
+  /**
+   * How injected `zerocanvas` MCP entries reach `workers/mcp`:
+   * - `"direct"` (default): points directly at `<mcpUrl>/mcp` with the short-lived OAuth bearer token.
+   * - `"proxy"`: routes through `http://127.0.0.1:<port>/mcp/proxy/<projectId>` with auto-refresh.
+   */
+  mcpInjectionMode?: "direct" | "proxy";
   /** Run startup binary/auth auto-detection when the server starts. */
   autoDetectOnStart?: boolean;
 };
@@ -44,6 +57,7 @@ export type DesktopServerHandle = {
   httpUrl: string;
   wsUrl: string;
   registry: ProviderRegistry;
+  mcpManager: ZeroCanvasMcpManager;
   close: () => Promise<void>;
 };
 
@@ -93,12 +107,42 @@ function rawDataToText(data: RawData): string {
   return Buffer.from(data).toString("utf8");
 }
 
-function pathnameOf(req: IncomingMessage): string {
-  try {
-    return new URL(req.url ?? "/", `http://${DESKTOP_LOOPBACK_HOST}`).pathname;
-  } catch {
-    return "/";
+function sendHtml(res: ServerResponse, status: number, title: string, message: string): void {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const body = `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><body style="font:16px system-ui;max-width:32rem;margin:4rem auto"><h1>${esc(title)}</h1><p>${esc(message)}</p></body>`;
+  res.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+  });
+  res.end(body);
+}
+
+async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new Error("Request body too large.");
+    }
+    chunks.push(buf);
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function parseUrl(req: IncomingMessage): URL {
+  try {
+    return new URL(req.url ?? "/", `http://${DESKTOP_LOOPBACK_HOST}`);
+  } catch {
+    return new URL("/", `http://${DESKTOP_LOOPBACK_HOST}`);
+  }
+}
+
+function pathnameOf(req: IncomingMessage): string {
+  return parseUrl(req).pathname;
 }
 
 export async function createDesktopServer(
@@ -119,6 +163,9 @@ export async function createDesktopServer(
   };
   const startedAt = new Date().toISOString();
   const registry = options.registry ?? new ProviderRegistry();
+  const mcpManager = options.mcpManager ?? new ZeroCanvasMcpManager();
+  const mcpInjectionMode = options.mcpInjectionMode ?? "direct";
+  let boundHttpUrl = "";
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -135,6 +182,9 @@ export async function createDesktopServer(
 
   const unsubscribeRegistry = registry.subscribe((event) => {
     broadcastWs({ type: "provider.event", event });
+  });
+  const unsubscribeMcp = mcpManager.subscribe((status) => {
+    broadcastWs({ type: "mcp.status", status });
   });
 
   wss.on("connection", (ws) => {
@@ -196,10 +246,40 @@ export async function createDesktopServer(
               });
               return;
             }
+
+            let mcpInjection: McpServerInjection | undefined;
+            if (msg.projectId) {
+              const active = await mcpManager.getValidAccessToken(msg.projectId);
+              if (!active) {
+                sendWs(ws, {
+                  type: "error",
+                  id: msg.id,
+                  code: "MCP_NOT_CONNECTED",
+                  message:
+                    "Connect ZeroCanvas MCP for this project before starting a local agent session.",
+                });
+                return;
+              }
+              const transport = msg.mcpTransport ?? "http";
+              const useProxy = mcpInjectionMode === "proxy";
+              const targetUrl = useProxy
+                ? `${boundHttpUrl}/mcp/proxy/${encodeURIComponent(msg.projectId)}`
+                : `${active.mcpUrl}/mcp`;
+              const bearerToken = useProxy ? options.token : active.accessToken;
+              mcpInjection = buildZeroCanvasMcpInjection({
+                transport,
+                projectId: msg.projectId,
+                targetUrl,
+                bearerToken,
+              });
+            }
+
             const summary = await adapter.startSession({
               cwd: msg.cwd,
               selection: msg.selection,
               binaryPath: msg.binaryPath,
+              projectId: msg.projectId,
+              mcpInjection,
             });
             sendWs(ws, { type: "session.ack", id: msg.id, sessionId: summary.sessionId });
             return;
@@ -273,6 +353,32 @@ export async function createDesktopServer(
   });
 
   const server = createServer((req, res) => {
+    const reqUrl = parseUrl(req);
+    const pathname = reqUrl.pathname;
+
+    // Browser OAuth 2.1 callback does not carry desktop bearer headers; validated by single-use state.
+    if (req.method === "GET" && pathname === "/mcp/oauth/callback") {
+      void mcpManager
+        .handleCallback({
+          code: reqUrl.searchParams.get("code"),
+          state: reqUrl.searchParams.get("state"),
+          error: reqUrl.searchParams.get("error"),
+          errorDescription: reqUrl.searchParams.get("error_description"),
+        })
+        .then((result) => {
+          sendHtml(res, result.status, result.title, result.message);
+        })
+        .catch(() => {
+          sendHtml(
+            res,
+            502,
+            "Connection failed",
+            "Could not complete ZeroCanvas MCP authorization.",
+          );
+        });
+      return;
+    }
+
     if (req.method === "OPTIONS") {
       const preflight = verifyCorsPreflight(req, allowedOrigins);
       if (!preflight.ok) {
@@ -301,7 +407,6 @@ export async function createDesktopServer(
       return;
     }
 
-    const pathname = pathnameOf(req);
     if (req.method === "GET" && pathname === "/health") {
       const payload: DesktopHealthResponse = {
         ok: true,
@@ -341,6 +446,161 @@ export async function createDesktopServer(
       return;
     }
 
+    if (req.method === "GET" && pathname === "/mcp/status") {
+      const projectId = reqUrl.searchParams.get("projectId")?.trim() ?? "";
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+        sendJson(
+          res,
+          400,
+          { error: { code: "INVALID_INPUT", message: "Valid projectId query param is required." } },
+          auth.origin,
+        );
+        return;
+      }
+      sendJson(res, 200, mcpManager.getStatus(projectId), auth.origin);
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/mcp/oauth/start") {
+      void (async () => {
+        try {
+          const raw = await readBody(req, 32 * 1024);
+          const parsed = desktopMcpConnectRequestSchema.safeParse(JSON.parse(raw));
+          if (!parsed.success) {
+            sendJson(
+              res,
+              400,
+              { error: { code: "INVALID_INPUT", message: "Invalid MCP connect request." } },
+              auth.origin,
+            );
+            return;
+          }
+          const result = await mcpManager.startConnect({
+            ...parsed.data,
+            redirectUri: `${boundHttpUrl}/mcp/oauth/callback`,
+          });
+          sendJson(res, 200, result, auth.origin);
+        } catch (err) {
+          sendJson(
+            res,
+            502,
+            {
+              error: {
+                code: "MCP_OAUTH_FAILED",
+                message: err instanceof Error ? err.message.slice(0, 300) : "MCP OAuth failed.",
+              },
+            },
+            auth.origin,
+          );
+        }
+      })();
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/mcp/disconnect") {
+      void (async () => {
+        try {
+          const raw = await readBody(req, 16 * 1024);
+          const parsed = desktopMcpDisconnectRequestSchema.safeParse(JSON.parse(raw));
+          if (!parsed.success) {
+            sendJson(
+              res,
+              400,
+              { error: { code: "INVALID_INPUT", message: "Invalid MCP disconnect request." } },
+              auth.origin,
+            );
+            return;
+          }
+          const status = mcpManager.disconnect(parsed.data.projectId);
+          sendJson(res, 200, status, auth.origin);
+        } catch {
+          sendJson(
+            res,
+            400,
+            { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+            auth.origin,
+          );
+        }
+      })();
+      return;
+    }
+
+    if (req.method === "POST" && pathname.startsWith("/mcp/proxy/")) {
+      const projectId = decodeURIComponent(pathname.slice("/mcp/proxy/".length));
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+        sendJson(
+          res,
+          400,
+          { error: { code: "INVALID_INPUT", message: "Invalid projectId in MCP proxy route." } },
+          auth.origin,
+        );
+        return;
+      }
+      void (async () => {
+        try {
+          const active = await mcpManager.getValidAccessToken(projectId);
+          if (!active) {
+            sendJson(
+              res,
+              401,
+              {
+                error: {
+                  code: "MCP_NOT_CONNECTED",
+                  message: "ZeroCanvas MCP is not connected for this project.",
+                },
+              },
+              auth.origin,
+            );
+            return;
+          }
+          const body = await readBody(req, DESKTOP_MAX_WS_MESSAGE_BYTES);
+          const forwardHeaders: Record<string, string> = {
+            authorization: `Bearer ${active.accessToken}`,
+            "content-type": "application/json",
+            accept:
+              typeof req.headers.accept === "string"
+                ? req.headers.accept
+                : "application/json, text/event-stream",
+          };
+          const mcpSessionHeader = req.headers["mcp-session-id"];
+          if (typeof mcpSessionHeader === "string" && mcpSessionHeader.length > 0) {
+            forwardHeaders["mcp-session-id"] = mcpSessionHeader;
+          }
+
+          const upstream = await mcpManager.fetchImpl(`${active.mcpUrl}/mcp`, {
+            method: "POST",
+            headers: forwardHeaders,
+            body,
+          });
+          const resHeaders: Record<string, string> = {
+            "content-type": upstream.headers.get("content-type") ?? "application/json",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          };
+          const upstreamSession = upstream.headers.get("mcp-session-id");
+          if (upstreamSession) {
+            resHeaders["mcp-session-id"] = upstreamSession;
+          }
+          const resBody = Buffer.from(await upstream.arrayBuffer());
+          res.writeHead(upstream.status, resHeaders);
+          res.end(resBody);
+        } catch (err) {
+          sendJson(
+            res,
+            502,
+            {
+              error: {
+                code: "MCP_PROXY_ERROR",
+                message: err instanceof Error ? err.message.slice(0, 300) : "MCP proxy failed.",
+              },
+            },
+            auth.origin,
+          );
+        }
+      })();
+      return;
+    }
+
     sendJson(res, 404, { error: { code: "NOT_FOUND", message: "Route not found." } }, auth.origin);
   });
 
@@ -377,12 +637,14 @@ export async function createDesktopServer(
 
   const httpUrl = `http://${DESKTOP_LOOPBACK_HOST}:${addr.port}`;
   const wsUrl = `ws://${DESKTOP_LOOPBACK_HOST}:${addr.port}/ws`;
+  boundHttpUrl = httpUrl;
 
   let closed = false;
   const close = async () => {
     if (closed) return;
     closed = true;
     unsubscribeRegistry();
+    unsubscribeMcp();
     await registry.stopAll();
     for (const client of wss.clients) {
       client.terminate();
@@ -406,6 +668,7 @@ export async function createDesktopServer(
     httpUrl,
     wsUrl,
     registry,
+    mcpManager,
     close,
   };
 }
