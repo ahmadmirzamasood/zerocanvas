@@ -5,6 +5,8 @@
 import type { Asset, IconSvg, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import type {
+  AgentModelSelection,
+  AgentProvider,
   CommentAnchor,
   CommentMember,
   CommentThreadView,
@@ -12,9 +14,13 @@ import type {
   GitHubPublishInput,
   GitHubPublishStatus,
   HistoryLimits,
+  ModelCatalogEntry,
+  ProviderDetectionStatus,
+  ProviderUsageSnapshot,
   RevisionView,
   TempLinkInput,
   TempLinkStatus,
+  UsageLimitRecovery,
   VercelPublishInput,
   VercelPublishStatus,
 } from "@zerocanvas/protocol";
@@ -148,6 +154,30 @@ export type EditorHost = {
   history?: HistoryHost;
   /** Absent where publishing isn't available (tests, previews). */
   publish?: PublishHost;
+  /**
+   * Injected only by the ZeroCanvas Desktop bridge (P11, `docs/engineering/DESKTOP_AGENTS.md`).
+   * Absent in hosted web mode so the in-editor composer stays hidden.
+   */
+  desktopAgent?: DesktopAgentHost;
+};
+
+/** Desktop local-agent orchestration bridge (P11-2). */
+export type DesktopAgentHost = {
+  providers: readonly ProviderDetectionStatus[];
+  /** Runtime-discovered models merged over the static fallback catalog. */
+  catalog?: Readonly<Partial<Record<AgentProvider, readonly ModelCatalogEntry[]>>>;
+  selection: AgentModelSelection;
+  onSelectionChange: (next: AgentModelSelection) => void;
+  /** Starred models keyed as `<provider>:<slug>`. */
+  favorites?: readonly string[];
+  onToggleFavorite?: (modelKey: string) => void;
+  usageSnapshots?: readonly ProviderUsageSnapshot[];
+  usageLimitRecovery?: UsageLimitRecovery | null;
+  onCancelRecovery?: (recoveryId: string) => void;
+  running?: boolean;
+  onSendPrompt: (prompt: string) => void | Promise<void>;
+  onStopTurn?: () => void;
+  onRefreshProviders?: () => void;
 };
 
 /** Publishing (P9-2): runs only from a click in the Publish dialog. */
