@@ -8,6 +8,9 @@ import { agentProviderSchema } from "./agent-models.ts";
 const nonEmpty = z.string().trim().min(1).max(256);
 const isoDateTime = z.iso.datetime({ offset: true });
 
+export const providerInstanceIdSchema = nonEmpty;
+export type ProviderInstanceId = z.infer<typeof providerInstanceIdSchema>;
+
 export const providerDetectionStatusSchema = z.strictObject({
   provider: agentProviderSchema,
   installed: z.boolean(),
@@ -85,3 +88,63 @@ export const usageLimitRecoveryFieldsSchema = z.strictObject({
   usageLimitRecoveryLastResetAt: isoDateTime.nullable().optional(),
 });
 export type UsageLimitRecoveryFields = z.infer<typeof usageLimitRecoveryFieldsSchema>;
+
+/** Token usage reported for a single provider turn or transcript entry (P11-6). */
+export const turnTokenUsageSchema = z.strictObject({
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  cacheReadTokens: z.number().int().min(0).optional(),
+  cacheWriteTokens: z.number().int().min(0).optional(),
+  estimatedCostUsd: z.number().min(0).optional(),
+});
+export type TurnTokenUsage = z.infer<typeof turnTokenUsageSchema>;
+
+const tokenCountersShape = {
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  cacheReadTokens: z.number().int().min(0),
+  cacheWriteTokens: z.number().int().min(0),
+  totalTokens: z.number().int().min(0),
+  estimatedCostUsd: z.number().min(0),
+  turnCount: z.number().int().min(0),
+} as const;
+
+export const tokenUsageTotalsSchema = z.strictObject(tokenCountersShape);
+export type TokenUsageTotals = z.infer<typeof tokenUsageTotalsSchema>;
+
+export const providerTokenAnalyticsSchema = z.strictObject({
+  provider: agentProviderSchema,
+  ...tokenCountersShape,
+});
+export type ProviderTokenAnalytics = z.infer<typeof providerTokenAnalyticsSchema>;
+
+export const modelTokenAnalyticsSchema = z.strictObject({
+  provider: agentProviderSchema,
+  model: z.string().trim().min(1).max(128),
+  instanceId: providerInstanceIdSchema.optional(),
+  ...tokenCountersShape,
+  lastUsedAt: isoDateTime.optional(),
+});
+export type ModelTokenAnalytics = z.infer<typeof modelTokenAnalyticsSchema>;
+
+export const desktopTokenAnalyticsSummarySchema = z.strictObject({
+  totals: tokenUsageTotalsSchema,
+  byProvider: z.array(providerTokenAnalyticsSchema),
+  byModel: z.array(modelTokenAnalyticsSchema),
+  updatedAt: isoDateTime,
+});
+export type DesktopTokenAnalyticsSummary = z.infer<typeof desktopTokenAnalyticsSummarySchema>;
+
+export const desktopUsageResponseSchema = z.strictObject({
+  snapshots: z.array(providerUsageSnapshotSchema),
+  analytics: desktopTokenAnalyticsSummarySchema,
+  fetchedAt: isoDateTime,
+});
+export type DesktopUsageResponse = z.infer<typeof desktopUsageResponseSchema>;
+
+export const desktopUsageRefreshRequestSchema = z.strictObject({
+  provider: agentProviderSchema.optional(),
+  instanceId: providerInstanceIdSchema.optional(),
+  force: z.boolean().optional(),
+});
+export type DesktopUsageRefreshRequest = z.infer<typeof desktopUsageRefreshRequestSchema>;

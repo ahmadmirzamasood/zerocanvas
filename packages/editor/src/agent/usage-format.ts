@@ -65,9 +65,18 @@ export function buildUsageCapsules(
   snapshots: readonly ProviderUsageSnapshot[],
   nowMs: number,
 ): UsageCapsuleItem[] {
+  const counts = new Map<AgentProvider, number>();
+  for (const snapshot of snapshots) {
+    if (snapshot.status === "unavailable") continue;
+    counts.set(snapshot.provider, (counts.get(snapshot.provider) ?? 0) + 1);
+  }
+
   const items: UsageCapsuleItem[] = [];
   for (const snapshot of snapshots) {
-    const providerLabel = PROVIDER_DISPLAY_NAMES[snapshot.provider];
+    const baseLabel = PROVIDER_DISPLAY_NAMES[snapshot.provider];
+    const multiAccount = (counts.get(snapshot.provider) ?? 0) > 1;
+    const providerLabel =
+      multiAccount && snapshot.instanceId ? `${baseLabel} (${snapshot.instanceId})` : baseLabel;
     const instanceSuffix = snapshot.instanceId ? `:${snapshot.instanceId}` : "";
     if (snapshot.status === "ok") {
       for (const win of snapshot.windows) {

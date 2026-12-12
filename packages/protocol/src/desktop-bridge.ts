@@ -12,7 +12,13 @@ import {
   agentProviderSchema,
   modelCatalogEntrySchema,
 } from "./agent-models.ts";
-import { providerDetectionStatusSchema } from "./agent-usage.ts";
+import {
+  desktopTokenAnalyticsSummarySchema,
+  providerDetectionStatusSchema,
+  providerInstanceIdSchema,
+  providerUsageSnapshotSchema,
+  turnTokenUsageSchema,
+} from "./agent-usage.ts";
 import { ALLOWED_MCP_CLIENTS, MCP_SCOPES } from "./mcp.ts";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
@@ -241,6 +247,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     sessionId: nonEmptyId,
     turnId: nonEmptyId,
     outputText: z.string(),
+    usage: turnTokenUsageSchema.optional(),
     timestamp: isoTimestamp,
   }),
   z.strictObject({
@@ -285,6 +292,13 @@ export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("providers.refresh"),
     id: nonEmptyId,
+  }),
+  z.strictObject({
+    type: z.literal("usage.refresh"),
+    id: nonEmptyId,
+    provider: agentProviderSchema.optional(),
+    instanceId: providerInstanceIdSchema.optional(),
+    force: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal("session.start"),
@@ -348,6 +362,13 @@ export const desktopWsServerMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("mcp.status"),
     status: desktopMcpStatusSchema,
+  }),
+  z.strictObject({
+    type: z.literal("usage.snapshot"),
+    id: nonEmptyId.optional(),
+    snapshots: z.array(providerUsageSnapshotSchema),
+    analytics: desktopTokenAnalyticsSummarySchema,
+    fetchedAt: isoTimestamp,
   }),
   z.strictObject({
     type: z.literal("error"),

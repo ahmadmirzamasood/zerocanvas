@@ -1,5 +1,6 @@
 import type { UsageMeter, UsageStatus } from "@zerocanvas/protocol";
 import Link from "next/link";
+import { DesktopUsageSection } from "./desktop-usage-section";
 
 // UTC: counters reset at midnight UTC, and server and browser must render the same text.
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
@@ -70,6 +71,8 @@ export function UsagePanel({ initial: status }: { initial: UsageStatus }) {
           <Meter key={m.id} m={m} resetsAt={status.resetsAt} />
         ))}
       </ul>
+
+      <DesktopUsageSection />
 
       <p className="text-sm text-muted-foreground">
         ZeroCanvas doesn't run a model of its own. Your agent (Claude Code, Grok Build and Codex)

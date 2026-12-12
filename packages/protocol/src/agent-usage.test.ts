@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  desktopTokenAnalyticsSummarySchema,
+  desktopUsageRefreshRequestSchema,
+  desktopUsageResponseSchema,
   providerDetectionStatusSchema,
   providerUsageSnapshotSchema,
   usageLimitRecoveryFieldsSchema,
@@ -104,6 +107,85 @@ describe("agent-usage schemas", () => {
       usageLimitRecoverySchema.safeParse({
         ...recovery,
         resetAt: "not-a-date",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates desktop token analytics and usage responses", () => {
+    const analytics = desktopTokenAnalyticsSummarySchema.parse({
+      totals: {
+        inputTokens: 12_000,
+        outputTokens: 3_500,
+        cacheReadTokens: 4_000,
+        cacheWriteTokens: 500,
+        totalTokens: 20_000,
+        estimatedCostUsd: 0.145,
+        turnCount: 4,
+      },
+      byProvider: [
+        {
+          provider: "claudeAgent",
+          inputTokens: 12_000,
+          outputTokens: 3_500,
+          cacheReadTokens: 4_000,
+          cacheWriteTokens: 500,
+          totalTokens: 20_000,
+          estimatedCostUsd: 0.145,
+          turnCount: 4,
+        },
+      ],
+      byModel: [
+        {
+          provider: "claudeAgent",
+          model: "claude-sonnet-5",
+          instanceId: "work",
+          inputTokens: 12_000,
+          outputTokens: 3_500,
+          cacheReadTokens: 4_000,
+          cacheWriteTokens: 500,
+          totalTokens: 20_000,
+          estimatedCostUsd: 0.145,
+          turnCount: 4,
+          lastUsedAt: "2026-12-12T10:05:00.000Z",
+        },
+      ],
+      updatedAt: "2026-12-12T10:05:00.000Z",
+    });
+
+    const response = desktopUsageResponseSchema.parse({
+      snapshots: [
+        {
+          provider: "claudeAgent",
+          instanceId: "work",
+          status: "ok",
+          fetchedAt: "2026-12-12T10:05:00.000Z",
+          windows: [
+            {
+              id: "5h",
+              label: "5-hour window",
+              usedPercent: 32,
+              resetAt: "2026-12-12T15:00:00.000Z",
+            },
+          ],
+        },
+      ],
+      analytics,
+      fetchedAt: "2026-12-12T10:05:00.000Z",
+    });
+    expect(response.analytics.byModel[0]?.instanceId).toBe("work");
+
+    const refresh = desktopUsageRefreshRequestSchema.parse({
+      provider: "codex",
+      instanceId: "personal",
+      force: true,
+    });
+    expect(refresh.force).toBe(true);
+
+    // Rejects negative token counts
+    expect(
+      desktopTokenAnalyticsSummarySchema.safeParse({
+        ...analytics,
+        totals: { ...analytics.totals, inputTokens: -1 },
       }).success,
     ).toBe(false);
   });
