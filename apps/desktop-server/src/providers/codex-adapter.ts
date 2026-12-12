@@ -10,6 +10,7 @@ import type {
   ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
 import { formatCodexMcpArgs } from "../mcp/injection.ts";
+import { extractTurnTokenUsage } from "../usage/transcript-analytics.ts";
 import {
   type ActiveTurnState,
   BaseCliProviderAdapter,
@@ -159,12 +160,14 @@ export class CodexAdapter extends BaseCliProviderAdapter {
           : typeof payload.text === "string"
             ? payload.text
             : turn.outputParts.join("");
+      const usage = extractTurnTokenUsage(payload);
       return [
         {
           type: "turn.completed",
           sessionId,
           turnId: turn.turnId,
           outputText,
+          ...(usage ? { usage } : {}),
           timestamp,
         },
       ];

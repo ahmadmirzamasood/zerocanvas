@@ -16,9 +16,11 @@ import {
   desktopMcpConnectResponseSchema,
   desktopMcpStatusSchema,
   desktopProvidersSnapshotSchema,
+  desktopUsageResponseSchema,
   desktopWsServerMessageSchema,
   type ModelCatalogEntry,
   type ProviderDetectionStatus,
+  type ProviderUsageSnapshot,
 } from "@zerocanvas/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -46,6 +48,7 @@ export function useDesktopAgentHost(
   >({});
   const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [usageSnapshots, setUsageSnapshots] = useState<readonly ProviderUsageSnapshot[]>([]);
   const [mcpStatus, setMcpStatus] = useState<DesktopMcpStatus | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -111,6 +114,16 @@ export function useDesktopAgentHost(
       })
       .catch(() => {});
 
+    void fetch(`${bridge.httpUrl}/usage`, { headers: authHeaders })
+      .then(async (res) => {
+        if (!res.ok || stopped) return;
+        const parsed = desktopUsageResponseSchema.safeParse(await res.json());
+        if (parsed.success && !stopped) {
+          setUsageSnapshots(parsed.data.snapshots);
+        }
+      })
+      .catch(() => {});
+
     const ws = new WebSocket(bridge.wsUrl, [DESKTOP_WS_PROTOCOL, bridge.token]);
     wsRef.current = ws;
 
@@ -136,6 +149,11 @@ export function useDesktopAgentHost(
       if (msg.type === "mcp.status" && msg.status.projectId === projectId) {
         setMcpStatus(msg.status);
         if (msg.status.connected) setMcpError(null);
+        return;
+      }
+
+      if (msg.type === "usage.snapshot") {
+        setUsageSnapshots(msg.snapshots);
         return;
       }
 
@@ -287,6 +305,7 @@ export function useDesktopAgentHost(
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: "providers.refresh", id: nextId("refresh") }));
+    ws.send(JSON.stringify({ type: "usage.refresh", id: nextId("usage"), force: true }));
   }, [nextId]);
 
   const onToggleFavorite = useCallback((modelKey: string) => {
@@ -304,6 +323,7 @@ export function useDesktopAgentHost(
       onSelectionChange: setSelection,
       favorites,
       onToggleFavorite,
+      usageSnapshots,
       running,
       mcpStatus,
       onConnectMcp,
@@ -320,6 +340,7 @@ export function useDesktopAgentHost(
     selection,
     favorites,
     onToggleFavorite,
+    usageSnapshots,
     running,
     mcpStatus,
     onConnectMcp,

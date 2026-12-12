@@ -15,6 +15,7 @@ import {
   type ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
 import { formatClaudeMcpConfig } from "../mcp/injection.ts";
+import { extractTurnTokenUsage } from "../usage/transcript-analytics.ts";
 import {
   type ActiveTurnState,
   BaseCliProviderAdapter,
@@ -209,12 +210,14 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
 
       const outputText =
         typeof payload.result === "string" ? payload.result : turn.outputParts.join("");
+      const usage = extractTurnTokenUsage(payload);
       return [
         {
           type: "turn.completed",
           sessionId,
           turnId: turn.turnId,
           outputText,
+          ...(usage ? { usage } : {}),
           timestamp,
         },
       ];

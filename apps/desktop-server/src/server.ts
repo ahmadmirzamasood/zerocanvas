@@ -7,15 +7,19 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import {
+  agentProviderSchema,
   DESKTOP_BRIDGE_VERSION,
   DESKTOP_LOOPBACK_HOST,
   DESKTOP_MAX_WS_MESSAGE_BYTES,
   DESKTOP_WS_PROTOCOL,
   type DesktopHealthResponse,
+  type DesktopUsageResponse,
   type DesktopWsServerMessage,
   desktopMcpConnectRequestSchema,
   desktopMcpDisconnectRequestSchema,
+  desktopUsageRefreshRequestSchema,
   desktopWsClientMessageSchema,
+  providerInstanceIdSchema,
 } from "@zerocanvas/protocol";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import {
@@ -29,6 +33,8 @@ import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
 import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import type { McpServerInjection } from "./providers/types.ts";
+import { ProviderUsageRegistry } from "./usage/registry.ts";
+import { TokenAnalyticsTracker } from "./usage/transcript-analytics.ts";
 
 export type DesktopServerOptions = {
   token: string;
@@ -41,6 +47,10 @@ export type DesktopServerOptions = {
   registry?: ProviderRegistry;
   /** Optional ZeroCanvas MCP OAuth manager (created with defaults when omitted). */
   mcpManager?: ZeroCanvasMcpManager;
+  /** Optional live provider usage fetcher registry (created with defaults when omitted). */
+  usageRegistry?: ProviderUsageRegistry;
+  /** Optional local transcript & turn token analytics tracker. */
+  tokenAnalytics?: TokenAnalyticsTracker;
   /**
    * How injected `zerocanvas` MCP entries reach `workers/mcp`:
    * - `"direct"` (default): points directly at `<mcpUrl>/mcp` with the short-lived OAuth bearer token.
@@ -58,6 +68,8 @@ export type DesktopServerHandle = {
   wsUrl: string;
   registry: ProviderRegistry;
   mcpManager: ZeroCanvasMcpManager;
+  usageRegistry: ProviderUsageRegistry;
+  tokenAnalytics: TokenAnalyticsTracker;
   close: () => Promise<void>;
 };
 
@@ -164,8 +176,28 @@ export async function createDesktopServer(
   const startedAt = new Date().toISOString();
   const registry = options.registry ?? new ProviderRegistry();
   const mcpManager = options.mcpManager ?? new ZeroCanvasMcpManager();
+  const usageRegistry = options.usageRegistry ?? new ProviderUsageRegistry();
+  const tokenAnalytics = options.tokenAnalytics ?? new TokenAnalyticsTracker();
   const mcpInjectionMode = options.mcpInjectionMode ?? "direct";
   let boundHttpUrl = "";
+
+  const buildUsageResponse = async (opts?: {
+    provider?: ReturnType<typeof agentProviderSchema.parse>;
+    instanceId?: string;
+    force?: boolean;
+  }): Promise<DesktopUsageResponse> => {
+    const snapshots = await usageRegistry.fetchAll({
+      provider: opts?.provider,
+      instanceId: opts?.instanceId,
+      force: opts?.force,
+    });
+    const analytics = opts?.force ? tokenAnalytics.refresh() : tokenAnalytics.getSummary();
+    return {
+      snapshots,
+      analytics,
+      fetchedAt: new Date().toISOString(),
+    };
+  };
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -182,6 +214,30 @@ export async function createDesktopServer(
 
   const unsubscribeRegistry = registry.subscribe((event) => {
     broadcastWs({ type: "provider.event", event });
+    if (event.type === "turn.completed" && event.usage) {
+      const adapter = registry.findAdapterForSession(event.sessionId);
+      const session = adapter?.inspectSession(event.sessionId);
+      if (session) {
+        tokenAnalytics.recordTurnUsage({
+          provider: session.provider,
+          model: session.model,
+          usage: event.usage,
+          timestamp: event.timestamp,
+        });
+        void buildUsageResponse()
+          .then((usage) => {
+            if (!closed) {
+              broadcastWs({
+                type: "usage.snapshot",
+                snapshots: usage.snapshots,
+                analytics: usage.analytics,
+                fetchedAt: usage.fetchedAt,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    }
   });
   const unsubscribeMcp = mcpManager.subscribe((status) => {
     broadcastWs({ type: "mcp.status", status });
@@ -232,6 +288,22 @@ export async function createDesktopServer(
           if (msg.type === "providers.refresh") {
             const snapshot = await registry.refreshAll({ forceDiscovery: true });
             sendWs(ws, { type: "providers.snapshot", id: msg.id, snapshot });
+            return;
+          }
+
+          if (msg.type === "usage.refresh") {
+            const usage = await buildUsageResponse({
+              provider: msg.provider,
+              instanceId: msg.instanceId,
+              force: msg.force,
+            });
+            sendWs(ws, {
+              type: "usage.snapshot",
+              id: msg.id,
+              snapshots: usage.snapshots,
+              analytics: usage.analytics,
+              fetchedAt: usage.fetchedAt,
+            });
             return;
           }
 
@@ -443,6 +515,91 @@ export async function createDesktopServer(
 
     if (req.method === "GET" && pathname === "/sessions") {
       sendJson(res, 200, { sessions: registry.listSessions() }, auth.origin);
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/usage") {
+      const rawProvider = reqUrl.searchParams.get("provider");
+      const rawInstanceId = reqUrl.searchParams.get("instanceId");
+      const rawForce = reqUrl.searchParams.get("force");
+      const parsedProvider = rawProvider ? agentProviderSchema.safeParse(rawProvider) : null;
+      if (parsedProvider && !parsedProvider.success) {
+        sendJson(
+          res,
+          400,
+          { error: { code: "INVALID_INPUT", message: "Invalid provider query parameter." } },
+          auth.origin,
+        );
+        return;
+      }
+      const parsedInstance = rawInstanceId
+        ? providerInstanceIdSchema.safeParse(rawInstanceId)
+        : null;
+      if (parsedInstance && !parsedInstance.success) {
+        sendJson(
+          res,
+          400,
+          { error: { code: "INVALID_INPUT", message: "Invalid instanceId query parameter." } },
+          auth.origin,
+        );
+        return;
+      }
+      const force = rawForce === "1" || rawForce === "true";
+      void buildUsageResponse({
+        provider: parsedProvider?.data,
+        instanceId: parsedInstance?.data,
+        force,
+      })
+        .then((usage) => {
+          sendJson(res, 200, usage, auth.origin);
+        })
+        .catch(() => {
+          sendJson(
+            res,
+            500,
+            { error: { code: "USAGE_FETCH_FAILED", message: "Failed to fetch provider usage." } },
+            auth.origin,
+          );
+        });
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/usage/refresh") {
+      void (async () => {
+        try {
+          const raw = await readBody(req, 16 * 1024);
+          const body = raw.trim().length > 0 ? JSON.parse(raw) : {};
+          const parsed = desktopUsageRefreshRequestSchema.safeParse(body);
+          if (!parsed.success) {
+            sendJson(
+              res,
+              400,
+              { error: { code: "INVALID_INPUT", message: "Invalid usage refresh request." } },
+              auth.origin,
+            );
+            return;
+          }
+          const usage = await buildUsageResponse({
+            provider: parsed.data.provider,
+            instanceId: parsed.data.instanceId,
+            force: parsed.data.force ?? true,
+          });
+          broadcastWs({
+            type: "usage.snapshot",
+            snapshots: usage.snapshots,
+            analytics: usage.analytics,
+            fetchedAt: usage.fetchedAt,
+          });
+          sendJson(res, 200, usage, auth.origin);
+        } catch {
+          sendJson(
+            res,
+            400,
+            { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+            auth.origin,
+          );
+        }
+      })();
       return;
     }
 
@@ -669,6 +826,8 @@ export async function createDesktopServer(
     wsUrl,
     registry,
     mcpManager,
+    usageRegistry,
+    tokenAnalytics,
     close,
   };
 }

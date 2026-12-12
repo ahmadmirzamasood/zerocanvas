@@ -87,4 +87,27 @@ describe("buildUsageCapsules", () => {
       },
     ]);
   });
+
+  it("disambiguates provider labels when multiple accounts exist for the same provider", () => {
+    const snapshots: ProviderUsageSnapshot[] = [
+      {
+        provider: "claudeAgent",
+        instanceId: "work",
+        status: "ok",
+        fetchedAt: "2026-12-12T11:59:00.000Z",
+        windows: [{ id: "5h", label: "5h", usedPercent: 25, resetAt: null }],
+      },
+      {
+        provider: "claudeAgent",
+        instanceId: "personal",
+        status: "ok",
+        fetchedAt: "2026-12-12T11:59:00.000Z",
+        windows: [{ id: "5h", label: "5h", usedPercent: 90, resetAt: null }],
+      },
+    ];
+
+    const capsules = buildUsageCapsules(snapshots, now);
+    expect(capsules.map((c) => c.providerLabel)).toEqual(["Claude (work)", "Claude (personal)"]);
+    expect(capsules.map((c) => c.key)).toEqual(["claudeAgent:work:5h", "claudeAgent:personal:5h"]);
+  });
 });
