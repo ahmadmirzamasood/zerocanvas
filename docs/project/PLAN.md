@@ -11,6 +11,7 @@
 | **M3 Code + motion** | P6, P6A | Read-only Code View, live as you design; entrance and scroll-in animations |
 | **M4 Agent + collaboration** | P7–P8 | Agent with Skills, MCP, comments, history |
 | **M5 Ship** | P9–P10 | Temp links, Vercel/GitHub publish, image/code export, billing, hardened beta |
+| **M6 Desktop** | P11 | ZeroCanvas Desktop app auto-detects local AI agents with model/effort controls, MCP injection and live usage |
 
 ## Phases
 
@@ -78,6 +79,11 @@
 - **Goal:** a paid product 50 beta users can rely on.
 - **Deliverables:** Polar checkout, portal, webhooks, plan sync, usage meters UI, 80%/100% warnings, downgrade rules, 14-day trial; full security review against `docs/engineering/SECURITY.md`; rate limits and spend alerts; onboarding and templates polish; Lighthouse ≥ 90 on templates; backups/restore runbook; status page; docs site.
 - **Exit:** every `docs/engineering/SECURITY.md` checklist item and T10–T12 green; 5 real sites designed and published by testers; billing tested in sandbox end to end.
+
+### P11 Desktop app & local agent orchestration
+- **Goal:** ZeroCanvas Desktop auto-detects locally installed AI coding agents so users can drive their canvas with in-editor model/effort controls, automatic MCP injection, and live usage visibility — without BYOK keys or platform token billing.
+- **Deliverables:** `docs/engineering/DESKTOP_AGENTS.md` architecture; model, effort and usage Zod contracts in `packages/protocol`; `ComposerModelPicker`, `ComposerEffortBars` and usage limit capsules in `packages/editor` (active when desktop bridge is present); `apps/desktop` Electron shell + authenticated loopback `apps/desktop-server` runtime; local CLI detection & `ProviderAdapter` registry (Claude Code, Codex + shared ACP family); automatic project-scoped ZeroCanvas MCP injection; isolated local MCP connectors; live `ProviderUsageFetcher` polling, transcript token analytics and rate-limit auto-recovery.
+- **Exit:** desktop app detects installed local CLIs without user key entry; model/effort changes apply to turns; agent edits commit through `workers/mcp` → `ProjectRoom` within Free/Pro plan limits; live usage and rate-limit auto-resume verified in integration/e2e tests; `pnpm check:licenses` green.
 
 ## Later
 Teams/roles and live multiplayer cursors; component variants; variable modes (dark mode); CMS collections; forms; advanced animation (parallax, page transitions, timeline, Lottie/Rive, spring physics); Netlify and Cloudflare publishing; custom domains; Figma import; import existing repos (v1 idea); pull from GitHub; framework switching.

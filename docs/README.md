@@ -13,6 +13,7 @@ Agent-facing docs, written to be read by coding agents and humans alike. The age
 | File | What it is |
 |---|---|
 | [`engineering/ARCHITECTURE.md`](engineering/ARCHITECTURE.md) | Cloudflare + Next.js stack, repo layout, document model, Rust compiler, realtime, agent/MCP, publish |
+| [`engineering/DESKTOP_AGENTS.md`](engineering/DESKTOP_AGENTS.md) | ZeroCanvas Desktop shell, local agent auto-detection, model/effort capabilities, MCP injection, live usage & recovery |
 | [`engineering/SECURITY.md`](engineering/SECURITY.md) | Threat model, controls, test gates T1–T12 |
 
 ## Project: where we are
