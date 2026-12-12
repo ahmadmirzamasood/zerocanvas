@@ -40,9 +40,11 @@ test("editor shell shows the top bar and both panels", async ({ page, context })
   // Right tabs: Inspect, Agents, History, Comments.
   const right = page.getByRole("tablist", { name: "Right panel tabs" });
   await expect(right.getByRole("tab")).toHaveText(["Inspect", "Agents", "History", "Comments"]);
-  // No built-in chat: the Agents tab says how to connect your own agent over MCP.
+  // No built-in chat: the Agents tab says how to connect your own agent over MCP,
+  // and the desktop-only agent composer stays hidden in hosted web mode (P11-2).
   await right.getByRole("tab", { name: "Agents" }).click();
   await expect(page.getByRole("tabpanel", { name: "Agents" })).toContainText("Use your own agent");
+  await expect(page.getByTestId("desktop-agent-composer")).toHaveCount(0);
   await right.getByRole("tab", { name: "History" }).click();
   await expect(page.getByRole("tabpanel", { name: "History" })).toBeVisible();
 

@@ -977,7 +977,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                     />
                   </CanvasPaint.Provider>
                 ) : null,
-              agents: <AgentsPanel />,
+              agents: <AgentsPanel desktopAgent={liveHost.desktopAgent} />,
               history: liveHost.history ? (
                 <HistoryPanel
                   revisions={history.revisions}

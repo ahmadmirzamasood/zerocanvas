@@ -11,6 +11,8 @@ import {
   VariableIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { DesktopAgentPanel } from "./agent/desktop-agent-panel.tsx";
+import type { DesktopAgentHost } from "./host.ts";
 
 export const LEFT_TABS = ["pages", "layers", "components", "variables", "assets"] as const;
 export type LeftTab = (typeof LEFT_TABS)[number];
@@ -33,10 +35,13 @@ const RIGHT: Record<RightTab, string> = {
 };
 
 /**
- * ZeroCanvas has no built-in agent: people bring Claude Code, Grok Build or Codex and connect it
- * over MCP, so this tab says how.
+ * Hosted web mode has no built-in agent: people connect Claude Code, Grok Build or Codex over MCP.
+ * When ZeroCanvas Desktop injects `desktopAgent`, render the local-agent composer instead (P11-2).
  */
-export function AgentsPanel() {
+export function AgentsPanel(props: { desktopAgent?: DesktopAgentHost } = {}) {
+  if (props.desktopAgent) {
+    return <DesktopAgentPanel desktop={props.desktopAgent} />;
+  }
   return (
     <div className="grid gap-3 p-4 text-sm">
       <p className="font-medium">Use your own agent</p>
