@@ -36,6 +36,22 @@ export type ProviderConfigOverride = {
   probeTimeoutMs?: number;
 };
 
+export type ExternalMcpServerDescriptor =
+  | {
+      name: string;
+      transport: "http";
+      url: string;
+      headers?: Record<string, string>;
+    }
+  | {
+      name: string;
+      transport: "stdio";
+      command: string;
+      args: string[];
+      cwd?: string;
+      env?: Record<string, string>;
+    };
+
 export type StartSessionInput = {
   cwd: string;
   selection: AgentModelSelection;
@@ -44,6 +60,8 @@ export type StartSessionInput = {
   projectId?: string;
   mcpInjection?: McpServerInjection;
   mcpTransport?: McpInjectionTransport;
+  /** Stable snapshot of desktop-only outbound MCP connectors attached at session start. */
+  extraMcpServers?: readonly ExternalMcpServerDescriptor[];
 };
 
 export type SendTurnInput = {

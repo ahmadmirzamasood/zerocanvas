@@ -12,6 +12,7 @@ import {
   type ProviderRuntimeEvent,
   type ProviderSessionSummary,
 } from "@zerocanvas/protocol";
+import { createAcpProviderAdapters } from "./acp-adapter.ts";
 import { ModelDiscoveryCache } from "./catalog-cache.ts";
 import { ClaudeCodeAdapter } from "./claude-adapter.ts";
 import { CodexAdapter } from "./codex-adapter.ts";
@@ -59,6 +60,7 @@ export class ProviderRegistry {
     const adapters = options.adapters ?? [
       new ClaudeCodeAdapter({ defaultConfig: this.configFor("claudeAgent") }),
       new CodexAdapter({ defaultConfig: this.configFor("codex") }),
+      ...createAcpProviderAdapters((provider) => this.configFor(provider)),
     ];
 
     for (const adapter of adapters) {

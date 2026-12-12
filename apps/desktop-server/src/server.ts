@@ -15,6 +15,7 @@ import {
   type DesktopHealthResponse,
   type DesktopUsageResponse,
   type DesktopWsServerMessage,
+  desktopMcpConnectorUpsertRequestSchema,
   desktopMcpConnectRequestSchema,
   desktopMcpDisconnectRequestSchema,
   desktopUsageRefreshRequestSchema,
@@ -29,6 +30,7 @@ import {
   verifyHttpRequest,
   verifyWsUpgrade,
 } from "./auth.ts";
+import { McpConnectorManager } from "./mcp/connectors.ts";
 import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
 import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
@@ -48,6 +50,8 @@ export type DesktopServerOptions = {
   registry?: ProviderRegistry;
   /** Optional ZeroCanvas MCP OAuth manager (created with defaults when omitted). */
   mcpManager?: ZeroCanvasMcpManager;
+  /** Optional desktop-only outbound MCP connector manager (created with defaults when omitted). */
+  connectorManager?: McpConnectorManager;
   /** Optional live provider usage fetcher registry (created with defaults when omitted). */
   usageRegistry?: ProviderUsageRegistry;
   /** Optional local transcript & turn token analytics tracker. */
@@ -73,6 +77,7 @@ export type DesktopServerHandle = {
   wsUrl: string;
   registry: ProviderRegistry;
   mcpManager: ZeroCanvasMcpManager;
+  connectorManager: McpConnectorManager;
   usageRegistry: ProviderUsageRegistry;
   tokenAnalytics: TokenAnalyticsTracker;
   recoveryReactor: UsageLimitRecoveryReactor;
@@ -182,6 +187,7 @@ export async function createDesktopServer(
   const startedAt = new Date().toISOString();
   const registry = options.registry ?? new ProviderRegistry();
   const mcpManager = options.mcpManager ?? new ZeroCanvasMcpManager();
+  const connectorManager = options.connectorManager ?? new McpConnectorManager();
   const usageRegistry = options.usageRegistry ?? new ProviderUsageRegistry();
   const tokenAnalytics = options.tokenAnalytics ?? new TokenAnalyticsTracker();
   const recoveryReactor =
@@ -392,6 +398,7 @@ export async function createDesktopServer(
               binaryPath: msg.binaryPath,
               projectId: msg.projectId,
               mcpInjection,
+              extraMcpServers: connectorManager.getActiveConnectorSnapshot(),
             });
             recoveryReactor.registerSession({
               sessionId: summary.sessionId,
@@ -528,6 +535,34 @@ export async function createDesktopServer(
       return;
     }
 
+    if (req.method === "GET" && pathname === "/mcp/connectors/oauth/callback") {
+      const state = reqUrl.searchParams.get("state") ?? "";
+      const code = reqUrl.searchParams.get("code") ?? "";
+      if (!state || !code) {
+        sendHtml(res, 400, "Authorization failed", "Missing OAuth state or authorization code.");
+        return;
+      }
+      void connectorManager
+        .handleOAuthCallback(state, code)
+        .then((status) => {
+          sendHtml(
+            res,
+            200,
+            "Connector authorized",
+            `Connected "${status.name}". You can close this window and return to ZeroCanvas Desktop.`,
+          );
+        })
+        .catch((err: unknown) => {
+          sendHtml(
+            res,
+            400,
+            "Authorization failed",
+            err instanceof Error ? err.message : "Could not complete connector OAuth flow.",
+          );
+        });
+      return;
+    }
+
     if (req.method === "OPTIONS") {
       const preflight = verifyCorsPreflight(req, allowedOrigins);
       if (!preflight.ok) {
@@ -541,7 +576,7 @@ export async function createDesktopServer(
       }
       res.writeHead(204, {
         "access-control-allow-origin": preflight.origin,
-        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
         "access-control-allow-headers": "Authorization, Content-Type",
         "access-control-max-age": "600",
         vary: "Origin",
@@ -652,6 +687,135 @@ export async function createDesktopServer(
             );
           }
         })();
+        return;
+      }
+    }
+
+    if (req.method === "GET" && pathname === "/mcp/connectors") {
+      sendJson(res, 200, connectorManager.getSnapshot(), auth.origin);
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/mcp/connectors") {
+      void (async () => {
+        try {
+          const raw = await readBody(req, 64 * 1024);
+          const body = raw.trim().length > 0 ? JSON.parse(raw) : {};
+          const parsed = desktopMcpConnectorUpsertRequestSchema.safeParse(body);
+          if (!parsed.success) {
+            sendJson(
+              res,
+              400,
+              {
+                error: {
+                  code: "INVALID_INPUT",
+                  message: parsed.error.issues[0]?.message ?? "Invalid MCP connector config.",
+                },
+              },
+              auth.origin,
+            );
+            return;
+          }
+          const status = connectorManager.upsertConnector(parsed.data);
+          sendJson(res, 200, status, auth.origin);
+        } catch {
+          sendJson(
+            res,
+            400,
+            { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+            auth.origin,
+          );
+        }
+      })();
+      return;
+    }
+
+    if (pathname.startsWith("/mcp/connectors/")) {
+      const rest = pathname.slice("/mcp/connectors/".length).split("/");
+      const connectorId = decodeURIComponent(rest[0] ?? "");
+      const action = rest[1];
+      const subAction = rest[2];
+
+      if (req.method === "DELETE" && connectorId && !action) {
+        void connectorManager.removeConnector(connectorId).then((removed) => {
+          if (!removed) {
+            sendJson(
+              res,
+              404,
+              {
+                error: {
+                  code: "CONNECTOR_NOT_FOUND",
+                  message: `MCP connector "${connectorId}" was not found.`,
+                },
+              },
+              auth.origin,
+            );
+            return;
+          }
+          sendJson(res, 200, { ok: true, id: connectorId }, auth.origin);
+        });
+        return;
+      }
+
+      if (req.method === "POST" && connectorId && action === "connect" && !subAction) {
+        void connectorManager
+          .connect(connectorId)
+          .then((status) => sendJson(res, 200, status, auth.origin))
+          .catch((err: unknown) => {
+            sendJson(
+              res,
+              404,
+              {
+                error: {
+                  code: "CONNECTOR_ERROR",
+                  message: err instanceof Error ? err.message : "Failed to connect MCP connector.",
+                },
+              },
+              auth.origin,
+            );
+          });
+        return;
+      }
+
+      if (req.method === "POST" && connectorId && action === "disconnect" && !subAction) {
+        void connectorManager.disconnect(connectorId).then((status) => {
+          if (!status) {
+            sendJson(
+              res,
+              404,
+              {
+                error: {
+                  code: "CONNECTOR_NOT_FOUND",
+                  message: `MCP connector "${connectorId}" was not found.`,
+                },
+              },
+              auth.origin,
+            );
+            return;
+          }
+          sendJson(res, 200, status, auth.origin);
+        });
+        return;
+      }
+
+      if (req.method === "POST" && connectorId && action === "oauth" && subAction === "start") {
+        try {
+          const redirectUri = `${boundHttpUrl}/mcp/connectors/oauth/callback`;
+          const started = connectorManager.startOAuth(connectorId, redirectUri);
+          sendJson(res, 200, started, auth.origin);
+        } catch (err) {
+          sendJson(
+            res,
+            400,
+            {
+              error: {
+                code: "CONNECTOR_OAUTH_ERROR",
+                message: err instanceof Error ? err.message : "Failed to start connector OAuth.",
+              },
+            },
+            auth.origin,
+          );
+        }
         return;
       }
     }
@@ -943,7 +1107,7 @@ export async function createDesktopServer(
     unsubscribeAccounts();
     unsubscribeRecovery();
     recoveryReactor.dispose();
-    await registry.stopAll();
+    await Promise.all([registry.stopAll(), connectorManager.stopAll()]);
     for (const client of wss.clients) {
       client.terminate();
     }
@@ -967,6 +1131,7 @@ export async function createDesktopServer(
     wsUrl,
     registry,
     mcpManager,
+    connectorManager,
     usageRegistry,
     tokenAnalytics,
     recoveryReactor,
