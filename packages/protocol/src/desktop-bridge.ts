@@ -7,6 +7,12 @@
  * bearer token never appears in URLs or logs.
  */
 import { z } from "zod";
+import {
+  agentModelSelectionSchema,
+  agentProviderSchema,
+  modelCatalogEntrySchema,
+} from "./agent-models.ts";
+import { providerDetectionStatusSchema } from "./agent-usage.ts";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 export const DESKTOP_LOOPBACK_HOST = "127.0.0.1" as const;
@@ -76,11 +82,169 @@ export const desktopHealthResponseSchema = z.strictObject({
 });
 export type DesktopHealthResponse = z.infer<typeof desktopHealthResponseSchema>;
 
+const isoTimestamp = z.iso.datetime({ offset: true });
+const nonEmptyId = z.string().trim().min(1).max(128);
+
+/** Explicit capability flags advertised by a local ProviderAdapter (DESKTOP_AGENTS.md §3.2). */
+export const providerAdapterCapabilitiesSchema = z.strictObject({
+  supportsModelSwitch: z.boolean(),
+  supportsTurnSteer: z.boolean(),
+  supportsRuntimeModelDiscovery: z.boolean(),
+  supportsSkills: z.boolean(),
+  supportsSlashCommands: z.boolean(),
+  supportsUsagePolling: z.boolean(),
+});
+export type ProviderAdapterCapabilities = z.infer<typeof providerAdapterCapabilitiesSchema>;
+
+export const PROVIDER_SESSION_STATUSES = [
+  "starting",
+  "idle",
+  "running",
+  "stopped",
+  "error",
+] as const;
+export const providerSessionStatusSchema = z.enum(PROVIDER_SESSION_STATUSES);
+export type ProviderSessionStatus = z.infer<typeof providerSessionStatusSchema>;
+
+/** Summary of an active or stopped local provider session. */
+export const providerSessionSummarySchema = z.strictObject({
+  sessionId: nonEmptyId,
+  provider: agentProviderSchema,
+  cwd: z.string().trim().min(1).max(1024),
+  model: z.string().trim().min(1).max(128),
+  status: providerSessionStatusSchema,
+  activeTurnId: nonEmptyId.optional(),
+  createdAt: isoTimestamp,
+  updatedAt: isoTimestamp,
+});
+export type ProviderSessionSummary = z.infer<typeof providerSessionSummarySchema>;
+
+/** Canonical runtime events emitted by ProviderAdapters over the bounded ingress queue. */
+export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("session.started"),
+    sessionId: nonEmptyId,
+    provider: agentProviderSchema,
+    model: z.string().trim().min(1).max(128),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("session.stopped"),
+    sessionId: nonEmptyId,
+    provider: agentProviderSchema,
+    reason: z.string().trim().min(1).max(500).optional(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.started"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    provider: agentProviderSchema,
+    model: z.string().trim().min(1).max(128),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.delta"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    text: z.string(),
+    channel: z.enum(["assistant", "thinking"]).optional(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.tool"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    toolName: z.string().trim().min(1).max(128),
+    status: z.enum(["started", "completed", "failed"]),
+    summary: z.string().trim().min(1).max(500).optional(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.approval_requested"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    requestId: nonEmptyId,
+    kind: z.enum(["tool", "command", "question"]),
+    title: z.string().trim().min(1).max(240),
+    detail: z.string().trim().min(1).max(2000).optional(),
+    options: z.array(z.string().trim().min(1).max(128)).max(16).optional(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.completed"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    outputText: z.string(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.failed"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    code: z.string().trim().min(1).max(64),
+    message: z.string().trim().min(1).max(1000),
+    resetAt: isoTimestamp.optional(),
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("turn.interrupted"),
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId,
+    timestamp: isoTimestamp,
+  }),
+  z.strictObject({
+    type: z.literal("queue.overflow"),
+    sessionId: nonEmptyId,
+    droppedCount: z.number().int().positive(),
+    timestamp: isoTimestamp,
+  }),
+]);
+export type ProviderRuntimeEvent = z.infer<typeof providerRuntimeEventSchema>;
+
+/** Snapshot of detected local providers, merged runtime model catalog, and adapter capabilities. */
+export const desktopProvidersSnapshotSchema = z.strictObject({
+  providers: z.array(providerDetectionStatusSchema),
+  catalog: z.partialRecord(agentProviderSchema, z.array(modelCatalogEntrySchema)),
+  capabilities: z.partialRecord(agentProviderSchema, providerAdapterCapabilitiesSchema),
+  refreshedAt: isoTimestamp,
+});
+export type DesktopProvidersSnapshot = z.infer<typeof desktopProvidersSnapshotSchema>;
+
 /** Messages sent from the renderer to `apps/desktop-server` over `/ws`. */
 export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("ping"),
-    id: z.string().min(1).max(128),
+    id: nonEmptyId,
+  }),
+  z.strictObject({
+    type: z.literal("providers.refresh"),
+    id: nonEmptyId,
+  }),
+  z.strictObject({
+    type: z.literal("session.start"),
+    id: nonEmptyId,
+    cwd: z.string().trim().min(1).max(1024),
+    selection: agentModelSelectionSchema,
+    binaryPath: z.string().trim().min(1).max(512).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("session.send_turn"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
+    prompt: z.string().trim().min(1).max(200_000),
+    selection: agentModelSelectionSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("session.interrupt"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("session.stop"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
   }),
 ]);
 export type DesktopWsClientMessage = z.infer<typeof desktopWsClientMessageSchema>;
@@ -94,11 +258,27 @@ export const desktopWsServerMessageSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("pong"),
-    id: z.string().min(1).max(128),
+    id: nonEmptyId,
     serverTime: z.string().datetime(),
   }),
   z.strictObject({
+    type: z.literal("providers.snapshot"),
+    id: nonEmptyId.optional(),
+    snapshot: desktopProvidersSnapshotSchema,
+  }),
+  z.strictObject({
+    type: z.literal("session.ack"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
+    turnId: nonEmptyId.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("provider.event"),
+    event: providerRuntimeEventSchema,
+  }),
+  z.strictObject({
     type: z.literal("error"),
+    id: nonEmptyId.optional(),
     code: z.string().min(1).max(64),
     message: z.string().min(1).max(500),
   }),

@@ -23,6 +23,7 @@ import {
   verifyHttpRequest,
   verifyWsUpgrade,
 } from "./auth.ts";
+import { ProviderRegistry } from "./providers/registry.ts";
 
 export type DesktopServerOptions = {
   token: string;
@@ -31,6 +32,10 @@ export type DesktopServerOptions = {
   port?: number;
   /** When true, requests without an `Origin` header are also rejected with 403. */
   requireOrigin?: boolean;
+  /** Optional provider registry (created with defaults when omitted). */
+  registry?: ProviderRegistry;
+  /** Run startup binary/auth auto-detection when the server starts. */
+  autoDetectOnStart?: boolean;
 };
 
 export type DesktopServerHandle = {
@@ -38,6 +43,7 @@ export type DesktopServerHandle = {
   port: number;
   httpUrl: string;
   wsUrl: string;
+  registry: ProviderRegistry;
   close: () => Promise<void>;
 };
 
@@ -112,12 +118,23 @@ export async function createDesktopServer(
     requireOrigin: options.requireOrigin,
   };
   const startedAt = new Date().toISOString();
+  const registry = options.registry ?? new ProviderRegistry();
 
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: DESKTOP_MAX_WS_MESSAGE_BYTES,
     handleProtocols: (protocols) =>
       protocols.has(DESKTOP_WS_PROTOCOL) ? DESKTOP_WS_PROTOCOL : false,
+  });
+
+  const broadcastWs = (msg: DesktopWsServerMessage) => {
+    for (const client of wss.clients) {
+      sendWs(client, msg);
+    }
+  };
+
+  const unsubscribeRegistry = registry.subscribe((event) => {
+    broadcastWs({ type: "provider.event", event });
   });
 
   wss.on("connection", (ws) => {
@@ -150,13 +167,108 @@ export async function createDesktopServer(
         return;
       }
 
-      if (parsed.data.type === "ping") {
+      const msg = parsed.data;
+      if (msg.type === "ping") {
         sendWs(ws, {
           type: "pong",
-          id: parsed.data.id,
+          id: msg.id,
           serverTime: new Date().toISOString(),
         });
+        return;
       }
+
+      void (async () => {
+        try {
+          if (msg.type === "providers.refresh") {
+            const snapshot = await registry.refreshAll({ forceDiscovery: true });
+            sendWs(ws, { type: "providers.snapshot", id: msg.id, snapshot });
+            return;
+          }
+
+          if (msg.type === "session.start") {
+            const adapter = registry.getAdapter(msg.selection.provider);
+            if (!adapter) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "PROVIDER_UNSUPPORTED",
+                message: `No runtime adapter registered for provider "${msg.selection.provider}".`,
+              });
+              return;
+            }
+            const summary = await adapter.startSession({
+              cwd: msg.cwd,
+              selection: msg.selection,
+              binaryPath: msg.binaryPath,
+            });
+            sendWs(ws, { type: "session.ack", id: msg.id, sessionId: summary.sessionId });
+            return;
+          }
+
+          if (msg.type === "session.send_turn") {
+            const adapter = registry.findAdapterForSession(msg.sessionId);
+            if (!adapter) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${msg.sessionId}" was not found.`,
+              });
+              return;
+            }
+            const { turnId } = await adapter.sendTurn({
+              sessionId: msg.sessionId,
+              prompt: msg.prompt,
+              selection: msg.selection,
+            });
+            sendWs(ws, {
+              type: "session.ack",
+              id: msg.id,
+              sessionId: msg.sessionId,
+              turnId,
+            });
+            return;
+          }
+
+          if (msg.type === "session.interrupt") {
+            const adapter = registry.findAdapterForSession(msg.sessionId);
+            if (!adapter) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${msg.sessionId}" was not found.`,
+              });
+              return;
+            }
+            await adapter.interruptTurn(msg.sessionId, msg.turnId);
+            sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
+            return;
+          }
+
+          if (msg.type === "session.stop") {
+            const adapter = registry.findAdapterForSession(msg.sessionId);
+            if (!adapter) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${msg.sessionId}" was not found.`,
+              });
+              return;
+            }
+            await adapter.stopSession(msg.sessionId);
+            sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
+          }
+        } catch (err) {
+          sendWs(ws, {
+            type: "error",
+            id: msg.id,
+            code: "RUNTIME_ERROR",
+            message: err instanceof Error ? err.message.slice(0, 500) : "Runtime request failed.",
+          });
+        }
+      })();
     });
   });
 
@@ -201,6 +313,34 @@ export async function createDesktopServer(
       return;
     }
 
+    if (req.method === "GET" && pathname === "/providers") {
+      sendJson(res, 200, registry.getSnapshot(), auth.origin);
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/providers/refresh") {
+      void registry
+        .refreshAll({ forceDiscovery: true })
+        .then((snapshot) => {
+          broadcastWs({ type: "providers.snapshot", snapshot });
+          sendJson(res, 200, snapshot, auth.origin);
+        })
+        .catch(() => {
+          sendJson(
+            res,
+            500,
+            { error: { code: "REFRESH_FAILED", message: "Provider refresh failed." } },
+            auth.origin,
+          );
+        });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/sessions") {
+      sendJson(res, 200, { sessions: registry.listSessions() }, auth.origin);
+      return;
+    }
+
     sendJson(res, 404, { error: { code: "NOT_FOUND", message: "Route not found." } }, auth.origin);
   });
 
@@ -242,6 +382,8 @@ export async function createDesktopServer(
   const close = async () => {
     if (closed) return;
     closed = true;
+    unsubscribeRegistry();
+    await registry.stopAll();
     for (const client of wss.clients) {
       client.terminate();
     }
@@ -252,11 +394,18 @@ export async function createDesktopServer(
     });
   };
 
+  if (options.autoDetectOnStart) {
+    void registry.refreshAll().then((snapshot) => {
+      if (!closed) broadcastWs({ type: "providers.snapshot", snapshot });
+    });
+  }
+
   return {
     host: DESKTOP_LOOPBACK_HOST,
     port: addr.port,
     httpUrl,
     wsUrl,
+    registry,
     close,
   };
 }

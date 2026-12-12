@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_MODEL_CATALOG } from "./agent-models.ts";
 import {
   DESKTOP_BRIDGE_VERSION,
   DESKTOP_LOOPBACK_HOST,
   DESKTOP_WS_PROTOCOL,
   desktopBridgeInfoSchema,
   desktopHealthResponseSchema,
+  desktopProvidersSnapshotSchema,
   desktopServerReadySchema,
   desktopWsClientMessageSchema,
   desktopWsServerMessageSchema,
   parseDesktopWsSubprotocolToken,
+  providerRuntimeEventSchema,
+  providerSessionSummarySchema,
 } from "./desktop-bridge.ts";
 
 const VALID_TOKEN = "a".repeat(43);
@@ -107,5 +111,82 @@ describe("desktop bridge protocol schemas", () => {
     expect(
       parseDesktopWsSubprotocolToken(`${DESKTOP_WS_PROTOCOL}, ${VALID_TOKEN}, extra`),
     ).toBeNull();
+  });
+
+  it("validates provider runtime events, session summaries, and provider snapshots", () => {
+    const now = "2026-12-12T16:00:00.000Z";
+    expect(
+      providerSessionSummarySchema.safeParse({
+        sessionId: "sess-1",
+        provider: "claudeAgent",
+        cwd: "/tmp/project",
+        model: "claude-sonnet-5",
+        status: "running",
+        activeTurnId: "turn-1",
+        createdAt: now,
+        updatedAt: now,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      providerRuntimeEventSchema.safeParse({
+        type: "turn.delta",
+        sessionId: "sess-1",
+        turnId: "turn-1",
+        text: "Hello",
+        channel: "assistant",
+        timestamp: now,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      providerRuntimeEventSchema.safeParse({
+        type: "queue.overflow",
+        sessionId: "sess-1",
+        droppedCount: 4,
+        timestamp: now,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      desktopProvidersSnapshotSchema.safeParse({
+        providers: [
+          {
+            provider: "claudeAgent",
+            installed: true,
+            authenticated: true,
+            version: "2.1.0",
+            binaryPath: "/usr/local/bin/claude",
+          },
+        ],
+        catalog: {
+          claudeAgent: [...DEFAULT_MODEL_CATALOG.claudeAgent],
+        },
+        capabilities: {
+          claudeAgent: {
+            supportsModelSwitch: true,
+            supportsTurnSteer: false,
+            supportsRuntimeModelDiscovery: true,
+            supportsSkills: true,
+            supportsSlashCommands: true,
+            supportsUsagePolling: true,
+          },
+        },
+        refreshedAt: now,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      desktopWsClientMessageSchema.safeParse({
+        type: "session.start",
+        id: "req-1",
+        cwd: "/tmp/project",
+        selection: {
+          provider: "codex",
+          model: "gpt-6-astra",
+          options: { reasoningEffort: "high" },
+        },
+      }).success,
+    ).toBe(true);
   });
 });
