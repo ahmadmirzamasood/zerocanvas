@@ -1,0 +1,152 @@
+/**
+ * Electron main process for ZeroCanvas Desktop (P11-3).
+ *
+ * Launches the embedded loopback runtime (`apps/desktop-server`) bound strictly to `127.0.0.1`
+ * on an ephemeral port with a per-launch random bearer token, registers an origin-checked IPC
+ * handler for the preload bridge, and opens the ZeroCanvas web UI in a sandboxed BrowserWindow.
+ */
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  DESKTOP_IPC_GET_RUNTIME_CONFIG,
+  desktopHealthResponseSchema,
+  redactLogs,
+} from "@zerocanvas/protocol";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { isSafeExternalUrl, isTrustedSenderOrigin, parseDesktopAppConfig } from "./config.ts";
+import { type DesktopRuntimeHandle, launchDesktopRuntime } from "./runtime-supervisor.ts";
+
+redactLogs();
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const config = parseDesktopAppConfig(process.env, process.argv, currentDir);
+
+let runtime: DesktopRuntimeHandle | null = null;
+let mainWindow: BrowserWindow | null = null;
+let quitting = false;
+
+async function runSmokeCheck(handle: DesktopRuntimeHandle): Promise<void> {
+  const { httpUrl, token, appOrigin } = handle.info;
+
+  const authed = await fetch(`${httpUrl}/health`, {
+    headers: { Authorization: `Bearer ${token}`, Origin: appOrigin },
+  });
+  if (authed.status !== 200) {
+    throw new Error(`Smoke check expected 200 on /health, got ${authed.status}`);
+  }
+  desktopHealthResponseSchema.parse(await authed.json());
+
+  const noAuth = await fetch(`${httpUrl}/health`, {
+    headers: { Origin: appOrigin },
+  });
+  if (noAuth.status !== 401) {
+    throw new Error(`Smoke check expected 401 without token, got ${noAuth.status}`);
+  }
+
+  const foreignOrigin = await fetch(`${httpUrl}/health`, {
+    headers: { Authorization: `Bearer ${token}`, Origin: "https://evil.example" },
+  });
+  if (foreignOrigin.status !== 403) {
+    throw new Error(`Smoke check expected 403 for foreign origin, got ${foreignOrigin.status}`);
+  }
+
+  const win = createMainWindow({ show: false });
+  await win.loadURL("data:text/html;charset=utf-8,<title>ZeroCanvas Desktop Smoke</title>");
+  win.destroy();
+}
+
+function createMainWindow(opts?: { show?: boolean }): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    show: opts?.show ?? true,
+    title: "ZeroCanvas",
+    webPreferences: {
+      preload: join(currentDir, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+
+  return win;
+}
+
+async function shutdownRuntime(): Promise<void> {
+  const active = runtime;
+  runtime = null;
+  if (active) {
+    await active.stop();
+  }
+}
+
+app.on("before-quit", (event) => {
+  if (!runtime || quitting) return;
+  quitting = true;
+  event.preventDefault();
+  void shutdownRuntime().finally(() => {
+    app.exit(0);
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (config.smokeCheck) return;
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0 && runtime && !config.smokeCheck) {
+    mainWindow = createMainWindow();
+    void mainWindow.loadURL(config.appUrl);
+  }
+});
+
+// Electron fires `ready` after the main module finishes evaluating; never top-level-await it.
+void app.whenReady().then(async () => {
+  try {
+    runtime = await launchDesktopRuntime({
+      serverEntryPath: config.serverEntryPath,
+      appOrigin: config.appOrigin,
+    });
+
+    ipcMain.handle(DESKTOP_IPC_GET_RUNTIME_CONFIG, (event) => {
+      if (!runtime) {
+        throw new Error("Desktop runtime is not running.");
+      }
+      if (!isTrustedSenderOrigin(event.senderFrame?.url, config.appOrigin)) {
+        throw new Error("Untrusted origin cannot access desktop runtime credentials.");
+      }
+      return runtime.info;
+    });
+
+    if (config.smokeCheck) {
+      await runSmokeCheck(runtime);
+      process.stdout.write(`desktop-smoke-ok ${runtime.info.httpUrl}\n`);
+      await shutdownRuntime();
+      app.exit(0);
+    } else {
+      mainWindow = createMainWindow();
+      await mainWindow.loadURL(config.appUrl);
+    }
+  } catch (error) {
+    console.error("ZeroCanvas Desktop failed to start:", error);
+    await shutdownRuntime();
+    app.exit(1);
+  }
+});

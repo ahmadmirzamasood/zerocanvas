@@ -5,6 +5,7 @@ export * from "./agent-models.ts";
 export * from "./agent-usage.ts";
 export * from "./billing.ts";
 export * from "./comments.ts";
+export * from "./desktop-bridge.ts";
 export * from "./exports.ts";
 export * from "./history.ts";
 export * from "./jobs.ts";

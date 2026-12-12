@@ -5,6 +5,7 @@ packages:
 
 # Only these dependencies may run install scripts (native binaries).
 allowBuilds:
+  electron: true
   esbuild: true
   workerd: true
 
