@@ -1,0 +1,158 @@
+# ZeroCanvas Desktop & Local Agent Orchestration
+
+> Engineering specification for Phase P11 (`docs/project/PLAN.md`). Defines how ZeroCanvas Desktop auto-detects locally installed AI coding agents, surfaces capability-driven model and reasoning-effort controls in the editor, injects project-scoped ZeroCanvas MCP access, and tracks live provider quotas with automatic rate-limit recovery.
+
+## 1. Overview & Goals
+
+ZeroCanvas's hosted web app (`apps/web`) has no built-in LLM runner or platform model keys (`docs/project/MEMORY.md`, 2026-12-07): web users connect external MCP clients to `workers/mcp`. **ZeroCanvas Desktop** brings in-editor agent orchestration to desktop users without requiring BYOK API keys or platform token billing:
+
+- **Zero-config local agent detection**: On launch, the desktop runtime discovers AI agent CLIs already installed and signed in on the user's machine (`claude`, `codex`, `cursor`, `opencode`, `grok`, `droid`, `devin`, `antigravity`, `pi`, `omp`).
+- **One design source of truth**: Every design mutation from a local agent still flows through ZeroCanvas MCP (`workers/mcp` → `AgentTools` → `ProjectRoom` Loro CRDT ops), preserving schema validation, plan limits, undo transactions, and audit logging.
+- **Capability-driven model & effort UX**: Models and reasoning-effort ladders are declared via shared schemas (`packages/protocol`) and merged with live runtime discovery, rendered as an interactive model picker and effort-bar slider in `packages/editor`.
+- **Live quota visibility & rate-limit recovery**: The desktop runtime polls provider CLI quotas locally with strict multi-account isolation and automatically pauses/resumes turns across rate-limit windows.
+
+When ZeroCanvas runs in a standard browser without the desktop bridge, the web editor behaves exactly as in P10 (the in-editor agent composer stays hidden and the Agents panel shows remote MCP setup instructions).
+
+---
+
+## 2. System Topology
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ ZeroCanvas Desktop (User Machine)                                       │
+│                                                                         │
+│  ┌──────────────────────────────┐     IPC / Loopback HTTP+WS (Bearer)   │
+│  │ Electron Shell (apps/desktop)├────────────────────────────────────┐  │
+│  │  • Loads ZeroCanvas web UI   │                                    │  │
+│  │  • Preload capability flag   │                                    ▼  │
+│  └──────────────────────────────┘   ┌────────────────────────────────┐  │
+│                                     │ Local Runtime Daemon           │  │
+│                                     │ (apps/desktop-server)          │  │
+│                                     │  • CLI & auth auto-detection   │  │
+│                                     │  • ProviderAdapter registry    │  │
+│                                     │  • Runtime discovery cache     │  │
+│                                     │  • ZeroCanvas MCP injection    │  │
+│                                     │  • Local stdio/HTTP connectors │  │
+│                                     │  • Usage fetchers & recovery   │  │
+│                                     └───────┬────────────────┬───────┘  │
+│                                             │ spawns / stdio │          │
+│                                             ▼                │          │
+│                                  ┌────────────────────┐      │          │
+│                                  │ Local Agent CLIs   │      │          │
+│                                  │ (claude, codex, …) │      │          │
+│                                  └─────────┬──────────┘      │          │
+└────────────────────────────────────────────┼─────────────────┼──────────┘
+                                             │ MCP (Streamable HTTP + OAuth 2.1)
+                                             ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ ZeroCanvas Cloud (Cloudflare)                                           │
+│  workers/mcp  ──RPC──▶  workers/agent (AgentTools)  ──▶  ProjectRoom DO │
+│  (OAuth, metering)      (applyTransaction + caps)        (Loro CRDT)    │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Boundaries
+- **Desktop Shell (`apps/desktop`)**: Thin Electron host that starts the local runtime daemon on an ephemeral loopback port (`127.0.0.1:<port>`) with a per-launch random bearer secret, and exposes a minimal preload bridge so `apps/web` / `packages/editor` can discover the loopback endpoint and token.
+- **Local Runtime Daemon (`apps/desktop-server`)**: Node process owning provider subprocesses, CLI probes, SQLite/local state (sessions, thread transcripts, discovery cache, recovery state), live usage polling, and MCP transport bridging.
+- **ZeroCanvas Cloud (`apps/web`, `workers/mcp`, `workers/agent`, `workers/realtime`)**: Remains authoritative for projects, documents, assets, OAuth grants, plan limits, and weekly MCP metering (`METRICS.mcpCalls`).
+
+---
+
+## 3. Local Provider Detection & Adapter Registry
+
+### 3.1 Startup Auto-Detection & Health Probes
+When the local daemon starts (and on user-triggered refresh in Settings → Agents):
+1. **Binary discovery**: Resolve each registered provider's binary on `PATH` or from a user-overridden `binaryPath` setting.
+2. **Non-interactive auth & health probe**: Execute a bounded, non-interactive status check (e.g., `claude auth status`, `codex` auth/version probe) and check standard local CLI config homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc.).
+3. **Provider status snapshot**: Emit `{ provider, installed, authenticated, version, binaryPath, accountLabel?, error? }` to the desktop UI so unavailable CLIs show clear install/sign-in instructions without blocking available ones.
+4. **No secret exfiltration**: Local CLI tokens, keychains, and auth files stay strictly inside the local daemon and CLI subprocesses. Nothing is sent to ZeroCanvas Cloud or written to logs.
+
+### 3.2 `ProviderAdapter` Contract
+All providers sit behind a single `ProviderAdapter` interface inside `apps/desktop-server`:
+- **Core lifecycle**: `startSession`, `listSessions`, `inspectSession`, `sendTurn`, `steerTurn` (optional), `interruptTurn`, `stopSession`, `stopAll`.
+- **Approvals & structured input**: Handle tool/command approval requests and structured user questions over the canonical event stream.
+- **Canonical event stream**: Adapters translate native CLI/protocol output into typed `ProviderRuntimeEvent` values over a **bounded callback ingress queue** with explicit overflow handling so slow consumers never cause unbounded memory growth.
+- **Capability flags**: Adapters advertise explicit capabilities (`supportsModelSwitch`, `supportsTurnSteer`, `supportsRuntimeModelDiscovery`, `supportsSkills`, `supportsSlashCommands`, `supportsUsagePolling`) instead of UI code switching on provider names.
+
+### 3.3 Provider Families
+- **Native adapters**: Dedicated adapters for providers whose native runtime exposes unique session, thinking, or reset-credit semantics (`claudeAgent`, `codex`, `pi`, `omp`).
+- **Shared ACP runtime**: Providers speaking the Agent Client Protocol (`cursor`, `devin`, `antigravity`, `grok`, `droid`, `opencode`) share a common `AcpSessionRuntime` layer for spawning, framing, cancellation, and event normalization.
+
+---
+
+## 4. Capability-Driven Model Selection & Reasoning Efforts
+
+### 4.1 Shared Contracts (`packages/protocol`)
+Define typed Zod schemas in `packages/protocol` (no `any`) shared by `apps/desktop-server`, `apps/web`, and `packages/editor`:
+
+- **`EffortControlSource`**: `"api-effort" | "provider-setting" | "prompt-prefix"`
+  - `"api-effort"`: Sent natively via the provider's CLI/API reasoning parameter.
+  - `"provider-setting"`: Mapped to a provider-specific setting (`apiEffortValue`).
+  - `"prompt-prefix"`: Prepended/injected as a mode directive when the provider exposes prompt-triggered modes (e.g., `ultrathink` / `ultracode`).
+- **`EffortOption`**: `{ value: string, label: string, description?: string, isDefault?: true, controlSource?: EffortControlSource, apiEffortValue?: string }`
+- **`ProviderOptionDescriptor`**: Dynamic `select` or `boolean` option descriptors returned by runtime discovery so new provider flags render without waiting for a UI release.
+- **`ModelCapabilities`**:
+  - `reasoningEffortLevels: EffortOption[]`
+  - `supportsFastMode: boolean`
+  - `supportsThinkingToggle: boolean`
+  - `promptInjectedEffortLevels: string[]`
+  - `contextWindowOptions: { value: string, label: string, isDefault?: true }[]`
+  - `autoCompactWindowOptions?: { value: string, label: string, isDefault?: true }[]`
+  - `contextWindowTokens?: number`
+  - `optionDescriptors?: ProviderOptionDescriptor[]`
+- **`ProviderModelOptions`**: Per-provider typed option structs (e.g., `codex: { reasoningEffort?, fastMode?, serviceTier? }`, `claudeAgent: { thinking?, effort?, fastMode?, autoCompactWindow? }`, `pi`/`omp: { thinkingLevel? }`, `grok`/`droid`/`devin`/`cursor`/`antigravity: { reasoningEffort?, modelVariant? }`, `opencode: { variant?, agent? }`).
+
+### 4.2 Static Catalog + Runtime Discovery Cache
+- `packages/protocol` ships a curated static fallback catalog per provider so drafts, offline views, and unit tests always have deterministic capabilities.
+- `apps/desktop-server` runs runtime model/effort discovery against installed CLIs (e.g., `model/list` or ACP capability negotiation), caches the merged catalog locally per provider instance, and pushes updates to the editor.
+- Persisted thread selections normalize legacy/removed effort or context-window fields cleanly through a single compatibility helper.
+
+### 4.3 Editor Composer UI (`packages/editor`)
+- **`ComposerModelPicker`**: Grouped by detected provider, with provider status badges, starred/pinned favorites, fast-mode/thinking toggles, and context-window selector.
+- **`ComposerEffortBars` & Effort Slider**:
+  - Visualizes the active model's `reasoningEffortLevels` ladder as clickable/hover-previewed bars beside the model trigger, plus a slider popover with level descriptions.
+  - Pure step logic (`accumulateEffortWheel`, `resolveEffortSliderKeyIndex`) handles mouse-wheel and trackpad gestures (40 px CSS travel per step, 250 ms gesture gap, immediate reversal reset) and keyboard slider navigation (`ArrowUp`/`ArrowRight`, `ArrowDown`/`ArrowLeft`, `Home`, `End`).
+  - Automatically hidden for models with an empty effort ladder.
+
+---
+
+## 5. MCP Bridging (Project Injection & Local Connectors)
+
+### 5.1 Automatic ZeroCanvas Project MCP Injection
+When the user starts or resumes an agent thread inside ZeroCanvas Desktop for project `P`:
+1. The desktop app ensures an OAuth 2.1 connection exists against `workers/mcp` (scoped to the active workspace and project `P`, with `read` and `write` scopes) or guides the user through the standard `/mcp/consent` sign-in once.
+2. When `apps/desktop-server` spawns the local agent session, it injects a project-scoped MCP server entry (reserved name `zerocanvas`) pointing either directly to `ZEROCANVAS_MCP_URL/mcp` with the short-lived bearer token or through a local authenticated stdio proxy in `apps/desktop-server` (for CLIs that only support stdio MCP).
+3. All tool calls (`list_skills`, `get_skill`, design reads/writes, `screenshot`) execute in `workers/agent` (`AgentTools`) and commit atomic transactions to `ProjectRoom` so the live canvas, Code View, and undo history update in real time.
+
+### 5.2 Outbound Local & Remote MCP Connectors (Desktop-Only)
+Desktop users may optionally attach third-party MCP servers (e.g., Figma, Linear, Notion, local design-system servers) to their local agent sessions:
+- **Remote HTTP/OAuth connectors**: Loopback OAuth flow handled by `apps/desktop-server`; tokens stored in the local OS-protected secret store, never uploaded to ZeroCanvas Cloud.
+- **Local stdio connectors**: Spawned through a shared subprocess boundary with **ambient credential stripping** (ZeroCanvas OAuth tokens and unrelated provider keys are removed from `env`), bounded startup timeouts, and owned process-tree cleanup on disconnect or app exit.
+- Newly added connectors apply to **new threads**; running threads keep a stable connector set.
+
+---
+
+## 6. Live Provider Usage & Rate-Limit Auto-Recovery
+
+### 6.1 `ProviderUsageFetcher` Registry & Multi-Account Isolation
+- Each supported provider implements a non-throwing `ProviderUsageFetcher` returning a `ServerProviderUsageSnapshot` (`status: "ok" | "needs-auth" | "error"`, quota windows, `resetAt`, optional extra credits).
+- **Account isolation**: Requests carry an optional `ProviderInstanceId` and `isolateCredentials` flag so multiple accounts never mix cached quotas or ambient environment credentials.
+- **Cache invalidation**: Each fetcher optionally exposes `cacheKey(ctx)` (non-secret fingerprint of active credentials) so switching accounts invalidates cached snapshots immediately before TTL expiry.
+- **Token analytics**: `apps/desktop-server` parses provider turn/transcript token usage locally and renders per-model/per-provider token and estimated cost summaries in desktop **Settings → Usage** alongside ZeroCanvas's existing **Weekly MCP Calls** meter (`GET /api/usage`).
+
+### 6.2 Rate-Limit Auto-Recovery
+- When an active turn fails with a provider rate-limit refusal carrying a `resetAt` timestamp, the local orchestration layer transitions the thread to a paused recovery state (`UsageLimitRecovery`):
+  - Bound to an opaque, non-secret `bindingKey` (account + launch configuration fingerprint), `recoveryIdentity`, and `policyEpoch` so a changed account or edited config never silently resumes on the wrong credentials.
+  - The editor thread renders a **`UsageLimitPauseDivider`** with a live countdown to `resetAt` and a **Cancel** action.
+  - Clicking **Stop** records `usageLimitRecoveryCancelledTurnId` so a late terminal event can never re-arm recovery.
+  - Once `resetAt` passes without cancellation, the local daemon automatically dispatches a continuation turn (`state: "waiting" → "resuming"`).
+
+---
+
+## 7. Security & Plan-Limit Invariants
+
+All rules from `docs/engineering/SECURITY.md` and `docs/engineering/limit-audit.md` continue to hold:
+1. **Loopback isolation**: `apps/desktop-server` binds strictly to `127.0.0.1`, validates a per-launch random bearer token on every HTTP/WebSocket request, and validates `Origin` against the desktop shell origin.
+2. **Server-side plan enforcement**: Every design change made by a local agent goes through `workers/mcp` → `AgentTools` → `ProjectRoom`, so Free/Pro limits (`projects`, `pagesPerProject`, `mcpCallsPerWeek`, `mcpCallsPerMinute`, `customSkills`, downgrade read-only projects) remain enforced server-side in D1 and DOs.
+3. **Untrusted data separation**: Provider outputs, external MCP tool responses, and repository/skill contents are treated as untrusted data and never granted direct access to ZeroCanvas Cloud internals outside the scoped MCP tools.
+4. **License & clean-room compliance**: All new dependencies added for `apps/desktop` and `apps/desktop-server` must satisfy the allowlist in `AGENTS.md` and pass `pnpm check:licenses`.
