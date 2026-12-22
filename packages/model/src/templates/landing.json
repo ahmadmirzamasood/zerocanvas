@@ -4,6 +4,7 @@
       "id": "home",
       "name": "Home",
       "path": "/",
+      "description": "One sentence on what you do and who it is for, shown in search results and link previews.",
       "nodes": [
         {
           "type": "section",

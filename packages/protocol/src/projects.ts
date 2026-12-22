@@ -40,6 +40,8 @@ export const projectDto = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   deletedAt: z.string().nullable(),
+  /** Over the plan's project count after a downgrade: open to view, not to edit (P10-1). */
+  readOnly: z.boolean().optional(),
 });
 export type ProjectDto = z.infer<typeof projectDto>;
 
@@ -48,13 +50,25 @@ export const API_ERROR_CODES = [
   "FORBIDDEN_ORIGIN",
   "NOT_FOUND",
   "INVALID_INPUT",
+  "RATE_LIMITED",
   "LIMIT_REACHED",
   "RESTORE_EXPIRED",
   "UPLOAD_REJECTED",
   "UPLOAD_EXPIRED",
+  "UPLOAD_USED",
   "EXPORT_UNAVAILABLE",
+  "PUBLISH_UNAVAILABLE",
   "INTEGRATION_UNAVAILABLE",
   "PLAN_REQUIRED",
+  "PLAN_READ_ONLY",
+  "FORBIDDEN",
+  "BILLING_UNAVAILABLE",
+  "BILLING_PROVIDER_ERROR",
+  "ALREADY_SUBSCRIBED",
+  "EMAIL_NOT_VERIFIED",
+  "TRIAL_USED",
+  "CONFIRMATION_MISMATCH",
+  "SUBSCRIPTION_ACTIVE",
   "INTERNAL",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

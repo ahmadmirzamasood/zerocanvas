@@ -64,33 +64,49 @@
         "name": "PROJECT_ROOM",
         "class_name": "ProjectRoom",
         "script_name": "zerocanvas-realtime-dev"
-      },
-      {
-        "name": "AGENT_SESSION",
-        "class_name": "AgentSession",
-        "script_name": "zerocanvas-agent-dev"
       }
     ]
   },
   "env": {
     "staging": {
       "name": "zerocanvas-web-staging",
+      // Custom domains on zerocanvas.app (docs/runbooks/cloudflare-setup.md, "Custom domains").
+      // Setting routes turns workers.dev off unless workers_dev says otherwise; staging keeps it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "staging.zerocanvas.app", "custom_domain": true }],
       "images": {
         "binding": "IMAGES"
       },
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "BETTER_AUTH_URL": "https://staging.zerocanvas.app",
+        // mail.zerocanvas.app is verified in Resend (docs/runbooks/auth-setup.md §4), so this
+        // reaches any address. Resend's shared test sender only reached the account owner.
+        "EMAIL_FROM": "ZeroCanvas <noreply@mail.zerocanvas.app>",
+        "ZEROCANVAS_REALTIME_URL": "wss://realtime-staging.zerocanvas.app",
+        "ZEROCANVAS_AGENT_URL": "wss://agent-staging.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp-staging.zerocanvas.app",
+        // User content is on another registrable domain than the app (zerocanvas.site).
+        "ZEROCANVAS_USERCONTENT_URL": "https://usercontent-staging.zerocanvas.site",
+        // Temporary links: `*` is the link's host. Staging uses the one-level wildcard until
+        // production launches (docs/runbooks/cloudflare-setup.md, "Custom domains").
+        "ZEROCANVAS_SITES_URL": "https://*.zerocanvas.site",
+        // Published in /.well-known/security.txt. Cloudflare Email Routing forwards it to the
+        // owner's inbox (docs/runbooks/cloudflare-setup.md, "Mail").
+        "ZEROCANVAS_SECURITY_CONTACT": "mailto:security@zerocanvas.app"
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "zerocanvas-staging",
+          "database_id": "4d839a26-6432-4b8c-99da-12bccdf515bd",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
       "kv_namespaces": [
         {
-          "binding": "CONFIG"
+          "binding": "CONFIG",
+          "id": "aac588e760884c5f840c74ab50032690"
         }
       ],
       "services": [
@@ -123,22 +139,24 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-staging"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-staging"
           }
         ]
       }
     },
     "production": {
       "name": "zerocanvas-web-production",
+      "workers_dev": false,
+      "routes": [{ "pattern": "app.zerocanvas.app", "custom_domain": true }],
       "images": {
         "binding": "IMAGES"
       },
       "vars": {
-        "ZEROCANVAS_ENV": "production"
+        "ZEROCANVAS_ENV": "production",
+        "BETTER_AUTH_URL": "https://app.zerocanvas.app",
+        "ZEROCANVAS_REALTIME_URL": "wss://realtime.zerocanvas.app",
+        "ZEROCANVAS_AGENT_URL": "wss://agent.zerocanvas.app",
+        "ZEROCANVAS_MCP_URL": "https://mcp.zerocanvas.app",
+        "ZEROCANVAS_SECURITY_CONTACT": "mailto:security@zerocanvas.app"
       },
       "d1_databases": [
         {
@@ -182,11 +200,6 @@
             "name": "PROJECT_ROOM",
             "class_name": "ProjectRoom",
             "script_name": "zerocanvas-realtime-production"
-          },
-          {
-            "name": "AGENT_SESSION",
-            "class_name": "AgentSession",
-            "script_name": "zerocanvas-agent-production"
           }
         ]
       }

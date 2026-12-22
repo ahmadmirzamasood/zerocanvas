@@ -36,7 +36,7 @@ export default function HomePage() {
             alt="Figure photo"
             width={1600}
             height={900}
-            className="size-full object-cover"
+            className="size-full object-cover object-[inherit]"
           />
         </figure>
         <picture className="picture flex-none w-80 h-45">
@@ -48,6 +48,31 @@ export default function HomePage() {
             className="size-full object-cover"
           />
         </picture>
+        <Image
+          src="/assets/team.jpg"
+          alt="Focal photo"
+          width={1600}
+          height={900}
+          className="focal flex-none w-80 h-45 object-[25%_75%] mobile:object-[60%_0%] object-cover"
+        />
+        <figure
+          className="focal-figure flex-none w-80 h-45 tablet:object-[100%_40%]"
+        >
+          <Image
+            src="/assets/team.jpg"
+            alt="Focal figure photo"
+            width={1600}
+            height={900}
+            className="size-full object-cover object-[inherit]"
+          />
+        </figure>
+        <Image
+          src="/assets/team.jpg"
+          alt="Focal unused photo"
+          width={1600}
+          height={900}
+          className="focal-unused flex-none w-80 h-45 object-cover"
+        />
         <Image
           src="/assets/team.jpg"
           alt=""

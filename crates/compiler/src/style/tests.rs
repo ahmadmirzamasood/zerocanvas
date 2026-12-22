@@ -600,3 +600,32 @@ fn truncate_cases() {
         "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
     );
 }
+
+#[test]
+fn focal_cases() {
+    // The crop focal point is `object-position` in whole percent (P4B-10).
+    assert_eq!(
+        c(json!({ "focal": { "x": 30, "y": 70 } })),
+        "object-[30%_70%]"
+    );
+    assert_eq!(
+        c(json!({ "focal": { "x": 0, "y": 100 } })),
+        "object-[0%_100%]"
+    );
+    // Per breakpoint: only a changed point is emitted below desktop.
+    let s = cascade(json!({
+        "desktop": { "focal": { "x": 30, "y": 70 } },
+        "tablet": { "focal": { "x": 30, "y": 70 } },
+        "mobile": { "focal": { "x": 50, "y": 10 } }
+    }));
+    assert_eq!(
+        s.classes.join(" "),
+        "object-[30%_70%] mobile:object-[50%_10%]"
+    );
+    assert_eq!(s.css.desktop, "object-position: 30% 70%;");
+    assert_eq!(s.css.tablet, None);
+    assert_eq!(s.css.mobile.as_deref(), Some("object-position: 50% 10%;"));
+    // Set only below desktop: the larger breakpoints keep the default.
+    let s = cascade(json!({ "desktop": {}, "tablet": { "focal": { "x": 0, "y": 0 } } }));
+    assert_eq!(s.classes.join(" "), "tablet:object-[0%_0%]");
+}

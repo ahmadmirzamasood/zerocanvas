@@ -15,7 +15,8 @@ const optional = z
  */
 export const authEnvSchema = z
   .object({
-    ZEROCANVAS_ENV: z.enum(["local", "staging", "production"]).default("local"),
+    /** Required: a default of `local` would open dev-only routes on a deploy that lost it. */
+    ZEROCANVAS_ENV: z.enum(["local", "staging", "production"]),
     BETTER_AUTH_URL: z.url(),
     BETTER_AUTH_SECRET: z.string().min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     GOOGLE_CLIENT_ID: optional,

@@ -1,4 +1,9 @@
-import type { ApiError, CreateProjectInput, ProjectDto } from "@zerocanvas/protocol";
+import type {
+  ApiError,
+  CreateProjectInput,
+  McpConnectionView,
+  ProjectDto,
+} from "@zerocanvas/protocol";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -41,4 +46,26 @@ export const projectsApi = {
   duplicate: (id: string) => call<One>("POST", `/api/projects/${id}/duplicate`, {}),
   remove: (id: string) => call<One>("DELETE", `/api/projects/${id}`),
   restore: (id: string) => call<One>("POST", `/api/projects/${id}/restore`),
+};
+
+/** Browser client for /api/billing (P10-1). */
+export const billingApi = {
+  status: () => call<import("@zerocanvas/protocol").BillingStatus>("GET", "/api/billing"),
+  checkout: (product: "pro-monthly" | "pro-yearly") =>
+    call<{ url: string }>("POST", "/api/billing/checkout", { product }),
+  portal: () => call<{ url: string }>("POST", "/api/billing/portal", {}),
+  trial: () => call<{ endsAt: string }>("POST", "/api/billing/trial", {}),
+  usage: () => call<import("@zerocanvas/protocol").UsageStatus>("GET", "/api/usage"),
+};
+
+/** Settings → Connections: MCP clients connected to this workspace. */
+export const accountApi = {
+  remove: (confirm: string) =>
+    call<{ workspaces: number; projects: number }>("DELETE", "/api/account", { confirm }),
+};
+
+export const connectionsApi = {
+  list: () => call<{ connections: McpConnectionView[] }>("GET", "/api/mcp/connections"),
+  revoke: (id: string) =>
+    call<{ ok: true }>("DELETE", `/api/mcp/connections/${encodeURIComponent(id)}`),
 };

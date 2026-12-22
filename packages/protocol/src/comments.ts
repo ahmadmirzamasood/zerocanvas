@@ -57,6 +57,13 @@ export type CommentView = {
   id: string;
   authorId: string | null;
   authorName: string;
+  /** Set when a visitor of a temporary link wrote it. */
+  guestEmail: string | null;
+  /**
+   * The MCP client that wrote it for the author (P7-11), as the client named itself; null when
+   * the author wrote it. Untrusted text: render it as text.
+   */
+  agentClient: string | null;
   body: string;
   mentions: string[];
   createdAt: number;

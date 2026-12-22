@@ -23,7 +23,7 @@
       "path": "/",
       "seo": {
         "title": "Home",
-        "description": "",
+        "description": "Websites I have designed and built, with a short line about my work.",
         "ogImage": null,
         "noindex": false
       },
@@ -35,7 +35,7 @@
       "path": "/about",
       "seo": {
         "title": "About",
-        "description": "",
+        "description": "About me: who I am, how I work and how to get in touch.",
         "ogImage": null,
         "noindex": false
       },

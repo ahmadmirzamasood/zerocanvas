@@ -255,7 +255,18 @@
       "decorative": false,
       "fit": "crop",
       "style": {
-        "desktop": {}
+        "desktop": {
+          "focal": {
+            "x": 30,
+            "y": 70
+          }
+        },
+        "mobile": {
+          "focal": {
+            "x": 100,
+            "y": 0
+          }
+        }
       }
     },
     "cta": {

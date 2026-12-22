@@ -11,6 +11,7 @@
 | **M3 Code + motion** | P6, P6A | Read-only Code View, live as you design; entrance and scroll-in animations |
 | **M4 Agent + collaboration** | P7–P8 | Agent with Skills, MCP, comments, history |
 | **M5 Ship** | P9–P10 | Temp links, Vercel/GitHub publish, image/code export, billing, hardened beta |
+| **M6 Desktop** | P11 | ZeroCanvas Desktop app auto-detects local AI agents with model/effort controls, MCP injection and live usage |
 
 ## Phases
 
@@ -39,6 +40,11 @@
 - **Deliverables:** editor shell (top bar, left/right panel tabs); canvas camera; renderer using compiler CSS; breakpoint frames (Desktop 1200 fixed and resizable ≥ 1200; Tablet/Mobile add/remove/resize within ranges); insert tools (Frame, Text, Image placeholder, Link/Button, Icon); selection, multi-select, drag, resize (Fixed/Fill/Fit), snapping, measurements; auto layout Stack/Grid controls; per-breakpoint overrides with "reset to inherited"; Inspector core sections; Layers panel (Desktop/Tablet/Mobile groups); Pages panel; command registry + Cmd+K.
 - **Exit:** e2e builds a 3-section landing page on all three breakpoints using only the UI; generated code matches the design (screenshot parity test between canvas and built site, ≤ 1% pixel diff).
 
+### P4B Canvas editing gaps (added 2026-12-06, runs after P10)
+- **Goal:** close the gaps between the built Design View and `docs/product/PRD.md` F4/F29, and add the editing basics users expect from Figma or Framer.
+- **Deliverables:** copy/cut/paste; align and distribute several selected layers; asset drag and file drop onto the canvas; marquee selection and Select all; arrow-key nudge; ungroup; inline text editing; equal-spacing snapping; zoom-to-selection, hide and lock shortcuts; image crop focal point; rotation and rulers (only once the owner approves).
+- **Exit:** every P4B task's *Done when* is green; the P4 exit e2e (`e2e/exit-landing.spec.ts`) and canvas/preview screenshot parity still pass.
+
 ### P5 Design View II
 - **Goal:** the design system and assets features.
 - **Deliverables:** Variables panel (color, text style, spacing) + binding in inspector; Components panel (create, main/instance, overrides, exposed props); Assets panel (upload to R2 via signed URL, sniffing, SVG sanitizer, Cloudflare Images variants, folders, replace, alt text, Unsplash, Iconify, Google Fonts); "Add auto layout" and "Group into stack" inference; Preview button (Desktop/Tablet/Mobile/side by side) on the usercontent origin.
@@ -56,7 +62,7 @@
 
 ### P7 Agent, Skills, MCP
 - **Goal:** agents design and code through the same ops, within plan limits.
-- **Deliverables:** `packages/agent-tools` schemas; AgentSession DO (Anthropic SDK, streaming, stop, per-turn transaction and "undo turn", budgets, credit metering, BYO key for Pro); Agent tab UI; Skills (built-in packs, picker, user skills for Pro); Browser Rendering screenshot tool; MCP Worker with OAuth + metering + rate limits; eval harness (≥ 30 tasks).
+- **Deliverables:** `packages/agent-tools` schemas; ~~AgentSession DO and Agent chat UI~~ (removed 2026-12-07: no built-in agent; the Agents tab explains how to connect an MCP client); Skills (built-in packs, picker, user skills for Pro); Browser Rendering screenshot tool; MCP Worker with OAuth + metering + rate limits; eval harness (≥ 30 tasks).
 - **Exit:** eval pass rate ≥ 80%; external Claude Code completes ≥ 70% via MCP; T8 and T9 green.
 
 ### P8 Collaboration and history
@@ -74,6 +80,11 @@
 - **Deliverables:** Polar checkout, portal, webhooks, plan sync, usage meters UI, 80%/100% warnings, downgrade rules, 14-day trial; full security review against `docs/engineering/SECURITY.md`; rate limits and spend alerts; onboarding and templates polish; Lighthouse ≥ 90 on templates; backups/restore runbook; status page; docs site.
 - **Exit:** every `docs/engineering/SECURITY.md` checklist item and T10–T12 green; 5 real sites designed and published by testers; billing tested in sandbox end to end.
 
+### P11 Desktop app & local agent orchestration
+- **Goal:** ZeroCanvas Desktop auto-detects locally installed AI coding agents so users can drive their canvas with in-editor model/effort controls, automatic MCP injection, and live usage visibility — without BYOK keys or platform token billing.
+- **Deliverables:** `docs/engineering/DESKTOP_AGENTS.md` architecture; model, effort and usage Zod contracts in `packages/protocol`; `ComposerModelPicker`, `ComposerEffortBars` and usage limit capsules in `packages/editor` (active when desktop bridge is present); `apps/desktop` Electron shell + authenticated loopback `apps/desktop-server` runtime; local CLI detection & `ProviderAdapter` registry (Claude Code, Codex + shared ACP family); automatic project-scoped ZeroCanvas MCP injection; isolated local MCP connectors; live `ProviderUsageFetcher` polling, transcript token analytics and rate-limit auto-recovery.
+- **Exit:** desktop app detects installed local CLIs without user key entry; model/effort changes apply to turns; agent edits commit through `workers/mcp` → `ProjectRoom` within Free/Pro plan limits; live usage and rate-limit auto-resume verified in integration/e2e tests; `pnpm check:licenses` green.
+
 ## Later
 Teams/roles and live multiplayer cursors; component variants; variable modes (dark mode); CMS collections; forms; advanced animation (parallax, page transitions, timeline, Lottie/Rive, spring physics); Netlify and Cloudflare publishing; custom domains; Figma import; import existing repos (v1 idea); pull from GitHub; framework switching.
 
@@ -84,6 +95,6 @@ Teams/roles and live multiplayer cursors; component variants; variable modes (da
 | Canvas ≠ generated site | Renderer uses the compiler's CSS; screenshot parity test in CI |
 | Cloudflare platform limits (Worker size, DO memory, Containers availability, Browser Rendering quotas) | Size budgets; snapshot compaction; quotas per plan; keep platform code behind adapters so hosting can change |
 | Desktop-first output vs Tailwind's mobile-first defaults | Custom `tablet`/`mobile` variants declared in generated CSS; documented in generated README |
-| Agent cost vs pricing | Credit sizing in `docs/product/BILLING.md`; BYO key for Pro; monitor cost per credit in beta |
+| Agent cost vs pricing | No built-in agent (2026-12-07): ZeroCanvas pays for no model tokens; MCP calls are capped per week (`docs/product/BILLING.md` §3) |
 | Abuse of free builds and temp links | Quotas, Turnstile, email verification, takedown switch, phishing scan |
 | AGPL contamination | Clean-room rule; no Doop repo in agent context |

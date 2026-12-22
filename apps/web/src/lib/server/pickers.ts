@@ -93,7 +93,7 @@ export async function importPhoto(
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .slice(0, 60);
-  const asset = await storeFile(
+  const { asset } = await storeFile(
     server,
     ctx.repos,
     project.id,

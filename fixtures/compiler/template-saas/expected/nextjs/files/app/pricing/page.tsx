@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Pricing",
+  description: "Plans and prices: Starter, Pro and Business.",
 };
 
 export default function PricingPage() {

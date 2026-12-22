@@ -249,6 +249,39 @@ describe("DocClient", () => {
     b.stop();
   });
 
+  it("merges consecutive transactions of one group into a single undo step", async () => {
+    const room = new FakeRoom();
+    const a = client(room);
+    await a.start();
+    await until(() => a.state().status === "online", "online");
+    insertText(a, "nudged", "Nudged layer");
+    const rename = (name: string, group?: string) =>
+      a.apply(
+        [{ op: "setNodeFields", nodeId: "nudged", fields: { name } }],
+        group ? { group } : {},
+      );
+    rename("one", "burst#1");
+    rename("two", "burst#1");
+    rename("three", "burst#1");
+    // A new group starts a new step.
+    rename("four", "burst#2");
+    expect(a.undo()).toBe(true);
+    expect(a.state().doc?.nodes.nudged?.name).toBe("three");
+    expect(a.undo()).toBe(true);
+    expect(a.state().doc?.nodes.nudged?.name).toBe("");
+    // Redo replays the whole burst in one step too.
+    expect(a.redo()).toBe(true);
+    expect(a.state().doc?.nodes.nudged?.name).toBe("three");
+    // After an undo or an ungrouped change, the same group doesn't reach back across it.
+    rename("five", "burst#1");
+    rename("six");
+    rename("seven", "burst#1");
+    expect(a.undo()).toBe(true);
+    expect(a.state().doc?.nodes.nudged?.name).toBe("six");
+    await until(() => a.state().pending === 0, "confirmed");
+    a.stop();
+  });
+
   it("skips an undo step that no longer applies", async () => {
     const room = new FakeRoom();
     const a = client(room);

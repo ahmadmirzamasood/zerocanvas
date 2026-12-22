@@ -25,6 +25,12 @@ export function workspacesRepo(db: Db) {
         .limit(limit);
     },
 
+    /** One workspace by id, for platform paths (webhooks) that learn the id from a verified event. */
+    async get(id: string): Promise<Workspace | null> {
+      const [row] = await db.select().from(workspaces).where(eq(workspaces.id, id)).limit(1);
+      return row ?? null;
+    },
+
     /** Idempotent: returns the existing personal workspace if the user already has one. */
     async ensurePersonal(input: { userId: string; name: string; now?: Date }): Promise<Workspace> {
       const existing = await db
@@ -40,6 +46,8 @@ export function workspacesRepo(db: Db) {
         personal: true,
         ownerUserId: input.userId,
         createdAt: now,
+        planId: "free",
+        planExpiresAt: null,
       };
       await db.batch([
         db.insert(workspaces).values(workspace),

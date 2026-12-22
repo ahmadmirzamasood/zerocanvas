@@ -90,6 +90,10 @@ export const BLEND_MODES = [
   "luminosity",
 ] as const;
 
+const percent = z.number().int().min(0).max(100);
+export const focalSchema = z.strictObject({ x: percent, y: percent });
+export type Focal = z.infer<typeof focalSchema>;
+
 /** Every property is optional: absent means "the default" on desktop and "inherit" below it. */
 export const propsSchema = z.strictObject({
   // Auto layout (PRD F7)
@@ -141,6 +145,11 @@ export const propsSchema = z.strictObject({
   opacity: z.number().min(0).max(1).optional(),
   blend: z.enum(BLEND_MODES).optional(),
   blur: z.number().min(0).max(1000).optional(),
+  /**
+   * Crop focal point (P4B-10): the part of the image kept in view, in whole percent from the
+   * top-left (CSS `object-position`). Only used by Image layers whose fit is Crop.
+   */
+  focal: focalSchema.optional(),
 });
 export type Props = z.infer<typeof propsSchema>;
 export type PropKey = keyof Props;

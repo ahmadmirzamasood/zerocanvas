@@ -44,7 +44,7 @@ import {
 } from "react";
 import { reorderOps } from "./gestures.ts";
 import { BREAKPOINT_LABEL } from "./labels.ts";
-import { canContain, isAncestor, parentMap } from "./tree.ts";
+import { canContain, hiddenAt, isAncestor, parentMap } from "./tree.ts";
 
 const ICON: Record<Node["type"], LucideIcon> = {
   frame: FrameIcon,
@@ -69,16 +69,7 @@ export function layerLabel(node: Node): string {
   return node.type[0]?.toUpperCase() + node.type.slice(1);
 }
 
-/** Hidden at a breakpoint after the cascade (hidden on desktop hides below too unless shown). */
-export function hiddenAt(doc: ProjectDocument, node: Node, bp: BreakpointId): boolean {
-  let hidden = false;
-  for (const id of activeBreakpoints(doc.breakpoints)) {
-    const v = node.hidden?.[id];
-    if (v !== undefined) hidden = v;
-    if (id === bp) break;
-  }
-  return hidden;
-}
+export { hiddenAt };
 
 type Drop = { targetId: string; position: "before" | "after" | "inside" };
 
@@ -144,6 +135,12 @@ export function LayersPanel(props: LayersPanelProps) {
   return (
     <LiveProps.Provider value={live}>
       <div className="grid gap-px py-1 text-xs" data-testid="layers-panel">
+        {childrenOf(root).length === 0 ? (
+          <p className="px-3 py-3 text-muted-foreground">
+            This page is empty. Add a layer with the Insert toolbar at the bottom of the canvas, or
+            ask the agent.
+          </p>
+        ) : null}
         {activeBreakpoints(doc.breakpoints).map((bp) => (
           <div key={bp}>
             <button
@@ -276,6 +273,9 @@ const LayerRow = memo(function LayerRow(props: RowProps) {
       aria-selected={selected}
       aria-expanded={kids.length ? expanded : undefined}
       data-depth={depth}
+      // The right-click menu reads these to select the row it opened on.
+      data-layer-id={id}
+      data-layer-bp={bp}
       tabIndex={-1}
       className="grid outline-none"
     >
@@ -436,12 +436,11 @@ export function useLocks(projectId: string | undefined) {
       setLocked(new Set());
     }
   }, [key]);
-  const toggle = useCallback(
-    (id: string) =>
+  const update = useCallback(
+    (change: (next: Set<string>) => void) =>
       setLocked((cur) => {
         const next = new Set(cur);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        change(next);
         if (key) {
           try {
             localStorage.setItem(key, JSON.stringify([...next]));
@@ -453,5 +452,24 @@ export function useLocks(projectId: string | undefined) {
       }),
     [key],
   );
-  return useMemo(() => ({ locked, toggle }), [locked, toggle]);
+  const toggle = useCallback(
+    (id: string) =>
+      update((next) => {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }),
+    [update],
+  );
+  /** Locks or unlocks several layers at once (the Mod+Shift+L shortcut, P4B-9). */
+  const set = useCallback(
+    (ids: readonly string[], on: boolean) =>
+      update((next) => {
+        for (const id of ids) {
+          if (on) next.add(id);
+          else next.delete(id);
+        }
+      }),
+    [update],
+  );
+  return useMemo(() => ({ locked, toggle, set }), [locked, toggle, set]);
 }

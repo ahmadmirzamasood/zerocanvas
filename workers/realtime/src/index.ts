@@ -1,5 +1,7 @@
-import { roomTokenFromProtocols, verifyRoomToken } from "@zerocanvas/protocol";
+import { redactLogs, roomTokenFromProtocols, verifyRoomToken } from "@zerocanvas/protocol";
 import { CLAIMS_HEADER, ProjectRoom } from "./room.ts";
+
+redactLogs();
 
 const workerName = "zerocanvas-realtime" as const;
 

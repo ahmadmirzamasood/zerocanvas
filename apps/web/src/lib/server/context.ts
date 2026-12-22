@@ -3,7 +3,10 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { type AuthEnv, createAuth, parseAuthEnv } from "@zerocanvas/auth";
 import { createDb, type Db } from "@zerocanvas/db";
 import { createEmailSender, type EmailMessage, type EmailSender } from "@zerocanvas/emails";
+import { redactLogs } from "@zerocanvas/protocol";
 import { cache } from "react";
+
+redactLogs();
 
 /** Dev outbox in KV so e2e (and you) can read emails sent locally. Local env only. */
 export const DEV_MAIL_PREFIX = "dev-mail:";

@@ -9,6 +9,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // The default loro-crdt entry loads its WASM with fetch(); the base64 entry inlines it.
+  "alias": {
+    "loro-crdt": "loro-crdt/base64"
+  },
   "observability": {
     "enabled": true
   },
@@ -16,8 +20,10 @@
     "port": 8790,
     "inspector_port": 9233
   },
+  // ZEROCANVAS_BUILD_MOCK: builds use a stand-in for the sandbox (src/local-sandbox.ts). Local only.
   "vars": {
-    "ZEROCANVAS_ENV": "local"
+    "ZEROCANVAS_ENV": "local",
+    "ZEROCANVAS_BUILD_MOCK": "1"
   },
   "triggers": {
     "crons": ["17 3 * * *"]
@@ -40,6 +46,20 @@
       "bucket_name": "zerocanvas-dev-files"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BUILD_SANDBOX",
+        "class_name": "BuildSandbox",
+        "script_name": "zerocanvas-builder-dev"
+      },
+      {
+        "name": "PROJECT_ROOM",
+        "class_name": "ProjectRoom",
+        "script_name": "zerocanvas-realtime-dev"
+      }
+    ]
+  },
   "queues": {
     "producers": [
       {
@@ -52,7 +72,7 @@
         "queue": "zerocanvas-dev-jobs",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
-        "max_retries": 5,
+        "max_retries": 3,
         "dead_letter_queue": "zerocanvas-dev-jobs-dlq"
       }
     ]
@@ -60,8 +80,11 @@
   "env": {
     "staging": {
       "name": "zerocanvas-jobs-staging",
+      // Spend alerts send from here (docs/runbooks/backups-and-monitoring.md). They also need the
+      // RESEND_API_KEY and ZEROCANVAS_ALERT_EMAIL secrets; without them the alert is only logged.
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "EMAIL_FROM": "ZeroCanvas <noreply@mail.zerocanvas.app>"
       },
       "triggers": {
         "crons": ["17 3 * * *"]
@@ -70,12 +93,14 @@
         {
           "binding": "DB",
           "database_name": "zerocanvas-staging",
+          "database_id": "4d839a26-6432-4b8c-99da-12bccdf515bd",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
       "kv_namespaces": [
         {
-          "binding": "CONFIG"
+          "binding": "CONFIG",
+          "id": "aac588e760884c5f840c74ab50032690"
         }
       ],
       "r2_buckets": [
@@ -84,6 +109,20 @@
           "bucket_name": "zerocanvas-staging-files"
         }
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "BUILD_SANDBOX",
+            "class_name": "BuildSandbox",
+            "script_name": "zerocanvas-builder-staging"
+          },
+          {
+            "name": "PROJECT_ROOM",
+            "class_name": "ProjectRoom",
+            "script_name": "zerocanvas-realtime-staging"
+          }
+        ]
+      },
       "queues": {
         "producers": [
           {
@@ -96,7 +135,7 @@
             "queue": "zerocanvas-staging-jobs",
             "max_batch_size": 10,
             "max_batch_timeout": 5,
-            "max_retries": 5,
+            "max_retries": 3,
             "dead_letter_queue": "zerocanvas-staging-jobs-dlq"
           }
         ]
@@ -128,6 +167,20 @@
           "bucket_name": "zerocanvas-production-files"
         }
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "BUILD_SANDBOX",
+            "class_name": "BuildSandbox",
+            "script_name": "zerocanvas-builder-production"
+          },
+          {
+            "name": "PROJECT_ROOM",
+            "class_name": "ProjectRoom",
+            "script_name": "zerocanvas-realtime-production"
+          }
+        ]
+      },
       "queues": {
         "producers": [
           {
@@ -140,7 +193,7 @@
             "queue": "zerocanvas-production-jobs",
             "max_batch_size": 10,
             "max_batch_timeout": 5,
-            "max_retries": 5,
+            "max_retries": 3,
             "dead_letter_queue": "zerocanvas-production-jobs-dlq"
           }
         ]

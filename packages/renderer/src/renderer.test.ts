@@ -5,7 +5,7 @@ import { type ProjectDocument, parseDocument } from "@zerocanvas/model";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { cascadeFor, DEFAULT_SANS, fontSlug, frameStylesheet, parseTokens } from "./css.ts";
-import { renderFrame } from "./react.ts";
+import { renderFrame, toReact } from "./react.ts";
 import { buildPageTree, type RChild, type RElement } from "./tree.ts";
 
 const root = join(import.meta.dirname, "..", "..", "..", "fixtures", "compiler");
@@ -160,5 +160,28 @@ describe("React output", () => {
     expect(html).toMatch(/^<div data-zc-frame="tablet" lang="en" style="width:810px"><style>/);
     expect(html).toContain(`data-zc-node="${page?.root}"`);
     expect(html).toContain("Launch something people love");
+  });
+});
+
+describe("crop focal point (P4B-10)", () => {
+  it("lets a wrapped cropped image take the wrapper's object-position, like the compiler", () => {
+    const { doc, output, file } = fixtures.find(
+      (f) => f.name === "images",
+    ) as (typeof fixtures)[number];
+    const page = doc.pages[0];
+    const tree = buildPageTree(doc, page?.id ?? "", {
+      assetUrl: (id) =>
+        output.assets.find((a) => a.assetId === id)?.path.replace(/^public/, "") ?? null,
+    });
+    const html = renderToStaticMarkup(toReact(tree as RElement) as React.ReactElement);
+    const inner = (name: string) => {
+      const id = Object.values(doc.nodes).find((n) => n.name === name)?.id;
+      return new RegExp(`data-zc-node="${id}"[^>]*><img [^>]*style="([^"]*)"`).exec(html)?.[1];
+    };
+    expect(inner("Focal figure")).toContain("object-fit:cover;object-position:inherit");
+    expect(inner("Figure")).toContain("object-position:inherit");
+    expect(inner("Picture")).not.toContain("object-position");
+    // The compiler puts the same `object-[inherit]` on the inner image.
+    expect(file("app/page.tsx")).toContain('className="size-full object-cover object-[inherit]"');
   });
 });

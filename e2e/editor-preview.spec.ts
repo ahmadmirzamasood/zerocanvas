@@ -100,3 +100,36 @@ test("preview shell refuses to be framed by other origins and runs sandboxed", a
   expect(csp).toContain(`frame-ancestors ${app}`);
   expect(csp).toContain("default-src 'none'");
 });
+
+test("preview: a link from an agent opens the project's Preview on its page (P7-14)", async ({
+  page,
+  context,
+}) => {
+  const id = await openNewProject(page, context, { name: "Prototype", templateId: "saas" });
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const pages = dialog(page).getByLabel("Page");
+  const pricing = await pages.locator("option", { hasText: "(/pricing)" }).getAttribute("value");
+  const home = await pages.inputValue();
+
+  await page.goto(`/p/${id}?preview=${pricing}`);
+  await expect(dialog(page)).toBeVisible();
+  await expect(pages).toHaveValue(pricing as string);
+  await expect(frame(page, "Desktop").getByRole("heading", { name: "Pricing" })).toBeVisible();
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/preview-link.png` });
+
+  // Closing it leaves the editor as usual: Preview opens on the page being edited again.
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(pages).toHaveValue(home);
+
+  // A page that has since been deleted: Preview still opens, on the first page.
+  await page.goto(`/p/${id}?preview=gone`);
+  await expect(pages).toHaveValue(home);
+
+  // The link is an address, not a pass: signed out, it leads to sign-in.
+  await context.clearCookies();
+  await page.goto(`/p/${id}?preview=${pricing}`);
+  await expect(page).toHaveURL(/\/sign-in/);
+});

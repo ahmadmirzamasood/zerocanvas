@@ -22,10 +22,8 @@ export type PlanLimits = {
   assetStorageBytes: number;
   assetFiles: number;
   assetFileBytes: number;
-  agentCreditsPerMonth: number;
-  agentToolCallsPerTurn: number;
-  concurrentAgentRuns: number;
-  mcpCallsPerMonth: number;
+  /** MCP calls per workspace per usage week (Monday 00:00 UTC). */
+  mcpCallsPerWeek: number;
   mcpCallsPerMinute: number;
   mcpClients: number;
   /** MCP calls a screenshot counts as (BILLING §3: screenshots are expensive). */
@@ -42,7 +40,6 @@ export type PlanFeatures = {
   githubPush: boolean;
   clientReview: boolean;
   tempLinkPassword: boolean;
-  byoAnthropicKey: boolean;
   /** "Made with ZeroCanvas" badge on temp links and Vercel deploys. */
   badge: boolean;
 };
@@ -62,10 +59,7 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
       assetStorageBytes: 250 * MB,
       assetFiles: 100,
       assetFileBytes: 5 * MB,
-      agentCreditsPerMonth: 30,
-      agentToolCallsPerTurn: 25,
-      concurrentAgentRuns: 1,
-      mcpCallsPerMonth: 500,
+      mcpCallsPerWeek: 150,
       mcpCallsPerMinute: 20,
       mcpClients: 1,
       mcpScreenshotCost: 5,
@@ -80,7 +74,6 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
       githubPush: false,
       clientReview: false,
       tempLinkPassword: false,
-      byoAnthropicKey: false,
       badge: true,
     },
   },
@@ -96,10 +89,7 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
       assetStorageBytes: 25 * GB,
       assetFiles: 10_000,
       assetFileBytes: 50 * MB,
-      agentCreditsPerMonth: 1_500,
-      agentToolCallsPerTurn: 100,
-      concurrentAgentRuns: 3,
-      mcpCallsPerMonth: 20_000,
+      mcpCallsPerWeek: 50_000,
       mcpCallsPerMinute: 120,
       mcpClients: 10,
       mcpScreenshotCost: 2,
@@ -114,7 +104,6 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
       githubPush: true,
       clientReview: true,
       tempLinkPassword: true,
-      byoAnthropicKey: true,
       badge: false,
     },
   },
@@ -155,8 +144,8 @@ export class LimitError extends Error {
     super(
       `The ${PLANS[plan].name} plan includes ${limit} ${limit === 1 ? one : many}. ` +
         (key === "projects"
-          ? "Delete a project you no longer need, or upgrade to Pro when it's available."
-          : "Upgrade to Pro when it's available."),
+          ? "Delete a project you no longer need, or upgrade to Pro in Settings → Billing."
+          : "Upgrade to Pro in Settings → Billing."),
     );
     this.plan = plan;
     this.key = key;
@@ -172,36 +161,34 @@ export function assertWithinLimit(plan: PlanId, key: LimitKey, current: number, 
 }
 
 /**
- * The plan a workspace is on. Subscriptions arrive in P10; until then every workspace is Free.
- * Kept as one function so P10 changes a single place.
+ * What a workspace row says about its plan. The webhook handler and trials keep these two
+ * columns up to date (`resolvePlan`); reading them needs no extra query.
  */
-export function planForWorkspace(_workspace: { id: string }): PlanId {
-  return "free";
+export type PlanState = { planId: string; planExpiresAt: Date | null };
+
+/**
+ * The plan a workspace is on now. Pro only while `planExpiresAt` is in the future (or unset),
+ * so a missed cancellation webhook still lapses at the end of the paid period plus grace.
+ */
+export function planForWorkspace(workspace: PlanState, now: Date = new Date()): PlanId {
+  if (workspace.planId !== "pro") return "free";
+  if (workspace.planExpiresAt && workspace.planExpiresAt.getTime() <= now.getTime()) return "free";
+  return "pro";
 }
 
-/** Monthly usage period key, e.g. `2026-11` (UTC). P10 switches to billing anniversaries. */
+/** Start of the usage week that `now` falls in: Monday 00:00 UTC. */
+export function weekStart(now: Date = new Date()): Date {
+  const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  // getUTCDay: Sunday 0 … Saturday 6; weeks start on Monday.
+  return new Date(day - ((now.getUTCDay() + 6) % 7) * 86_400_000);
+}
+
+/** Weekly usage period key: the date of the week's Monday, e.g. `2026-12-07` (UTC). */
 export function usagePeriod(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 7);
+  return weekStart(now).toISOString().slice(0, 10);
 }
 
 /** Usage metrics (`usage.metric`). */
 export const METRICS = {
-  agentCredits: "agent_credits",
   mcpCalls: "mcp_calls",
 } as const;
-
-/** One credit covers a turn of up to this many tokens (BILLING §3). */
-export const CREDIT_INPUT_TOKENS = 20_000;
-export const CREDIT_OUTPUT_TOKENS = 2_000;
-
-/**
- * Credits a turn costs so far: 1 credit = up to 20k input + 2k output tokens; larger turns
- * cost more, rounded up (BILLING §3). Tool calls inside the turn are included.
- */
-export function turnCredits(usage: { inputTokens: number; outputTokens: number }): number {
-  return Math.max(
-    1,
-    Math.ceil(usage.inputTokens / CREDIT_INPUT_TOKENS),
-    Math.ceil(usage.outputTokens / CREDIT_OUTPUT_TOKENS),
-  );
-}

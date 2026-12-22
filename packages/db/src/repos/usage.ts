@@ -5,6 +5,15 @@ import { usage } from "../schema/index.ts";
 /** Usage counters for one workspace. `period` is e.g. `2026-11` (monthly) or `all`. */
 export function usageRepo(db: Db, workspaceId: string) {
   return {
+    /** Every counter of the workspace, for the account data export (P10-5). */
+    async list(): Promise<{ period: string; metric: string; count: number }[]> {
+      return db
+        .select({ period: usage.period, metric: usage.metric, count: usage.count })
+        .from(usage)
+        .where(eq(usage.workspaceId, workspaceId))
+        .orderBy(usage.period, usage.metric);
+    },
+
     async get(period: string, metric: string): Promise<number> {
       const rows = await db
         .select({ count: usage.count })

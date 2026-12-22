@@ -4,6 +4,7 @@
       "id": "home",
       "name": "Home",
       "path": "/",
+      "description": "Websites I have designed and built, with a short line about my work.",
       "nodes": [
         {
           "type": "section",
@@ -46,6 +47,7 @@
       "id": "about",
       "name": "About",
       "path": "/about",
+      "description": "About me: who I am, how I work and how to get in touch.",
       "nodes": [
         {
           "type": "section",

@@ -203,10 +203,13 @@ class Builder {
       src,
     };
     if (n.tag === "img") return el("img", { ...img, ...mark, style: "color:transparent" });
+    // A cropped image takes its focal point from the wrapper, which carries the
+    // per-breakpoint `object-position` (P4B-10; tree.rs `object-[inherit]`).
+    const position = n.fit === "crop" ? ";object-position:inherit" : "";
     return el(n.tag, mark, [
       el("img", {
         ...img,
-        style: `color:transparent;width:100%;height:100%;object-fit:${FIT_CSS[n.fit]}`,
+        style: `color:transparent;width:100%;height:100%;object-fit:${FIT_CSS[n.fit]}${position}`,
       }),
     ]);
   }

@@ -3,7 +3,7 @@ import { createTestDb, type TestDb } from "@zerocanvas/db/testing";
 import type { EmailMessage } from "@zerocanvas/emails";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Auth, createAuth } from "./auth.ts";
-import { parseAuthEnv } from "./env.ts";
+import { parseAuthEnv, TURNSTILE_TEST_SECRET_KEY, TURNSTILE_TEST_SITE_KEY } from "./env.ts";
 import { encodeMockCode, type MockProfile } from "./mock-oauth.ts";
 
 const BASE = "http://localhost:3000";
@@ -110,6 +110,30 @@ describe("email and password", () => {
     expect(bad.status).toBe(401);
   });
 
+  it("answers a sign-up for a taken address like any other, and tells the owner by email", async () => {
+    const email = "taken@example.com";
+    await client().oauth("google", { sub: "5", email, name: "T", emailVerified: true });
+    const before = outbox.length;
+
+    const fresh = await client().request("/sign-up/email", {
+      body: { email: "fresh@example.com", password: "correct horse battery", name: "F" },
+    });
+    const taken = await client().request("/sign-up/email", {
+      body: { email, password: "another long password", name: "X" },
+    });
+    expect(taken.status).toBe(fresh.status);
+    expect(Object.keys(await taken.json()).sort()).toEqual(Object.keys(await fresh.json()).sort());
+
+    const sent = outbox.slice(before).filter((m) => m.to === email);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.subject).toBe("You already have a ZeroCanvas account");
+    expect(lastLink(email)).toBe(`${BASE}/sign-in`);
+    // No verification link: that could verify a password someone else chose.
+    expect(sent[0]?.text).not.toContain("/api/auth/verify-email");
+    const user = await authUsersRepo(t.db).findByEmail(email);
+    expect(await authUsersRepo(t.db).providers(user?.id ?? "")).toEqual(["google"]);
+  });
+
   it("rejects short passwords", async () => {
     const res = await client().request("/sign-up/email", {
       body: { email: "short@example.com", password: "short", name: "S" },
@@ -180,6 +204,82 @@ describe("OAuth (mock provider) and account linking", () => {
       body: { email, password: "attacker password" },
     });
     expect(attacker.status).not.toBe(200);
+  });
+});
+
+describe("OAuth (real providers)", () => {
+  // Signing out of ZeroCanvas doesn't sign anyone out of Google or GitHub, and GitHub skips its
+  // own screen for an app the user already approved. Ask both for the account picker, so the next
+  // person at a shared computer isn't signed straight into the last person's account.
+  it("asks Google and GitHub to show the account picker every time", async () => {
+    const real = createAuth({
+      db: t.db,
+      env: parseAuthEnv({
+        ZEROCANVAS_ENV: "local",
+        BETTER_AUTH_URL: BASE,
+        BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+        GOOGLE_CLIENT_ID: "google-client",
+        GOOGLE_CLIENT_SECRET: "google-secret",
+        GITHUB_CLIENT_ID: "github-client",
+        GITHUB_CLIENT_SECRET: "github-secret",
+      }),
+      email: { send: async () => {} },
+    });
+    for (const provider of ["google", "github"] as const) {
+      const res = await real.handler(
+        new Request(`${BASE}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: {
+            origin: BASE,
+            "content-type": "application/json",
+            "x-forwarded-for": "10.9.9.9",
+          },
+          body: JSON.stringify({ provider, callbackURL: "/dashboard" }),
+        }),
+      );
+      const { url } = (await res.json()) as { url: string };
+      expect(new URL(url).searchParams.get("prompt"), provider).toBe("select_account");
+    }
+  });
+});
+
+describe("Turnstile", () => {
+  // Per-IP limits don't stop someone who changes IP, so guessing and mail-sending need a check.
+  it("is asked for wherever a password is tried or an email is sent", async () => {
+    const guarded = createAuth({
+      db: t.db,
+      env: parseAuthEnv({
+        ZEROCANVAS_ENV: "local",
+        BETTER_AUTH_URL: BASE,
+        BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+        TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+        TURNSTILE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+      }),
+      email: { send: async () => {} },
+    });
+    const paths = [
+      "/sign-up/email",
+      "/sign-in/email",
+      "/sign-in/magic-link",
+      "/request-password-reset",
+      "/send-verification-email",
+    ];
+    for (const path of paths) {
+      const res = await guarded.handler(
+        new Request(`${BASE}/api/auth${path}`, {
+          method: "POST",
+          headers: {
+            origin: BASE,
+            "content-type": "application/json",
+            "x-forwarded-for": "10.8.8.8",
+          },
+          body: JSON.stringify({ email: "x@example.com", password: "correct horse battery" }),
+        }),
+      );
+      // No token in the request: refused before Cloudflare or the handler is called.
+      expect(res.status, path).toBe(400);
+      expect(((await res.json()) as { message: string }).message, path).toMatch(/captcha/i);
+    }
   });
 });
 

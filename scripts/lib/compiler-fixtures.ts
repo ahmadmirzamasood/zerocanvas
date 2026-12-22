@@ -469,6 +469,26 @@ export function compilerFixtures(): Record<string, ProjectDocument> {
           img("Tiled", "img", { fit: "tile" }),
           img("Figure", "figure", { fit: "crop" }),
           img("Picture", "picture", {}),
+          // Crop focal point (P4B-10): per breakpoint on an <img> and on a wrapper; ignored
+          // where the image isn't cropped.
+          img("Focal", "img", {
+            fit: "crop",
+            style: {
+              desktop: { width: fixed(320), height: fixed(180), focal: { x: 25, y: 75 } },
+              tablet: { focal: { x: 25, y: 75 } },
+              mobile: { focal: { x: 60, y: 0 } },
+            },
+          }),
+          img("Focal figure", "figure", {
+            fit: "crop",
+            style: {
+              desktop: { width: fixed(320), height: fixed(180) },
+              tablet: { focal: { x: 100, y: 40 } },
+            },
+          }),
+          img("Focal unused", "img", {
+            style: { desktop: { width: fixed(320), height: fixed(180), focal: { x: 10, y: 10 } } },
+          }),
           img("Decorative", "img", { decorative: true, alt: "ignored" }),
           img("Placeholder", "img", { assetId: null, alt: "Coming soon" }),
           img("Empty placeholder", "img", { assetId: null, alt: "" }),

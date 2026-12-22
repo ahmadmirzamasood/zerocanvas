@@ -5,17 +5,16 @@
  * variable, all in one transaction.
  */
 import {
-  activeBreakpoints,
   BREAKPOINT_IDS,
-  type BreakpointId,
   type ProjectDocument,
-  type PropKey,
-  type Props,
   type StyleOverride,
   type Variable,
   varRefsInProps,
 } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
+
+// The delete (detach every use, then remove) lives in @zerocanvas/ops so MCP tools share it.
+export { deleteVariableOps, valueAt } from "@zerocanvas/ops";
 
 export type VariableType = Variable["type"];
 export type FontValue = Extract<Variable, { type: "font" }>["value"]["desktop"];
@@ -77,20 +76,6 @@ export function uniqueCssName(
   const base = cssNameFor(group, name);
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
-}
-
-/** A variable's value at a breakpoint after the desktop → tablet → mobile cascade. */
-export function valueAt<V extends Variable>(
-  doc: ProjectDocument,
-  v: V,
-  bp: BreakpointId,
-): V["value"]["desktop"] {
-  let value: V["value"]["desktop"] = v.value.desktop;
-  for (const b of activeBreakpoints(doc.breakpoints)) {
-    value = (v.value[b] as V["value"]["desktop"] | undefined) ?? value;
-    if (b === bp) break;
-  }
-  return value;
 }
 
 function stylesOf(doc: ProjectDocument): { style: StyleOverride; place: string }[] {
@@ -218,156 +203,7 @@ export function duplicateVariableOps(
 
 // ——— Delete (detach every use, then remove) ———
 
-const FONT_PARTS = [
-  ["fontFamily", "family"],
-  ["fontWeight", "weight"],
-  ["fontSize", "size"],
-  ["lineHeight", "lineHeight"],
-  ["letterSpacing", "letterSpacing"],
-] as const satisfies readonly (readonly [PropKey, keyof FontValue])[];
-
-/** `value` with every `{ var: id }` inside it replaced by `literal`. */
-function replaceRef(value: unknown, id: string, literal: unknown): unknown {
-  if (Array.isArray(value)) return value.map((v) => replaceRef(v, id, literal));
-  if (value && typeof value === "object") {
-    const o = value as Record<string, unknown>;
-    if (Object.keys(o).length === 1 && o.var === id) return literal;
-    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, replaceRef(v, id, literal)]));
-  }
-  return value;
-}
-
-function refersTo(value: unknown, id: string): boolean {
-  if (Array.isArray(value)) return value.some((v) => refersTo(v, id));
-  if (value && typeof value === "object") {
-    const o = value as Record<string, unknown>;
-    if (o.var === id && Object.keys(o).length === 1) return true;
-    return Object.values(o).some((v) => refersTo(v, id));
-  }
-  return false;
-}
-
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/**
- * The props to write so a style shows, at every breakpoint, the literal values the variable
- * gave it. Per-breakpoint variable values become per-breakpoint overrides where the layer had
- * none.
- */
-function detachStyle(
-  doc: ProjectDocument,
-  style: StyleOverride,
-  v: Variable,
-): { bp: BreakpointId; key: PropKey; value: unknown }[] {
-  const writes: { bp: BreakpointId; key: PropKey; value: unknown }[] = [];
-  const next: Record<BreakpointId, Record<string, unknown>> = {
-    desktop: { ...style.desktop },
-    tablet: { ...style.tablet },
-    mobile: { ...style.mobile },
-  };
-  const write = (bp: BreakpointId, key: PropKey, value: unknown) => {
-    writes.push({ bp, key, value });
-    if (value === undefined) delete next[bp][key];
-    else next[bp][key] = value;
-  };
-  const active = activeBreakpoints(doc.breakpoints);
-  const order = [...active, ...BREAKPOINT_IDS.filter((b) => !active.includes(b))];
-  const cascaded = (
-    s: Record<BreakpointId, Props | Record<string, unknown> | undefined>,
-    bp: BreakpointId,
-    key: PropKey,
-  ) => {
-    if (!active.includes(bp)) return s[bp]?.[key as keyof typeof s.desktop];
-    let out: unknown;
-    for (const b of active) {
-      const x = s[b]?.[key as keyof typeof s.desktop];
-      if (x !== undefined) out = x;
-      if (b === bp) break;
-    }
-    return out;
-  };
-  const orig = style as Record<BreakpointId, Props | undefined>;
-
-  if (v.type === "font") {
-    for (const bp of order) {
-      if (!refersTo(cascaded(orig, bp, "font"), v.id)) continue;
-      const fv = valueAt(doc, v, bp);
-      for (const [key, part] of FONT_PARTS) {
-        const own = cascaded(orig, bp, key);
-        const want = own ?? fv[part];
-        if (!same(cascaded(next, bp, key), want)) write(bp, key, want);
-      }
-    }
-    for (const bp of BREAKPOINT_IDS)
-      if (refersTo(style[bp]?.font, v.id)) write(bp, "font", undefined);
-    return writes;
-  }
-
-  const keys = new Set<PropKey>();
-  for (const bp of BREAKPOINT_IDS)
-    for (const [k, x] of Object.entries(style[bp] ?? {}))
-      if (refersTo(x, v.id)) keys.add(k as PropKey);
-  for (const key of keys) {
-    for (const bp of order) {
-      const was = cascaded(orig, bp, key);
-      if (!refersTo(was, v.id)) continue;
-      const want = replaceRef(was, v.id, valueAt(doc, v, bp));
-      if (!same(cascaded(next, bp, key), want)) write(bp, key, want);
-    }
-  }
-  return writes;
-}
-
-/** Detaches every use of the variable, then deletes it: one transaction, one undo step. */
-export function deleteVariableOps(doc: ProjectDocument, id: string): Op[] {
-  const v = doc.variables[id];
-  if (!v) return [];
-  const ops: Op[] = [];
-  for (const node of Object.values(doc.nodes)) {
-    for (const w of detachStyle(doc, node.style, v))
-      ops.push(
-        w.value === undefined
-          ? { op: "resetProp", nodeId: node.id, breakpoint: w.bp, key: w.key }
-          : { op: "setProp", nodeId: node.id, breakpoint: w.bp, key: w.key, value: w.value },
-      );
-    if (node.type !== "instance") continue;
-    for (const [nodeId, o] of Object.entries(node.overrides.nodes)) {
-      if (!o.style || !refersTo(o.style, id)) continue;
-      const style: StyleOverride = structuredClone(o.style);
-      for (const w of detachStyle(doc, o.style, v)) {
-        style[w.bp] ??= {};
-        const props = style[w.bp] as Record<string, unknown>;
-        if (w.value === undefined) delete props[w.key];
-        else props[w.key] = w.value;
-      }
-      ops.push({
-        op: "setInstanceOverride",
-        nodeId: node.id,
-        kind: "nodes",
-        key: nodeId,
-        value: { ...o, style },
-      });
-    }
-  }
-  for (const c of Object.values(doc.components)) {
-    if (!refersTo(c.variants, id)) continue;
-    const variants = structuredClone(c.variants);
-    for (const styles of Object.values(variants))
-      for (const style of Object.values(styles)) {
-        if (!refersTo(style, id)) continue;
-        // detachStyle reads the original before this loop writes into the same object.
-        for (const w of detachStyle(doc, structuredClone(style), v)) {
-          style[w.bp] ??= {};
-          const props = style[w.bp] as Record<string, unknown>;
-          if (w.value === undefined) delete props[w.key];
-          else props[w.key] = w.value;
-        }
-      }
-    ops.push({ op: "updateComponent", componentId: c.id, fields: { variants } });
-  }
-  ops.push({ op: "deleteVariable", variableId: id });
-  return ops;
-}
 
 // ——— Display ———
 

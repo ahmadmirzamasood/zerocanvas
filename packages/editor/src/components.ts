@@ -5,19 +5,23 @@
  * `deleteComponent`) and node ops.
  */
 import {
-  BREAKPOINT_IDS,
   type BreakpointId,
   type Component,
   childrenOf,
   type InstanceNode,
   type Node,
   type ProjectDocument,
-  type Props,
-  type StyleOverride,
 } from "@zerocanvas/model";
-import type { Op } from "@zerocanvas/ops";
+import { instancesOf, mergeStyle, type Op, variantKey } from "@zerocanvas/ops";
 import { parentMap } from "./tree.ts";
 
+// Detach and delete live in @zerocanvas/ops so MCP tools share them.
+export {
+  deleteComponentOps,
+  detachOps,
+  instancesOf,
+  variantKey,
+} from "@zerocanvas/ops";
 export type PropType = Component["props"][number]["type"];
 export type PropField = Component["props"][number]["target"]["field"];
 
@@ -78,12 +82,6 @@ export function componentOf(doc: ProjectDocument, nodeId: string): Component | u
   let id = nodeId;
   for (let p = parents.get(id); p; p = parents.get(id)) id = p;
   return Object.values(doc.components).find((c) => c.root === id);
-}
-
-export function instancesOf(doc: ProjectDocument, componentId: string): InstanceNode[] {
-  return Object.values(doc.nodes).filter(
-    (n): n is InstanceNode => n.type === "instance" && n.componentId === componentId,
-  );
 }
 
 const INSTANCE_TAGS = new Set<string>([
@@ -156,99 +154,8 @@ export function newInstance(c: Component, id: string): InstanceNode {
   };
 }
 
-/** "size=large,tone=dark" for the instance's chosen (or default) values. */
-export function variantKey(c: Component, selected: Record<string, string>): string {
-  return c.variantProps.map((vp) => `${vp.name}=${selected[vp.name] ?? vp.default}`).join(",");
-}
-
 export function defaultVariantKey(c: Component): string {
   return variantKey(c, {});
-}
-
-function mergeStyle<T extends StyleOverride>(base: T, over: StyleOverride | undefined): T {
-  if (!over) return base;
-  const out = structuredClone(base) as Record<BreakpointId, Props | undefined>;
-  for (const bp of BREAKPOINT_IDS) {
-    const o = over[bp];
-    if (o) out[bp] = { ...(out[bp] ?? {}), ...o };
-  }
-  return out as T;
-}
-
-/**
- * Replaces an instance with a plain copy of its component's layers (new ids), with the
- * instance's variant, prop values and overrides applied, in one transaction.
- */
-export function detachOps(
-  doc: ProjectDocument,
-  instanceId: string,
-  newId: () => string,
-): { ops: Op[]; rootId: string } | null {
-  const inst = doc.nodes[instanceId];
-  if (inst?.type !== "instance") return null;
-  const c = doc.components[inst.componentId];
-  const parent = parentMap(doc).get(instanceId);
-  if (!c || !parent) return null;
-  const index = childrenOf(doc.nodes[parent] as Node).indexOf(instanceId);
-  const variant = c.variants[variantKey(c, inst.overrides.variant)] ?? {};
-  const ids = new Map(subtree(doc, c.root).map((n) => [n.id, newId()]));
-  const props = new Map<string, Record<string, unknown>>();
-  for (const p of c.props) {
-    const value = Object.hasOwn(inst.overrides.props, p.name)
-      ? inst.overrides.props[p.name]
-      : p.default;
-    const o = props.get(p.target.nodeId) ?? {};
-    o[p.target.field] = value;
-    props.set(p.target.nodeId, o);
-  }
-  const nodes = subtree(doc, c.root).map((orig) => {
-    const n = structuredClone(orig) as Node & Record<string, unknown>;
-    n.id = ids.get(orig.id) as string;
-    if ("children" in n) n.children = (n.children as string[]).map((id) => ids.get(id) as string);
-    n.style = mergeStyle(n.style, variant[orig.id]);
-    const p = props.get(orig.id) ?? {};
-    if (typeof p.content === "string" && n.type === "text") n.content = [{ text: p.content }];
-    if (p.assetId !== undefined && n.type === "image") n.assetId = p.assetId as string | null;
-    if (typeof p.href === "string" && n.type === "link") n.target = { type: "url", href: p.href };
-    if (p.visible === false) n.hidden = { desktop: true };
-    const o = inst.overrides.nodes[orig.id];
-    if (o) {
-      n.style = mergeStyle(n.style, o.style);
-      if (o.content && n.type === "text") n.content = o.content;
-      if (o.assetId !== undefined && n.type === "image") n.assetId = o.assetId;
-      if (o.alt !== undefined && n.type === "image") n.alt = o.alt;
-      if (o.hidden) n.hidden = { ...n.hidden, ...o.hidden };
-    }
-    if (orig.id === c.root) {
-      n.style = mergeStyle(n.style, inst.style);
-      n.name = inst.name || n.name;
-      if (inst.hidden) n.hidden = { ...n.hidden, ...inst.hidden };
-    }
-    return n as Node;
-  });
-  return {
-    ops: [
-      { op: "deleteNode", nodeId: instanceId },
-      { op: "insertNodes", parentId: parent, index, nodes },
-    ],
-    rootId: ids.get(c.root) as string,
-  };
-}
-
-/** Detaches every instance, then deletes the component: one transaction. */
-export function deleteComponentOps(
-  doc: ProjectDocument,
-  componentId: string,
-  newId: () => string,
-): Op[] {
-  const ops: Op[] = [];
-  // Instances inside other components' trees and on pages alike.
-  for (const inst of instancesOf(doc, componentId)) {
-    const r = detachOps(doc, inst.id, newId);
-    if (r) ops.push(...r.ops);
-  }
-  ops.push({ op: "deleteComponent", componentId });
-  return ops;
 }
 
 export function renameComponentOps(doc: ProjectDocument, id: string, raw: string): Op[] {

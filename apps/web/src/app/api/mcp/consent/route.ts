@@ -7,6 +7,7 @@ import { ApiFailure, withWorkspace } from "@/lib/server/api";
 import { getServerContext } from "@/lib/server/context";
 import { mcpEnv } from "@/lib/server/mcp";
 import { parseProjectId } from "@/lib/server/projects";
+import { requireVerifiedEmail } from "@/lib/server/verified";
 
 export const dynamic = "force-dynamic";
 
@@ -40,14 +41,16 @@ export const POST = withWorkspace(async (ctx, request) => {
     return back(
       await signMcpConsentGrant({ allow: false, rid: consent.rid }, config.ROOM_TOKEN_SECRET),
     );
+  requireVerifiedEmail(ctx, "connect an MCP client");
   const chosen = [...new Set(form.getAll("project").map(String))].slice(0, MCP_MAX_PROJECTS);
   if (!chosen.length) throw new ApiFailure("INVALID_INPUT", "Pick at least one project.", 400);
   for (const id of chosen) {
     if (!(await ctx.repos.projects.get(parseProjectId(id))))
       throw new ApiFailure("NOT_FOUND", "That project doesn't exist or you can't access it.", 404);
   }
-  const scopes: ("read" | "write")[] =
-    form.get("write") === "1" && consent.scopes.includes("write") ? ["read", "write"] : ["read"];
+  // The user decides on write, whatever the client asked for: clients such as Claude Code request
+  // only the advertised `read` (P7-6 staging), and the provider lets consent grant more.
+  const scopes: ("read" | "write")[] = form.get("write") === "1" ? ["read", "write"] : ["read"];
   await ctx.repos.audit.record({
     actorUserId: ctx.user.id,
     action: "mcp.grant",

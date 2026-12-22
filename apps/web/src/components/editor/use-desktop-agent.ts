@@ -1,0 +1,395 @@
+"use client";
+
+/**
+ * Connects `ProjectEditor` to the ZeroCanvas Desktop loopback runtime when running inside
+ * Electron (`window.zerocanvasDesktop`, P11-3/P11-5). Returns `undefined` in hosted web mode so
+ * the editor's Agents panel stays unchanged on the web.
+ */
+import type { DesktopAgentHost } from "@zerocanvas/editor";
+import {
+  type AgentModelSelection,
+  DEFAULT_MODEL_CATALOG,
+  DESKTOP_WS_PROTOCOL,
+  type DesktopBridgeInfo,
+  type DesktopMcpStatus,
+  type DesktopProvidersSnapshot,
+  desktopMcpConnectResponseSchema,
+  desktopMcpStatusSchema,
+  desktopProvidersSnapshotSchema,
+  desktopUsageResponseSchema,
+  desktopWsServerMessageSchema,
+  type ModelCatalogEntry,
+  type ProviderDetectionStatus,
+  type ProviderUsageSnapshot,
+  type UsageLimitRecovery,
+} from "@zerocanvas/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type DesktopPreloadWindow = Window & {
+  zerocanvasDesktop?: {
+    version: number;
+    getRuntimeConfig: () => Promise<DesktopBridgeInfo>;
+  };
+};
+
+const DEFAULT_SELECTION: AgentModelSelection = {
+  provider: "claudeAgent",
+  model: DEFAULT_MODEL_CATALOG.claudeAgent[0]?.slug ?? "claude-sonnet-5",
+  options: { effort: "high" },
+};
+
+export function useDesktopAgentHost(
+  projectId: string,
+  mcpUrl: string | null,
+): DesktopAgentHost | undefined {
+  const [bridge, setBridge] = useState<DesktopBridgeInfo | null>(null);
+  const [providers, setProviders] = useState<readonly ProviderDetectionStatus[]>([]);
+  const [catalog, setCatalog] = useState<
+    Readonly<Partial<Record<AgentModelSelection["provider"], readonly ModelCatalogEntry[]>>>
+  >({});
+  const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [usageSnapshots, setUsageSnapshots] = useState<readonly ProviderUsageSnapshot[]>([]);
+  const [usageLimitRecovery, setUsageLimitRecovery] = useState<UsageLimitRecovery | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<DesktopMcpStatus | null>(null);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [outputText, setOutputText] = useState("");
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const sessionProviderRef = useRef<AgentModelSelection["provider"] | null>(null);
+  const pendingPromptRef = useRef<string | null>(null);
+  const selectionRef = useRef<AgentModelSelection>(selection);
+  selectionRef.current = selection;
+  const reqCounterRef = useRef(0);
+
+  const nextId = useCallback((prefix: string) => {
+    reqCounterRef.current += 1;
+    return `${prefix}-${reqCounterRef.current}`;
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const preload = (window as DesktopPreloadWindow).zerocanvasDesktop;
+    if (!preload) return;
+    let cancelled = false;
+    void preload
+      .getRuntimeConfig()
+      .then((info) => {
+        if (!cancelled) setBridge(info);
+      })
+      .catch(() => {
+        if (!cancelled) setBridge(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!bridge) return;
+    let stopped = false;
+
+    const authHeaders = { authorization: `Bearer ${bridge.token}` };
+
+    void fetch(`${bridge.httpUrl}/providers`, { headers: authHeaders })
+      .then(async (res) => {
+        if (!res.ok || stopped) return;
+        const parsed = desktopProvidersSnapshotSchema.safeParse(await res.json());
+        if (parsed.success && !stopped) {
+          setProviders(parsed.data.providers);
+          setCatalog(parsed.data.catalog);
+        }
+      })
+      .catch(() => {});
+
+    void fetch(`${bridge.httpUrl}/mcp/status?projectId=${encodeURIComponent(projectId)}`, {
+      headers: authHeaders,
+    })
+      .then(async (res) => {
+        if (!res.ok || stopped) return;
+        const parsed = desktopMcpStatusSchema.safeParse(await res.json());
+        if (parsed.success && !stopped) {
+          setMcpStatus(parsed.data);
+        }
+      })
+      .catch(() => {});
+
+    void fetch(`${bridge.httpUrl}/usage`, { headers: authHeaders })
+      .then(async (res) => {
+        if (!res.ok || stopped) return;
+        const parsed = desktopUsageResponseSchema.safeParse(await res.json());
+        if (parsed.success && !stopped) {
+          setUsageSnapshots(parsed.data.snapshots);
+        }
+      })
+      .catch(() => {});
+
+    const ws = new WebSocket(bridge.wsUrl, [DESKTOP_WS_PROTOCOL, bridge.token]);
+    wsRef.current = ws;
+
+    ws.addEventListener("message", (event) => {
+      if (stopped || typeof event.data !== "string") return;
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const parsed = desktopWsServerMessageSchema.safeParse(parsedJson);
+      if (!parsed.success) return;
+      const msg = parsed.data;
+
+      if (msg.type === "providers.snapshot") {
+        const snap: DesktopProvidersSnapshot = msg.snapshot;
+        setProviders(snap.providers);
+        setCatalog(snap.catalog);
+        return;
+      }
+
+      if (msg.type === "mcp.status" && msg.status.projectId === projectId) {
+        setMcpStatus(msg.status);
+        if (msg.status.connected) setMcpError(null);
+        return;
+      }
+
+      if (msg.type === "usage.snapshot") {
+        setUsageSnapshots(msg.snapshots);
+        return;
+      }
+
+      if (msg.type === "recovery.state") {
+        if (!sessionIdRef.current || msg.sessionId === sessionIdRef.current) {
+          setUsageLimitRecovery(msg.recovery);
+          if (msg.recovery?.state === "waiting") {
+            setRunning(false);
+            setMcpError(null);
+          } else if (msg.recovery?.state === "resuming") {
+            setRunning(true);
+            setMcpError(null);
+          } else if (!msg.recovery && msg.reason) {
+            setRunning(false);
+            setMcpError(msg.reason);
+          }
+        }
+        return;
+      }
+
+      if (msg.type === "session.ack" && !msg.turnId) {
+        sessionIdRef.current = msg.sessionId;
+        const queuedPrompt = pendingPromptRef.current;
+        if (queuedPrompt && ws.readyState === WebSocket.OPEN) {
+          pendingPromptRef.current = null;
+          ws.send(
+            JSON.stringify({
+              type: "session.send_turn",
+              id: nextId("turn"),
+              sessionId: msg.sessionId,
+              prompt: queuedPrompt,
+              selection: selectionRef.current,
+            }),
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "provider.event") {
+        const ev = msg.event;
+        if (ev.type === "turn.started") {
+          setRunning(true);
+          setOutputText("");
+          setMcpError(null);
+        } else if (ev.type === "turn.delta" && ev.channel !== "thinking") {
+          setOutputText((prev) => prev + ev.text);
+        } else if (ev.type === "turn.completed") {
+          setRunning(false);
+          if (ev.outputText) setOutputText(ev.outputText);
+        } else if (ev.type === "turn.failed") {
+          setRunning(false);
+          if (!ev.resetAt) {
+            setMcpError(ev.message);
+          }
+        } else if (ev.type === "turn.interrupted") {
+          setRunning(false);
+        }
+        return;
+      }
+
+      if (msg.type === "error") {
+        pendingPromptRef.current = null;
+        setRunning(false);
+        setMcpError(msg.message);
+      }
+    });
+
+    return () => {
+      stopped = true;
+      sessionIdRef.current = null;
+      sessionProviderRef.current = null;
+      pendingPromptRef.current = null;
+      setUsageLimitRecovery(null);
+      wsRef.current = null;
+      ws.close();
+    };
+  }, [bridge, projectId, nextId]);
+
+  const onConnectMcp = useCallback(async () => {
+    if (!bridge || !mcpUrl) {
+      setMcpError("ZeroCanvas MCP URL is not configured on this server.");
+      return;
+    }
+    setMcpError(null);
+    try {
+      const res = await fetch(`${bridge.httpUrl}/mcp/oauth/start`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridge.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId,
+          mcpUrl,
+          provider: selection.provider,
+        }),
+      });
+      if (!res.ok) {
+        setMcpError("Could not start ZeroCanvas MCP connection. Try again.");
+        return;
+      }
+      const parsed = desktopMcpConnectResponseSchema.safeParse(await res.json());
+      if (!parsed.success) {
+        setMcpError("Received an unexpected MCP response.");
+        return;
+      }
+      setMcpStatus(parsed.data.mcpStatus);
+      if (parsed.data.status === "needs_consent") {
+        window.open(parsed.data.authUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      setMcpError("Could not reach the local ZeroCanvas Desktop runtime.");
+    }
+  }, [bridge, mcpUrl, projectId, selection.provider]);
+
+  const onSendPrompt = useCallback(
+    async (prompt: string) => {
+      const ws = wsRef.current;
+      if (!bridge || !ws || ws.readyState !== WebSocket.OPEN) {
+        setMcpError("Desktop runtime connection is offline.");
+        return;
+      }
+      setMcpError(null);
+      setRunning(true);
+
+      const canReuse =
+        sessionIdRef.current !== null && sessionProviderRef.current === selection.provider;
+      if (canReuse && sessionIdRef.current) {
+        ws.send(
+          JSON.stringify({
+            type: "session.send_turn",
+            id: nextId("turn"),
+            sessionId: sessionIdRef.current,
+            prompt,
+            selection,
+          }),
+        );
+        return;
+      }
+
+      sessionProviderRef.current = selection.provider;
+      pendingPromptRef.current = prompt;
+      ws.send(
+        JSON.stringify({
+          type: "session.start",
+          id: nextId("start"),
+          cwd: ".",
+          projectId,
+          selection,
+        }),
+      );
+    },
+    [bridge, nextId, projectId, selection],
+  );
+
+  const onCancelRecovery = useCallback(
+    (recoveryId: string) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
+      ws.send(
+        JSON.stringify({
+          type: "recovery.cancel",
+          id: nextId("cancel"),
+          sessionId: sessionIdRef.current,
+          recoveryId,
+        }),
+      );
+    },
+    [nextId],
+  );
+
+  const onStopTurn = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
+    ws.send(
+      JSON.stringify({
+        type: "session.interrupt",
+        id: nextId("stop"),
+        sessionId: sessionIdRef.current,
+      }),
+    );
+  }, [nextId]);
+
+  const onRefreshProviders = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "providers.refresh", id: nextId("refresh") }));
+    ws.send(JSON.stringify({ type: "usage.refresh", id: nextId("usage"), force: true }));
+  }, [nextId]);
+
+  const onToggleFavorite = useCallback((modelKey: string) => {
+    setFavorites((prev) =>
+      prev.includes(modelKey) ? prev.filter((k) => k !== modelKey) : [...prev, modelKey],
+    );
+  }, []);
+
+  return useMemo<DesktopAgentHost | undefined>(() => {
+    if (!bridge) return undefined;
+    return {
+      providers,
+      catalog,
+      selection,
+      onSelectionChange: setSelection,
+      favorites,
+      onToggleFavorite,
+      usageSnapshots,
+      usageLimitRecovery,
+      onCancelRecovery,
+      running,
+      mcpStatus,
+      onConnectMcp,
+      mcpError,
+      outputText,
+      onSendPrompt,
+      onStopTurn,
+      onRefreshProviders,
+    };
+  }, [
+    bridge,
+    providers,
+    catalog,
+    selection,
+    favorites,
+    onToggleFavorite,
+    usageSnapshots,
+    usageLimitRecovery,
+    onCancelRecovery,
+    running,
+    mcpStatus,
+    onConnectMcp,
+    mcpError,
+    outputText,
+    onSendPrompt,
+    onStopTurn,
+    onRefreshProviders,
+  ]);
+}

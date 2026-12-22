@@ -16,6 +16,7 @@ describe("personal workspace on signup", () => {
     const auth = createAuth({
       db: t.db,
       env: parseAuthEnv({
+        ZEROCANVAS_ENV: "local",
         BETTER_AUTH_URL: "http://localhost:3000",
         BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
       }),

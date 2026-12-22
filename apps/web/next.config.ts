@@ -1,5 +1,6 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import type { NextConfig } from "next";
+import { securityHeaders } from "./src/lib/csp";
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
@@ -22,6 +23,12 @@ const nextConfig: NextConfig = {
     "@zerocanvas/integrations",
   ],
   poweredByHeader: false,
+  // Every response, pages and API (P10-4); each page's CSP comes from src/proxy.ts.
+  async headers() {
+    return [
+      { source: "/:path*", headers: securityHeaders(process.env.NODE_ENV === "development") },
+    ];
+  },
 };
 
 export default nextConfig;

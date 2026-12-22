@@ -2,7 +2,7 @@
 
 /**
  * Assets panel (PRD F14, F29): search, folders, an upload drop zone listing the accepted
- * types, a thumbnail grid (click to insert as an image layer) with Rename, Alt text, Move to
+ * types, a thumbnail grid (click to insert as an image layer, or drag onto the canvas) with Rename, Alt text, Move to
  * folder, Replace everywhere and Delete (with its usage count), and the storage meter.
  */
 import type { Asset, ProjectDocument } from "@zerocanvas/model";
@@ -28,6 +28,7 @@ import { Label } from "@zerocanvas/ui/components/label";
 import { cn } from "@zerocanvas/ui/lib/utils";
 import { MoreHorizontalIcon, SearchIcon, UploadIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ASSET_DRAG_TYPE } from "./asset-drop.ts";
 import {
   ACCEPTED_LABEL,
   ACCEPTED_TYPES,
@@ -51,6 +52,8 @@ export function AssetsPanel(props: {
   pickers?: PickerHost;
   apply: Apply;
   onInsert: (asset: Asset) => void;
+  /** An asset thumbnail started (asset) or stopped (null) being dragged toward the canvas. */
+  onDragAsset?: (asset: Asset | null) => void;
 }) {
   const { doc, host } = props;
   const [query, setQuery] = useState("");
@@ -71,7 +74,10 @@ export function AssetsPanel(props: {
   const refreshUsage = useCallback(() => {
     void host?.usage().then(setUsage);
   }, [host]);
-  useEffect(refreshUsage, [refreshUsage]);
+  // Also when assets arrive from elsewhere (files dropped on the canvas, P4B-3) or go (undo).
+  const assetCount = Object.keys(doc.assets).length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the count stands for the assets.
+  useEffect(refreshUsage, [refreshUsage, assetCount]);
 
   const run = (ops: Op[]) => {
     const failure = props.apply(ops);
@@ -218,6 +224,14 @@ export function AssetsPanel(props: {
                 title={`Insert ${a.name}`}
                 aria-label={`Insert ${a.name}`}
                 onClick={() => props.onInsert(a)}
+                // Or drag it onto the canvas (P4B-3).
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(ASSET_DRAG_TYPE, a.id);
+                  e.dataTransfer.effectAllowed = "copy";
+                  props.onDragAsset?.(a);
+                }}
+                onDragEnd={() => props.onDragAsset?.(null)}
                 className="grid aspect-square place-items-center overflow-hidden rounded-md border bg-[repeating-conic-gradient(#f4f4f5_0%_25%,#fff_0%_50%)] bg-[length:12px_12px] hover:ring-2 hover:ring-ring/40"
               >
                 {host ? (

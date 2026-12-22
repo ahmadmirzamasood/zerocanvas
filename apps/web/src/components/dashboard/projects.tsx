@@ -123,9 +123,19 @@ export function ProjectCard({ project }: { project: ProjectDto }) {
         {FRAMEWORK_LABEL[project.framework]}
       </div>
       <div className="grid gap-1 p-4">
-        <h3 className="truncate font-medium" title={project.name}>
-          {project.name}
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="truncate font-medium" title={project.name}>
+            {project.name}
+          </h3>
+          {project.readOnly ? (
+            <span
+              className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900"
+              title="Over the Free plan's 3 projects: open it to view or export images. Delete a project or upgrade to edit it."
+            >
+              Read-only
+            </span>
+          ) : null}
+        </div>
         <p className="text-xs text-muted-foreground">
           {FRAMEWORK_LABEL[project.framework]} · {templateName(project.templateId)} · Edited{" "}
           {dateFormat.format(new Date(project.updatedAt))}

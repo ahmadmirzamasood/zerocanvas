@@ -38,6 +38,7 @@ import {
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { addAutoLayoutOps } from "../auto-layout.ts";
 import { checkBreakpointWidth } from "../breakpoints.ts";
+import { DEFAULT_FOCAL } from "../focal.ts";
 import { deleteOps, duplicateOps, makeAbsoluteOps } from "../gestures.ts";
 import type { AssetHost, ExportHost, FontOption, ImageExportRequest, PickerHost } from "../host.ts";
 import { BREAKPOINT_LABEL } from "../labels.ts";
@@ -45,6 +46,7 @@ import { measureLayer } from "../measure-dom.ts";
 import { IconPicker, SvgPreview } from "../pickers.tsx";
 import { parentMap } from "../tree.ts";
 import { valueAt } from "../variables.ts";
+import { AlignSection } from "./align-section.tsx";
 import { AnimationSection } from "./animation-section.tsx";
 import { EmbedSection, PageCodeSection } from "./code-sections.tsx";
 import {
@@ -1283,6 +1285,30 @@ function ImagePickers({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** Crop focal point (P4B-10), per breakpoint; also draggable on the canvas. */
+function FocalRow({ ctx }: { ctx: Ctx }) {
+  const focal = get(ctx, "focal") ?? DEFAULT_FOCAL;
+  const axis = (key: "x" | "y", label: string) => (
+    <NumberField
+      label={`Focal point ${label}`}
+      prefix={label}
+      unit="%"
+      min={0}
+      max={100}
+      value={focal[key]}
+      onCommit={(v) => set(ctx, "focal", { ...focal, [key]: Math.round(v) })}
+    />
+  );
+  return (
+    <PropRow ctx={ctx} label="Focal" keys={["focal"]}>
+      <div className="flex gap-1.5">
+        {axis("x", "X")}
+        {axis("y", "Y")}
+      </div>
+    </PropRow>
+  );
+}
+
 function ImageSection(props: { ctx: Ctx }) {
   const { ctx } = props;
   const { node, doc, apply } = ctx;
@@ -1322,6 +1348,7 @@ function ImageSection(props: { ctx: Ctx }) {
           onChange={(fit) => apply([{ op: "setNodeFields", nodeId: node.id, fields: { fit } }])}
         />
       </Row>
+      {node.fit === "crop" ? <FocalRow ctx={ctx} /> : null}
       <PropRow ctx={ctx} label="Ratio" keys={["aspectRatio"]}>
         <Segmented
           label="Aspect ratio"
@@ -1494,18 +1521,19 @@ function Arrange(props: { ctx: Ctx; onSelectionChange: (ids: string[]) => void }
   );
 }
 
-// ——— Page (nothing selected) ———
-
-/** Page Export: format and scale (up to the plan's largest), exported at the editing breakpoint. */
+/** Export a page or layer as an image at the editing breakpoint, up to the plan's largest scale. */
 function ExportSection(props: {
   exports?: ExportHost;
   pageId: string;
-  pageName: string;
+  /** One layer instead of the page. */
+  nodeId?: string;
+  name: string;
   bp: BreakpointId;
 }) {
   const { exports } = props;
   const [format, setFormat] = useState<ImageExportRequest["format"]>("png");
   const [scale, setScale] = useState(1);
+  const [quality, setQuality] = useState(90);
   const [maxScale, setMaxScale] = useState<number | null>(null);
   const [status, setStatus] = useState<{ busy: boolean; problem: string | null }>({
     busy: false,
@@ -1523,13 +1551,21 @@ function ExportSection(props: {
   const run = async () => {
     if (!exports) return;
     setStatus({ busy: true, problem: null });
-    const r = await exports.image({ pageId: props.pageId, breakpoint: props.bp, format, scale });
+    const r = await exports.image({
+      pageId: props.pageId,
+      ...(props.nodeId ? { nodeId: props.nodeId } : {}),
+      breakpoint: props.bp,
+      format,
+      scale,
+      ...(format === "png" ? {} : { quality }),
+    });
     if (!r.ok) return setStatus({ busy: false, problem: r.message });
     setStatus({ busy: false, problem: null });
     const a = document.createElement("a");
-    a.href = r.url;
-    a.download = `${props.pageName}-${props.bp}@${scale}x.${format === "jpeg" ? "jpg" : format}`;
+    a.href = URL.createObjectURL(r.image);
+    a.download = `${props.name}-${props.bp}@${scale}x.${format === "jpeg" ? "jpg" : format}`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   };
   return (
     <Section title="Export">
@@ -1554,6 +1590,14 @@ function ExportSection(props: {
           }))}
           onChange={(s) => setScale(Number(s))}
         />
+        {format === "png" ? null : (
+          <SelectField
+            label="Export quality"
+            value={String(quality)}
+            options={[100, 90, 75, 50].map((q) => ({ value: String(q), label: `${q}% quality` }))}
+            onChange={(q) => setQuality(Number(q))}
+          />
+        )}
       </div>
       <Button
         variant="outline"
@@ -1562,7 +1606,7 @@ function ExportSection(props: {
         disabled={!exports || status.busy}
         onClick={run}
       >
-        {status.busy ? "Exporting…" : `Export ${props.pageName} (${BREAKPOINT_LABEL[props.bp]})`}
+        {status.busy ? "Exporting…" : `Export ${props.name} (${BREAKPOINT_LABEL[props.bp]})`}
       </Button>
       {status.problem ? (
         <p role="alert" className="text-[11px] text-destructive">
@@ -1572,6 +1616,8 @@ function ExportSection(props: {
     </Section>
   );
 }
+
+// ——— Page (nothing selected) ———
 
 function PageInspector(props: InspectorProps & { page: Page }) {
   const { doc, page, bp } = props;
@@ -1711,7 +1757,7 @@ function PageInspector(props: InspectorProps & { page: Page }) {
           Show column guides on {BREAKPOINT_LABEL[bp]}
         </label>
       </Section>
-      <ExportSection exports={props.exports} pageId={page.id} pageName={page.name} bp={bp} />
+      <ExportSection exports={props.exports} pageId={page.id} name={page.name} bp={bp} />
       <Checks doc={doc} rootId={page.root} onSelect={(id) => props.onSelectionChange([id])} />
     </>
   );
@@ -1746,6 +1792,15 @@ export function Inspector(props: InspectorProps) {
     return (
       <div className="grid">
         <Header icon={FrameIcon} name={`${selection.length} layers`} type="Selection" bp={bp} />
+        <AlignSection
+          doc={doc}
+          parents={parents}
+          selection={selection}
+          bp={bp}
+          pageRoot={props.page.root}
+          apply={props.apply}
+          onSelectionChange={props.onSelectionChange}
+        />
         <Section title="Arrange">
           <Button
             variant="outline"
@@ -1801,6 +1856,16 @@ export function Inspector(props: InspectorProps) {
   };
   const parentId = parents.get(node.id);
   const container = node.type === "frame" || node.type === "link";
+  // A component being edited isn't on a page, so there is nothing to photograph.
+  const exportLayer = editing ? null : (
+    <ExportSection
+      exports={props.exports}
+      pageId={props.page.id}
+      nodeId={node.id}
+      name={node.name || TYPE_LABEL[node.type]}
+      bp={bp}
+    />
+  );
   if (node.type === "instance") {
     const c = doc.components[node.componentId];
     return (
@@ -1819,6 +1884,15 @@ export function Inspector(props: InspectorProps) {
           onSelectionChange={props.onSelectionChange}
         />
         <PositionSize ctx={ctx} parentId={parentId} />
+        <AlignSection
+          doc={doc}
+          parents={parents}
+          selection={selection}
+          bp={bp}
+          pageRoot={props.page.root}
+          apply={props.apply}
+          onSelectionChange={props.onSelectionChange}
+        />
         <LayerSection ctx={ctx} />
         <AnimationSection
           doc={doc}
@@ -1827,6 +1901,7 @@ export function Inspector(props: InspectorProps) {
           onPlay={props.onPlayAnimation}
         />
         <Accessibility ctx={ctx} />
+        {exportLayer}
       </div>
     );
   }
@@ -1866,6 +1941,15 @@ export function Inspector(props: InspectorProps) {
       {node.type === "icon" ? <IconSection ctx={ctx} /> : null}
       {node.type === "embed" ? <EmbedSection node={node} apply={props.apply} /> : null}
       <PositionSize ctx={ctx} parentId={parentId} text={node.type === "text"} />
+      <AlignSection
+        doc={doc}
+        parents={parents}
+        selection={selection}
+        bp={bp}
+        pageRoot={props.page.root}
+        apply={props.apply}
+        onSelectionChange={props.onSelectionChange}
+      />
       {container ? <Layout ctx={ctx} /> : null}
       {container ? <Padding ctx={ctx} /> : null}
       {node.type === "text" ? <Typography ctx={ctx} /> : null}
@@ -1898,6 +1982,7 @@ export function Inspector(props: InspectorProps) {
       {node.type === "image" ? (
         <Arrange ctx={ctx} onSelectionChange={props.onSelectionChange} />
       ) : null}
+      {exportLayer}
       <Checks doc={doc} rootId={node.id} onSelect={(id) => props.onSelectionChange([id])} />
     </div>
   );

@@ -1,6 +1,6 @@
 /**
- * P8-2: History end to end. An agent turn becomes its own revision (live in the History tab);
- * a revision opens read-only on the canvas; Compare lists what changed; Restore brings the
+ * P8-2: History end to end. Naming the current version saves it as a revision (live in the
+ * History tab); a revision opens read-only on the canvas; Compare lists what changed; Restore brings the
  * old version back as a new revision while every older revision stays, and Undo takes the
  * restore back. Another user can't list or download this project's revisions (T1).
  */
@@ -20,7 +20,7 @@ const applyOps = (page: Page, ops: unknown[]) =>
   );
 const frame = (page: Page) => page.locator('[data-zc-frame="desktop"]');
 
-test("agent revisions, preview, compare, non-destructive restore and undo", async ({
+test("revisions, preview, compare, non-destructive restore and undo", async ({
   page,
   context,
   browser,
@@ -32,18 +32,17 @@ test("agent revisions, preview, compare, non-destructive restore and undo", asyn
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page.getByText(/No saved versions yet/)).toBeVisible();
 
-  // An agent turn is its own revision, and it shows up live.
-  await page.getByRole("tab", { name: "Agent" }).click();
-  const box = page.getByRole("textbox", { name: "Message the agent" });
-  // The placeholder appears once the agent's socket is open.
-  await expect(box).toHaveAttribute("placeholder", "Describe a change…");
-  await box.fill("Add a hero section");
-  await box.press("Enter");
-  await expect(frame(page).getByText("Made by the agent")).toBeVisible();
-  await page.getByRole("tab", { name: "History" }).click();
+  // Naming the current version saves it as its own revision, and it shows up live.
+  // (MCP writes become revisions the same way; workers/mcp/src/mcp.integration.test.ts.)
   const versions = page.getByTestId("history-version");
+  await page
+    .getByRole("listitem")
+    .filter({ has: page.getByText("Current version") })
+    .hover();
+  await page.getByRole("button", { name: "Name this version" }).click();
+  await page.getByRole("textbox", { name: "Version name" }).fill("Add a hero section");
+  await page.getByRole("button", { name: "Save name" }).click();
   await expect(versions.filter({ hasText: "Add a hero section" })).toBeVisible();
-  await expect(page.getByRole("region", { name: /^Agent for / })).toBeVisible();
 
   // Later edit (not yet saved as a revision): the template's heading is deleted.
   const h1 = Object.values((await readDoc(page)).nodes).find((n) => n.tag === "h1");
@@ -51,7 +50,7 @@ test("agent revisions, preview, compare, non-destructive restore and undo", asyn
   await applyOps(page, [{ op: "deleteNode", nodeId: h1.id }]);
   await expect(frame(page).locator("h1")).toHaveCount(0);
 
-  // Preview the agent's version: read-only, heading back on the canvas.
+  // Preview the named version: read-only, heading back on the canvas.
   await versions.filter({ hasText: "Add a hero section" }).click();
   await expect(page.getByTestId("viewing-version")).toBeVisible();
   await expect(frame(page).locator("h1")).toHaveCount(1);
@@ -64,7 +63,7 @@ test("agent revisions, preview, compare, non-destructive restore and undo", asyn
   ).toBeDisabled();
   await page.screenshot({ path: "test-results/history/preview.png" });
 
-  // Compare the agent's version with the current one.
+  // Compare the named version with the current one.
   await page.getByRole("button", { name: "Compare" }).click();
   await versions.filter({ hasText: "Add a hero section" }).click();
   await versions.filter({ hasText: "Current version" }).click();

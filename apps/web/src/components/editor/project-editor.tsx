@@ -5,53 +5,27 @@
  * connection, offline cache and undo/redo live here; the editor only reads and sends ops.
  */
 import {
-  type AgentHost,
   type AssetHost,
   type CodeAccess,
   type CommentsHost,
+  type CopiedAssets,
   DesignEditor,
   type EditorHost,
   type ExportHost,
   type HistoryHost,
   type PickerHost,
-  type SkillOption,
+  type PublishHost,
 } from "@zerocanvas/editor";
 import { catalogFont, GOOGLE_FONTS } from "@zerocanvas/integrations";
 import type { DocClient, DocState } from "@zerocanvas/sync";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDesktopAgentHost } from "./use-desktop-agent";
 
 async function roomToken(projectId: string) {
   const res = await fetch(`/api/projects/${projectId}/room-token`, { method: "POST" });
   if (!res.ok) throw new Error(`Room token request failed (${res.status})`);
-  return (await res.json()) as { token: string; url: string; agentUrl: string | null };
-}
-
-/** The design agent (P7-4): the room token also opens the project's AgentSession. */
-function agentHost(projectId: string, builtin: SkillOption[]): AgentHost {
-  return {
-    async connect() {
-      const { token, agentUrl } = await roomToken(projectId);
-      if (!agentUrl) throw new Error("The agent isn't configured");
-      return new WebSocket(agentUrl, ["zerocanvas.v1", token]);
-    },
-    async skills() {
-      const res = await fetch("/api/skills");
-      if (!res.ok) return builtin;
-      const body = (await res.json()) as {
-        skills: { id: string; name: string; description: string }[];
-      };
-      return [
-        ...builtin,
-        ...body.skills.map((s) => ({
-          id: `user:${s.id}`,
-          name: s.name,
-          description: s.description,
-          source: "user" as const,
-        })),
-      ];
-    },
-  };
+  return (await res.json()) as { token: string; url: string };
 }
 
 /** Uploads go through a signed URL the app issues after checking the plan (P5-4). */
@@ -80,6 +54,23 @@ function assetHost(projectId: string): AssetHost {
       const { asset } = (await put.json()) as { asset: Parameters<AssetHost["url"]>[0] };
       return { ok: true, asset };
     },
+    async copy(sourceProjectId, assetIds) {
+      const res = await fetch(`/api/projects/${projectId}/assets/copies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sourceProjectId, assetIds }),
+      }).catch(() => null);
+      if (!res) return { ok: false, message: "The images couldn't be copied. Try again." };
+      if (!res.ok)
+        return {
+          ok: false,
+          message:
+            res.status === 404
+              ? "They belong to a project you can't reach from here."
+              : await errorOf(res, "The images couldn't be copied. Try again."),
+        };
+      return { ok: true, ...((await res.json()) as Omit<CopiedAssets, "ok">) };
+    },
     url: (asset, width) =>
       `/api/projects/${projectId}/files/${asset.key}${width ? `?w=${width}` : ""}`,
     async usage() {
@@ -91,6 +82,30 @@ function assetHost(projectId: string): AssetHost {
 }
 
 /** Image export: the server checks the plan's largest scale before rendering (P5-9). */
+/** Saves the generated project as a ZIP (Pro, P9-8). */
+async function downloadCode(
+  projectId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const res = await fetch(`/api/projects/${projectId}/exports/code`, { method: "POST" }).catch(
+    () => null,
+  );
+  const file = res?.ok ? await res.blob().catch(() => null) : null;
+  if (!file) {
+    const body = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+    return {
+      ok: false,
+      message: body?.error?.message ?? "The download didn't finish. Try again.",
+    };
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download =
+    /filename="([^"]+)"/.exec(res?.headers.get("content-disposition") ?? "")?.[1] ?? "project.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  return { ok: true };
+}
+
 function exportHost(projectId: string): ExportHost {
   const endpoint = `/api/projects/${projectId}/exports/image`;
   return {
@@ -111,7 +126,7 @@ function exportHost(projectId: string): ExportHost {
         } | null;
         return { ok: false, message: body?.error?.message ?? "The export failed. Try again." };
       }
-      return { ok: true, url: ((await res.json()) as { url: string }).url };
+      return { ok: true, image: await res.blob() };
     },
   };
 }
@@ -228,15 +243,56 @@ function historyHost(
   };
 }
 
+/** Publishing (P9-2) saves the current version first, so the link shows exactly that one. */
+function publishHost(
+  projectId: string,
+  history: HistoryHost,
+  openAt?: PublishHost["openAt"],
+): PublishHost {
+  const url = `/api/projects/${projectId}/temp-link`;
+  const github = `/api/projects/${projectId}/github`;
+  const vercel = `/api/projects/${projectId}/vercel`;
+  /** Saves the current state as a version and publishes that. */
+  const publish = async <T,>(to: string, input: object) => {
+    const saved = await history.checkpoint();
+    if (!saved.ok) return saved;
+    return call<T>(to, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...input, revisionId: saved.revisionId }),
+    });
+  };
+  return {
+    openAt,
+    link: () => call(url),
+    publishLink: (input) => publish(url, input),
+    removeLink: () => call(url, { method: "DELETE" }),
+    github: {
+      status: () => call(github),
+      publish: (input) => publish(github, input),
+      connectUrl: `/api/integrations/github/connect?project=${projectId}`,
+      disconnect: () => call("/api/integrations/github", { method: "DELETE" }),
+    },
+    vercel: {
+      status: () => call(vercel),
+      publish: (via) => publish(vercel, { via }),
+      connectUrl: `/api/integrations/vercel/connect?project=${projectId}`,
+      disconnect: () => call("/api/integrations/vercel", { method: "DELETE" }),
+    },
+  };
+}
+
 export function ProjectEditor({
   projectId,
   projectName,
   previewOrigin,
   codeAccess,
-  agentEnabled,
-  skills,
   me,
   initialThreadId,
+  openPublish,
+  openPreview,
+  readOnly,
+  mcpUrl = null,
 }: {
   projectId: string;
   projectName: string;
@@ -244,13 +300,17 @@ export function ProjectEditor({
   codeAccess: CodeAccess;
   /** The usercontent origin for Preview, or null where it isn't configured. */
   previewOrigin: string | null;
-  /** Whether the agent worker is configured on this server. */
-  agentEnabled: boolean;
-  /** Built-in skill packs for the Agent tab's picker. */
-  skills: SkillOption[];
+  /** Remote ZeroCanvas MCP URL (used by Desktop bridge when present). */
+  mcpUrl?: string | null;
   /** The signed-in user (comment author). */
   me: { id: string; name: string };
   initialThreadId: string | null;
+  /** Opens the Publish dialog: the user comes back from connecting a service. */
+  openPublish: PublishHost["openAt"];
+  /** Opens Preview on this page id (`?preview=`, P7-14). */
+  openPreview?: string;
+  /** Why the plan makes this project read-only, or null (BILLING §4 downgrade rule). */
+  readOnly: string | null;
 }) {
   const client = useRef<DocClient | null>(null);
   const [state, setState] = useState<DocState | null>(null);
@@ -311,10 +371,6 @@ export function ProjectEditor({
   const assets = useMemo(() => assetHost(projectId), [projectId]);
   const exports = useMemo(() => exportHost(projectId), [projectId]);
   const pickers = useMemo(() => pickerHost(projectId), [projectId]);
-  const agent = useMemo(
-    () => (agentEnabled ? agentHost(projectId, skills) : undefined),
-    [agentEnabled, projectId, skills],
-  );
   const meId = me.id;
   const meName = me.name;
   const comments = useMemo(
@@ -335,10 +391,15 @@ export function ProjectEditor({
       ),
     [projectId, historyListeners],
   );
-  const preview = useMemo(
-    () => (previewOrigin ? { origin: previewOrigin } : undefined),
-    [previewOrigin],
+  const publish = useMemo(
+    () => publishHost(projectId, history, openPublish),
+    [projectId, history, openPublish],
   );
+  const preview = useMemo(
+    () => (previewOrigin ? { origin: previewOrigin, openAt: openPreview } : undefined),
+    [previewOrigin, openPreview],
+  );
+  const desktopAgent = useDesktopAgentHost(projectId, mcpUrl);
   const host = useMemo<EditorHost>(
     () => ({
       projectName,
@@ -364,11 +425,30 @@ export function ProjectEditor({
       pickers,
       preview,
       code: codeAccess,
-      agent,
+      readOnly: readOnly
+        ? { message: readOnly, actionHref: "/settings/billing", actionLabel: "See plans" }
+        : null,
+      downloadCode: () => downloadCode(projectId),
       comments,
       history,
+      publish,
+      desktopAgent,
     }),
-    [projectName, state, assets, exports, pickers, preview, codeAccess, agent, comments, history],
+    [
+      projectId,
+      projectName,
+      state,
+      assets,
+      exports,
+      pickers,
+      preview,
+      codeAccess,
+      readOnly,
+      comments,
+      history,
+      publish,
+      desktopAgent,
+    ],
   );
 
   return <DesignEditor host={host} backHref="/dashboard" Link={Link} />;

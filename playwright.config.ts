@@ -14,6 +14,8 @@ const usercontentURL = process.env.ZEROCANVAS_E2E_USERCONTENT_URL ?? "http://127
 const agentURL = process.env.ZEROCANVAS_E2E_AGENT_URL ?? "http://127.0.0.1:8788";
 // The MCP worker (8789, P7-6). The web app's ZEROCANVAS_MCP_URL must point at the same place.
 const mcpURL = process.env.ZEROCANVAS_E2E_MCP_URL ?? "http://127.0.0.1:8789";
+// The jobs worker (8790, P9-2) builds temporary links, with a stand-in for the build sandbox.
+const jobsURL = process.env.ZEROCANVAS_E2E_JOBS_URL ?? "http://127.0.0.1:8790";
 // Realtime, agent and MCP share a dev registry: the agent calls ProjectRoom over a DO binding.
 const roomsRegistry = join(tmpdir(), "zerocanvas-e2e-wrangler-registry");
 
@@ -56,7 +58,7 @@ export default defineConfig({
           timeout: 180_000,
         },
         {
-          // The agent worker (AgentSession) with the local mock model (ZEROCANVAS_AGENT_MOCK=1).
+          // The agent (tools) worker: AgentTools for MCP, screenshots, image and code exports.
           command: "pnpm --filter @zerocanvas/worker-agent dev",
           env: { WRANGLER_REGISTRY_PATH: roomsRegistry },
           url: `${agentURL}/health`,
@@ -69,6 +71,14 @@ export default defineConfig({
           command: "pnpm --filter @zerocanvas/worker-mcp dev",
           env: { WRANGLER_REGISTRY_PATH: roomsRegistry },
           url: `${mcpURL}/health`,
+          reuseExistingServer: !process.env.CI,
+          stdout: "pipe",
+          timeout: 180_000,
+        },
+        {
+          command: "pnpm --filter @zerocanvas/worker-jobs dev",
+          env: { WRANGLER_REGISTRY_PATH: join(tmpdir(), "zerocanvas-e2e-wrangler-registry-jobs") },
+          url: `${jobsURL}/health`,
           reuseExistingServer: !process.env.CI,
           stdout: "pipe",
           timeout: 180_000,

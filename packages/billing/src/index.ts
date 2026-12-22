@@ -1,8 +1,6 @@
-/** Plans, limits, usage counters. Payments (Polar) arrive in P10. */
+/** Plans, limits, usage counters, and the payments provider (Polar). */
 export {
   assertWithinLimit,
-  CREDIT_INPUT_TOKENS,
-  CREDIT_OUTPUT_TOKENS,
   codeAccess,
   type FeatureKey,
   featureFor,
@@ -15,8 +13,43 @@ export {
   type PlanFeatures,
   type PlanId,
   type PlanLimits,
+  type PlanState,
   planForWorkspace,
-  turnCredits,
   UNLIMITED,
   usagePeriod,
+  weekStart,
 } from "./plans.ts";
+export {
+  type BillingEvent,
+  type BillingProvider,
+  BillingProviderError,
+  type CheckoutInput,
+  type OrderEvent,
+  type PolarServer,
+  parseBillingEvent,
+  polarProvider,
+  type SubscriptionEvent,
+  signWebhook,
+  verifyWebhook,
+  WEBHOOK_TOLERANCE_S,
+  type WebhookHeaders,
+} from "./polar.ts";
+export {
+  PAST_DUE_GRACE_MS,
+  PRICES,
+  PRODUCT_KEYS,
+  type ProductKey,
+  RENEWAL_GRACE_MS,
+  resolvePlan,
+  type SubscriptionFacts,
+  type SubscriptionStatus,
+  subscriptionPaidUntil,
+  TRIAL_DAYS,
+  trialEnd,
+} from "./subscription.ts";
+export {
+  nextPeriodStart,
+  type UsageLevel,
+  usageLevel,
+  WARN_AT,
+} from "./usage.ts";

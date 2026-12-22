@@ -14,6 +14,19 @@ export const ASSET_LIMIT_REACHED = { limitReached: true } as const;
 export function assetsRepo(db: Db, workspaceId: string) {
   /** Distinct stored objects of the workspace (a re-upload of the same file is free). */
   const objects = sql`(select r2_key, max(bytes) as bytes from ${assets} where workspace_id = ${workspaceId} group by r2_key)`;
+  /**
+   * Whether any project of the workspace has a row for the stored file. Files are shared
+   * by content across the workspace's projects, so this decides if the object may go.
+   */
+  async function keyInUse(r2Key: string): Promise<boolean> {
+    const rows = await db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.workspaceId, workspaceId), eq(assets.r2Key, r2Key)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
   return {
     async usage(): Promise<StorageUsage> {
       const rows = await db.all<{ bytes: number | null; files: number }>(
@@ -74,6 +87,8 @@ export function assetsRepo(db: Db, workspaceId: string) {
       return rows[0] ?? null;
     },
 
+    keyInUse,
+
     async listForProject(projectId: string): Promise<AssetRow[]> {
       return db
         .select()
@@ -98,12 +113,7 @@ export function assetsRepo(db: Db, workspaceId: string) {
         .returning();
       const deleted = rows[0] ?? null;
       if (!deleted) return { deleted, keyStillUsed: false };
-      const others = await db
-        .select({ id: assets.id })
-        .from(assets)
-        .where(and(eq(assets.workspaceId, workspaceId), eq(assets.r2Key, deleted.r2Key)))
-        .limit(1);
-      return { deleted, keyStillUsed: others.length > 0 };
+      return { deleted, keyStillUsed: await keyInUse(deleted.r2Key) };
     },
   };
 }

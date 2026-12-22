@@ -102,7 +102,8 @@
       "desktop": "background-image: url(/assets/photo.png); background-size: auto; background-repeat: repeat;"
     },
     "pic": {
-      "desktop": "object-fit: cover;"
+      "desktop": "object-position: 30% 70%; object-fit: cover;",
+      "mobile": "object-position: 100% 0%;"
     },
     "title": {
       "desktop": "font-family: var(--zc-font-inter, \"Inter\"); font-size: 3rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; text-align: center; text-decoration-line: line-through; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #111111;"
@@ -131,13 +132,13 @@
       "start": 150
     },
     {
-      "end": 5507,
+      "end": 5548,
       "node": "id2",
       "path": "app/page.tsx",
       "start": 389
     },
     {
-      "end": 5493,
+      "end": 5534,
       "node": "hero",
       "path": "app/page.tsx",
       "start": 448
@@ -149,64 +150,64 @@
       "start": 1217
     },
     {
-      "end": 2117,
+      "end": 2158,
       "node": "pic",
       "path": "app/page.tsx",
       "start": 1735
     },
     {
-      "end": 2479,
+      "end": 2520,
       "node": "cta",
       "path": "app/page.tsx",
-      "start": 2128
+      "start": 2169
     },
     {
-      "end": 2461,
+      "end": 2502,
       "node": "ctaLabel",
       "path": "app/page.tsx",
-      "start": 2421
+      "start": 2462
     },
     {
-      "end": 2892,
+      "end": 2933,
       "node": "card",
       "path": "app/page.tsx",
-      "start": 2490
+      "start": 2531
     },
     {
-      "end": 2875,
+      "end": 2916,
       "node": "cardTitle",
       "path": "app/page.tsx",
-      "start": 2768
+      "start": 2809
     },
     {
-      "end": 3762,
+      "end": 3803,
       "node": "icon",
       "path": "app/page.tsx",
-      "start": 2903
+      "start": 2944
     },
     {
-      "end": 4291,
+      "end": 4332,
       "node": "map",
       "path": "app/page.tsx",
-      "start": 3773
+      "start": 3814
     },
     {
-      "end": 4864,
+      "end": 4905,
       "node": "widget",
       "path": "app/page.tsx",
-      "start": 4302
+      "start": 4343
     },
     {
-      "end": 5157,
+      "end": 5198,
       "node": "mail",
       "path": "app/page.tsx",
-      "start": 4875
+      "start": 4916
     },
     {
-      "end": 5474,
+      "end": 5515,
       "node": "blankPic",
       "path": "app/page.tsx",
-      "start": 5168
+      "start": 5209
     },
     {
       "end": 517,

@@ -3,8 +3,10 @@ export {
   type AuthEmail,
   type CommentNotification,
   type EmailMessage,
+  type ReviewNotification,
   renderAuthEmail,
   renderCommentEmail,
+  renderReviewEmail,
 } from "./messages.tsx";
 export {
   createEmailSender,

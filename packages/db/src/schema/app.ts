@@ -17,6 +17,12 @@ export const workspaces = sqliteTable("workspaces", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  /**
+   * The plan, kept in step with `subscriptions` and `trials` by `billing.apply*` (P10-1).
+   * Pro lapses on its own at `plan_expires_at`, so a lost webhook can't leave Pro on forever.
+   */
+  planId: text("plan_id").notNull().default("free"),
+  planExpiresAt: integer("plan_expires_at", { mode: "timestamp_ms" }),
 });
 
 export const workspaceMembers = sqliteTable(
@@ -54,8 +60,18 @@ export const projects = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
     /** Soft delete: restorable for 30 days, then purged. */
     deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+    /**
+     * Set when the purge job (P10-8) claims an expired project, and never cleared: from then
+     * on restore refuses it, so a restore racing the purge can't bring back a half-purged
+     * project. The row goes last, so a failed run leaves it here for the next one to finish.
+     */
+    purgeStartedAt: integer("purge_started_at", { mode: "timestamp_ms" }),
   },
-  (t) => [index("projects_workspace_id_idx").on(t.workspaceId, t.deletedAt)],
+  (t) => [
+    index("projects_workspace_id_idx").on(t.workspaceId, t.deletedAt),
+    // The daily purge looks for expired deletions across every workspace.
+    index("projects_deleted_at_idx").on(t.deletedAt),
+  ],
 );
 
 /** Usage counters per workspace, billing period (e.g. `2026-11` or `all`) and metric. */
@@ -160,8 +176,7 @@ export const assets = sqliteTable(
 );
 
 /**
- * Third-party credentials per workspace (ARCHITECTURE §11): the BYO Anthropic key (P7-2), later
- * GitHub and Vercel. `encryptedToken` is sealed by `@zerocanvas/integrations` (AES-GCM) before it
+ * Third-party credentials per workspace (ARCHITECTURE §11): GitHub and Vercel. `encryptedToken` is sealed by `@zerocanvas/integrations` (AES-GCM) before it
  * reaches the database; this package never sees plaintext.
  */
 export const integrations = sqliteTable(
@@ -244,6 +259,13 @@ export const comments = sqliteTable(
     authorId: text("author_id").references(() => users.id, { onDelete: "set null" }),
     /** Shown when the author account is gone (and for temp-link guests in P9-3). */
     authorName: text("author_name").notNull(),
+    /** A visitor of a temporary link (P9-3); null for members. */
+    guestEmail: text("guest_email"),
+    /**
+     * The MCP client that wrote it for the author (P7-11), as the client named itself when it
+     * registered; null when a person wrote it. Shown next to the author, as plain text.
+     */
+    agentClient: text("agent_client"),
     body: text("body").notNull(),
     mentions: text("mentions", { mode: "json" }).notNull().$type<string[]>(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
@@ -251,3 +273,158 @@ export const comments = sqliteTable(
   },
   (t) => [index("comments_thread_idx").on(t.threadId, t.createdAt)],
 );
+
+export const BUILD_STATUSES = ["queued", "building", "ready", "failed"] as const;
+export type BuildStatus = (typeof BUILD_STATUSES)[number];
+
+/**
+ * Static builds of a project (ARCHITECTURE §10, P9-1). The site is stored in R2 under
+ * `ws/<workspaceId>/builds/<id>/site/`. Temporary links serve a build.
+ */
+export const builds = sqliteTable(
+  "builds",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** The version built (no foreign key: retention may remove the revision later). */
+    revisionId: text("revision_id").notNull(),
+    status: text("status", { enum: BUILD_STATUSES }).notNull(),
+    /** Why it failed (`BuildError` in `@zerocanvas/protocol`). */
+    error: text("error"),
+    files: integer("files"),
+    bytes: integer("bytes"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [index("builds_project_idx").on(t.workspaceId, t.projectId, t.createdAt)],
+);
+
+/** A project's temporary link (P9-2): one per project, so updating it keeps its address. */
+export const tempLinks = sqliteTable(
+  "temp_links",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** The subdomain. */
+    host: text("host").notNull().unique(),
+    /** What visitors see; null until the first build is ready. */
+    buildId: text("build_id"),
+    /** The newest build; it replaces `buildId` when it succeeds. */
+    nextBuildId: text("next_build_id"),
+    passwordHash: text("password_hash"),
+    /** Lets visitors comment and approve (P9-3). It is in the page, so it only keeps others out. */
+    reviewKey: text("review_key"),
+    approvedBy: text("approved_by"),
+    approvedAt: integer("approved_at", { mode: "timestamp_ms" }),
+    badge: integer("badge", { mode: "boolean" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("temp_links_workspace_idx").on(t.workspaceId, t.expiresAt)],
+);
+
+/** Where a project is published, and its latest run (P9-4, P9-5). One row per service. */
+export const publishes = sqliteTable(
+  "publishes",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["github", "vercel"] }).notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** The repository and branch, or the Vercel project. */
+    target: text("target", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    /** What the last successful run left there; null before it, and when the target changes. */
+    last: text("last", { mode: "json" }).$type<Record<string, unknown>>(),
+    runId: text("run_id").notNull(),
+    revisionId: text("revision_id").notNull(),
+    status: text("status", { enum: ["queued", "working", "done", "failed"] }).notNull(),
+    error: text("error"),
+    /** A branch someone else changed: its head, so the user can decide to build on it. */
+    movedTo: text("moved_to"),
+    acceptedHead: text("accepted_head"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.provider] }),
+    index("publishes_run_idx").on(t.workspaceId, t.runId),
+  ],
+);
+
+/** A workspace's subscription with the payments provider (P10-1). Webhooks write it. */
+export const subscriptions = sqliteTable("subscriptions", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  provider: text("provider", { enum: ["polar"] }).notNull(),
+  subscriptionId: text("subscription_id").notNull(),
+  customerId: text("customer_id"),
+  /** Our product key (`pro-monthly`, `pro-yearly`), not the provider's id. */
+  productKey: text("product_key").notNull(),
+  status: text("status").notNull(),
+  currentPeriodStart: integer("current_period_start", { mode: "timestamp_ms" }),
+  currentPeriodEnd: integer("current_period_end", { mode: "timestamp_ms" }),
+  cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull(),
+  endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+  /** The provider's `modified_at` of the newest event applied; older events are ignored. */
+  providerModifiedAt: integer("provider_modified_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/**
+ * Projects an MCP connection created itself (P7-13), so they are part of what it may reach. The
+ * projects picked at consent stay in the OAuth grant's encrypted props, which can only change at a
+ * token refresh; this table applies at once. `grantId` is the OAuth provider's id (no foreign key:
+ * grants live in KV); revoking the connection deletes its rows.
+ */
+export const mcpGrantProjects = sqliteTable(
+  "mcp_grant_projects",
+  {
+    grantId: text("grant_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.grantId, t.projectId] })],
+);
+
+/**
+ * Pro trials, once per account (BILLING §4). Keyed by a hash of the normalized email, so a
+ * deleted and re-created account can't start another; no address is stored.
+ */
+export const trials = sqliteTable("trials", {
+  emailHash: text("email_hash").primaryKey(),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+  workspaceId: text("workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
+  startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/** Webhook deliveries already handled, by provider event id (idempotency, SECURITY T10). */
+export const webhookEvents = sqliteTable("webhook_events", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  type: text("type").notNull(),
+  workspaceId: text("workspace_id"),
+  /** applied | ignored | stale */
+  outcome: text("outcome").notNull(),
+  receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+});

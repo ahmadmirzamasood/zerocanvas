@@ -1,6 +1,7 @@
 import { imageExportInput } from "@zerocanvas/protocol";
 import { json, notFound, readJson, withWorkspace } from "@/lib/server/api";
-import { imageExportLimits, requestImageExport } from "@/lib/server/exports";
+import { getServerContext } from "@/lib/server/context";
+import { exportImage, imageExportLimits } from "@/lib/server/exports";
 import { parseProjectId } from "@/lib/server/projects";
 
 export const dynamic = "force-dynamic";
@@ -11,8 +12,9 @@ export const GET = withWorkspace<{ projectId: string }>(async (ctx, _request, { 
   return json({ limits: imageExportLimits(ctx) });
 });
 
-/** Exports a page as an image at one breakpoint, format and scale. */
+/** Answers with the image of a page or layer at one breakpoint, format and scale. */
 export const POST = withWorkspace<{ projectId: string }>(async (ctx, request, { projectId }) => {
   const input = imageExportInput.parse(await readJson(request));
-  return json(await requestImageExport(ctx, projectId, input), 201);
+  const { env } = await getServerContext();
+  return exportImage(ctx, env as unknown as Record<string, unknown>, projectId, input);
 });

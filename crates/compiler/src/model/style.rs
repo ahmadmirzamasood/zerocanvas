@@ -309,6 +309,16 @@ pub struct Props {
     pub blend: Option<Blend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blur: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focal: Option<Focal>,
+}
+
+/// Crop focal point in whole percent from the top-left (`object-position`, P4B-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Focal {
+    pub x: u8,
+    pub y: u8,
 }
 
 /// Desktop base values plus tablet/mobile overrides.

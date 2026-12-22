@@ -62,8 +62,26 @@ test("page inspector: selection colors, guides per breakpoint, export", async ({
     format: "webp",
     scale: 2,
   });
-  // Rendering needs the preview (P5-7) and the export worker (P9-7): a plain message for now.
-  await expect(p.getByRole("alert")).toContainText("Image export isn't available yet");
+  // The image itself: workers/agent/src/export.integration.test.ts (needs Browser Rendering).
+  // Here the server's answer is replaced, to see the file being saved, for one layer too.
+  await page.route(`**/api/projects/${pid}/exports/image`, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ contentType: "image/webp", body: "image" })
+      : route.fallback(),
+  );
+  const saved = async (button: string) => {
+    const download = page.waitForEvent("download");
+    await p.getByRole("button", { name: button }).click();
+    return (await download).suggestedFilename();
+  };
+  expect(await saved("Export Home (Desktop)")).toBe("Home-desktop@2x.webp");
+  await page.getByRole("button", { name: /^Hero ./ }).click();
+  const layer = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/image"));
+  expect(await saved("Export Hero (Desktop)")).toBe("Hero-desktop@1x.png");
+  expect((await layer).postDataJSON()).toHaveProperty("nodeId");
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  await p.getByLabel("Export format").selectOption("jpeg");
+  if (shots) await page.screenshot({ path: `${shots}/layer-export.png` });
 
   // The server enforces the plan's largest scale and validates the input.
   const api = (data: unknown, ctx = context) =>
@@ -84,7 +102,4 @@ test("page inspector: selection colors, guides per breakpoint, export", async ({
   expect((await api({ ...body, scale: 1 }, other)).status()).toBe(404);
   expect((await other.request.get(`/api/projects/${pid}/exports/image`)).status()).toBe(404);
   await other.close();
-
-  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
-  if (shots) await page.screenshot({ path: `${shots}/page-extras.png` });
 });

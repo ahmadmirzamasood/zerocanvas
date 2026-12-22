@@ -1,8 +1,11 @@
 import { limitFor, PLANS, planForWorkspace } from "@zerocanvas/billing";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { SignOutButton } from "@/components/auth/auth-forms";
 import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
 import { ProjectCard, TrashRow } from "@/components/dashboard/projects";
+import { UsageWarning } from "@/components/dashboard/usage-warning";
+import { usageStatus } from "@/lib/server/billing";
 import { toDto } from "@/lib/server/projects";
 import { requireWorkspace } from "@/lib/server/session";
 
@@ -13,11 +16,13 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard · ZeroCanvas" };
 
 export default async function DashboardPage() {
-  const { user, workspace, repos } = await requireWorkspace();
+  const ctx = await requireWorkspace();
+  const { user, workspace, repos } = ctx;
   const [projects, trash] = await Promise.all([repos.projects.list(), repos.projects.listTrash()]);
   const now = Date.now();
   const plan = planForWorkspace(workspace);
   const max = limitFor(plan, "projects");
+  const [readOnly, usage] = await Promise.all([repos.projects.readOnlyIds(max), usageStatus(ctx)]);
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col gap-8 px-4 py-8">
       <header className="flex items-center justify-between gap-4">
@@ -28,12 +33,20 @@ export default async function DashboardPage() {
           </span>
         </div>
         <div className="flex items-center gap-3 text-sm">
+          <Link href="/settings/usage" className="text-muted-foreground hover:text-foreground">
+            Usage
+          </Link>
+          <Link href="/settings/billing" className="text-muted-foreground hover:text-foreground">
+            {plan === "free" ? "Upgrade" : "Billing"}
+          </Link>
           <span data-testid="signed-in-email" className="truncate">
             {user.email}
           </span>
           <SignOutButton />
         </div>
       </header>
+
+      <UsageWarning usage={usage} />
 
       <section aria-labelledby="projects-heading" className="grid gap-4">
         <div className="flex items-center justify-between gap-4">
@@ -42,21 +55,31 @@ export default async function DashboardPage() {
               Projects
             </h1>
             <p className="text-xs text-muted-foreground" data-testid="project-usage">
-              {Number.isFinite(max)
-                ? `${projects.length} of ${max} projects · ${PLANS[plan].name} plan`
-                : `${projects.length} projects · ${PLANS[plan].name} plan`}
+              {Number.isFinite(max) && projects.length > max
+                ? `${projects.length} projects · the ${PLANS[plan].name} plan edits the newest ${max}`
+                : Number.isFinite(max)
+                  ? `${projects.length} of ${max} projects · ${PLANS[plan].name} plan`
+                  : `${projects.length} projects · ${PLANS[plan].name} plan`}
             </p>
           </div>
           <NewProjectDialog />
         </div>
         {projects.length === 0 ? (
-          <p className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-            No projects yet. Create one to start designing.
-          </p>
+          <div className="grid justify-items-center gap-2 rounded-xl border border-dashed p-10 text-center text-sm">
+            <h2 className="text-base font-medium">Start your first site</h2>
+            <p className="max-w-md text-muted-foreground">
+              Choose New project, then a starting point (Blank, Landing page, Portfolio or SaaS) and
+              the code you want: Next.js or Astro. The template is only a start; change any of it.
+            </p>
+            <p className="max-w-md text-muted-foreground">
+              New to ZeroCanvas? In the editor, the ? button in the top bar takes you on a short
+              tour.
+            </p>
+          </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Projects">
             {projects.map((p) => (
-              <ProjectCard key={p.id} project={toDto(p)} />
+              <ProjectCard key={p.id} project={{ ...toDto(p), readOnly: readOnly.has(p.id) }} />
             ))}
           </ul>
         )}

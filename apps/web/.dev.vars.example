@@ -33,6 +33,11 @@ UNSPLASH_ACCESS_KEY=
 # than the app: cookies are scoped by host, not port, so 127.0.0.1 rather than localhost.
 ZEROCANVAS_USERCONTENT_URL=http://127.0.0.1:8791
 
+# --- Temporary links (P9-2). Their address, with * for the link's name, and the jobs worker
+# (workers/jobs, port 8790), which builds them. Deployed apps use the queue instead.
+ZEROCANVAS_SITES_URL=http://*.localhost:8791
+ZEROCANVAS_JOBS_URL=http://127.0.0.1:8790
+
 # --- Integrations (P7-2). Seals stored third-party keys; must equal INTEGRATIONS_KEY in
 # workers/agent/.dev.vars. Real ones are Workers secrets.
 INTEGRATIONS_KEY=local-dev-only-integrations-key-0123456789
@@ -42,3 +47,20 @@ ZEROCANVAS_AGENT_URL=ws://127.0.0.1:8788
 
 # --- MCP (P7-6). The MCP worker (workers/mcp, port 8789): the consent page sends users back there.
 ZEROCANVAS_MCP_URL=http://127.0.0.1:8789
+
+# --- Security contact (P10-4): a mailto: or https: URI for /.well-known/security.txt. Without
+# it, security.txt points to the /security policy page.
+# ZEROCANVAS_SECURITY_CONTACT=mailto:security@example.com
+
+# --- Billing (P10-1, docs/runbooks/billing-setup.md). 1 = local mock Polar: checkout and the
+# portal are local pages that send signed webhooks to /api/billing/webhooks/polar (local only).
+ZEROCANVAS_BILLING_MOCK=1
+# Real Polar (staging: sandbox, production: production). Workers secrets elsewhere.
+POLAR_SERVER=sandbox
+POLAR_ACCESS_TOKEN=
+POLAR_WEBHOOK_SECRET=
+POLAR_PRODUCT_PRO_MONTHLY=
+POLAR_PRODUCT_PRO_YEARLY=
+# Top-up packs (P10-2): one-time products, 500 agent credits ($10) and 10,000 MCP calls ($5).
+POLAR_PRODUCT_TOPUP_CREDITS=
+POLAR_PRODUCT_TOPUP_MCP=

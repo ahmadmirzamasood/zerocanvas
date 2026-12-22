@@ -22,6 +22,5 @@ test("health endpoint reaches every Cloudflare binding", async ({ request }) => 
     kv: "ok",
     queue: "ok",
     projectRoom: "ok",
-    agentSession: "ok",
   });
 });

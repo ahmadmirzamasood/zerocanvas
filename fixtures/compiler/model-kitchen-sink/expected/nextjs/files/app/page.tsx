@@ -29,7 +29,7 @@ export default function HomePage() {
             alt="A photo"
             width={800}
             height={600}
-            className="image zc-anim zc-view zc-blur [--zc-opacity:0] [--zc-x:-40px] [--zc-y:24px] [--zc-scale:0.9] [--zc-rotate:-5deg] [--zc-blur:8px] [--zc-delay:180ms] [--zc-ease:cubic-bezier(0.34,1.56,0.64,1)] tablet:[animation:none] object-cover"
+            className="image object-[30%_70%] mobile:object-[100%_0%] zc-anim zc-view zc-blur [--zc-opacity:0] [--zc-x:-40px] [--zc-y:24px] [--zc-scale:0.9] [--zc-rotate:-5deg] [--zc-blur:8px] [--zc-delay:180ms] [--zc-ease:cubic-bezier(0.34,1.56,0.64,1)] tablet:[animation:none] object-cover"
           />
           <Link
             href="/about"

@@ -7,7 +7,8 @@
  */
 import { Button } from "@zerocanvas/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@zerocanvas/ui/components/popover";
-import { GitBranchIcon, LockIcon } from "lucide-react";
+import { DownloadIcon, GitBranchIcon, LockIcon } from "lucide-react";
+import { useState } from "react";
 
 /** What the workspace's plan allows with generated code (from `@zerocanvas/billing`). */
 export type CodeAccess = { copy: boolean; export: boolean; githubPush: boolean };
@@ -25,8 +26,18 @@ export function ReadOnlyBadge() {
   );
 }
 
-export function EditCodeCallToAction({ access }: { access: CodeAccess }) {
+/** Saves the project as a ZIP; the message says what went wrong. */
+export type DownloadCode = () => Promise<{ ok: true } | { ok: false; message: string }>;
+
+export function EditCodeCallToAction(props: { access: CodeAccess; onDownload?: DownloadCode }) {
+  const { access, onDownload } = props;
   const pro = access.export || access.githubPush;
+  const [status, setStatus] = useState<{ busy: boolean; problem?: string }>({ busy: false });
+  const download = async () => {
+    setStatus({ busy: true });
+    const r = await onDownload?.();
+    setStatus({ busy: false, problem: r && !r.ok ? r.message : undefined });
+  };
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -45,9 +56,20 @@ export function EditCodeCallToAction({ access }: { access: CodeAccess }) {
         </p>
         <p className="text-muted-foreground">
           {pro
-            ? "Export and GitHub push will be in the Publish menu once publishing is available."
+            ? "To push the code to GitHub, choose Publish, then GitHub."
             : "Code export and GitHub push are part of Pro. On Free you can view the code and publish one project to Vercel."}
         </p>
+        {access.export && onDownload ? (
+          <Button size="sm" className="h-8 gap-1.5" disabled={status.busy} onClick={download}>
+            <DownloadIcon className="size-3.5" aria-hidden />
+            {status.busy ? "Preparing ZIP…" : "Download ZIP"}
+          </Button>
+        ) : null}
+        {status.problem ? (
+          <p role="alert" className="text-destructive">
+            {status.problem}
+          </p>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

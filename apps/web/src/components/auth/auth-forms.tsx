@@ -15,6 +15,13 @@ function field(form: FormData, name: string): string {
   return String(form.get(name) ?? "").trim();
 }
 
+type Captcha = ReturnType<typeof useTurnstile>;
+
+const WAIT_FOR_CAPTCHA = "Wait for the security check to finish.";
+
+const captchaOptions = ({ token }: Captcha) =>
+  token ? { headers: { "x-captcha-response": token } } : {};
+
 function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
@@ -73,17 +80,36 @@ export function OAuthButtons({ providers, next }: { providers: Provider[]; next:
   );
 }
 
-export function PasswordSignInForm({ next }: { next: string }) {
+/** Both ways in with an email address, sharing one security check. */
+export function EmailSignInForms({ siteKey, next }: { siteKey: string | null; next: string }) {
+  const captcha = useTurnstile(siteKey);
+  return (
+    <>
+      <PasswordSignInForm captcha={captcha} next={next} />
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        or
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <MagicLinkForm captcha={captcha} next={next} />
+    </>
+  );
+}
+
+function PasswordSignInForm({ captcha, next }: { captcha: Captcha; next: string }) {
   const router = useRouter();
   const { pending, error, run } = useSubmit();
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     run(async () => {
+      if (captcha.enabled && !captcha.token) return WAIT_FOR_CAPTCHA;
       const { error } = await authClient.signIn.email({
         email: field(form, "email"),
         password: String(form.get("password") ?? ""),
+        fetchOptions: captchaOptions(captcha),
       });
+      captcha.reset();
       if (error) return authErrorMessage(error);
       router.push(next);
       router.refresh();
@@ -111,6 +137,7 @@ export function PasswordSignInForm({ next }: { next: string }) {
           required
         />
       </div>
+      {captcha.slot}
       <ErrorText>{error}</ErrorText>
       <Button type="submit" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
@@ -119,8 +146,7 @@ export function PasswordSignInForm({ next }: { next: string }) {
   );
 }
 
-export function MagicLinkForm({ siteKey, next }: { siteKey: string | null; next: string }) {
-  const captcha = useTurnstile(siteKey);
+function MagicLinkForm({ captcha, next }: { captcha: Captcha; next: string }) {
   const { pending, error, run } = useSubmit();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -128,12 +154,12 @@ export function MagicLinkForm({ siteKey, next }: { siteKey: string | null; next:
     const form = new FormData(e.currentTarget);
     const email = field(form, "email");
     run(async () => {
-      if (captcha.enabled && !captcha.token) return "Wait for the security check to finish.";
+      if (captcha.enabled && !captcha.token) return WAIT_FOR_CAPTCHA;
       const { error } = await authClient.signIn.magicLink({
         email,
         callbackURL: next,
         errorCallbackURL: "/sign-in?error=link",
-        fetchOptions: captcha.token ? { headers: { "x-captcha-response": captcha.token } } : {},
+        fetchOptions: captchaOptions(captcha),
       });
       captcha.reset();
       if (error) return authErrorMessage(error);
@@ -154,7 +180,6 @@ export function MagicLinkForm({ siteKey, next }: { siteKey: string | null; next:
         <Label htmlFor="magic-email">Email</Label>
         <Input id="magic-email" name="email" type="email" autoComplete="email" required />
       </div>
-      {captcha.slot}
       <ErrorText>{error}</ErrorText>
       <Button type="submit" variant="secondary" disabled={pending}>
         {pending ? "Sending…" : "Email me a sign-in link"}
@@ -172,13 +197,13 @@ export function SignUpForm({ siteKey }: { siteKey: string | null }) {
     const form = new FormData(e.currentTarget);
     const email = field(form, "email");
     run(async () => {
-      if (captcha.enabled && !captcha.token) return "Wait for the security check to finish.";
+      if (captcha.enabled && !captcha.token) return WAIT_FOR_CAPTCHA;
       const { error } = await authClient.signUp.email({
         name: field(form, "name"),
         email,
         password: String(form.get("password") ?? ""),
         callbackURL: "/dashboard",
-        fetchOptions: captcha.token ? { headers: { "x-captcha-response": captcha.token } } : {},
+        fetchOptions: captchaOptions(captcha),
       });
       captcha.reset();
       if (error) return authErrorMessage(error);
@@ -220,17 +245,21 @@ export function SignUpForm({ siteKey }: { siteKey: string | null }) {
   );
 }
 
-export function ForgotPasswordForm() {
+export function ForgotPasswordForm({ siteKey }: { siteKey: string | null }) {
+  const captcha = useTurnstile(siteKey);
   const { pending, error, run } = useSubmit();
   const [sent, setSent] = useState(false);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     run(async () => {
+      if (captcha.enabled && !captcha.token) return WAIT_FOR_CAPTCHA;
       const { error } = await authClient.requestPasswordReset({
         email: field(form, "email"),
         redirectTo: "/reset-password",
+        fetchOptions: captchaOptions(captcha),
       });
+      captcha.reset();
       if (error) return authErrorMessage(error);
       setSent(true);
       return null;
@@ -249,6 +278,7 @@ export function ForgotPasswordForm() {
         <Label htmlFor="forgot-email">Email</Label>
         <Input id="forgot-email" name="email" type="email" autoComplete="email" required />
       </div>
+      {captcha.slot}
       <ErrorText>{error}</ErrorText>
       <Button type="submit" disabled={pending}>
         {pending ? "Sending…" : "Send reset link"}

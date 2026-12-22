@@ -20,8 +20,18 @@
   // production set it when their app hostnames exist (docs/runbooks/cloudflare-setup.md).
   "vars": {
     "ZEROCANVAS_ENV": "local",
-    "ZEROCANVAS_APP_ORIGIN": "http://localhost:3000"
+    "ZEROCANVAS_APP_ORIGIN": "http://localhost:3000",
+    // Temporary links are subdomains of this. Staging and production set it with their domain.
+    "ZEROCANVAS_SITES_DOMAIN": "localhost"
   },
+  // Password tries per link and visitor.
+  "ratelimits": [
+    {
+      "name": "PASSWORD_LIMIT",
+      "namespace_id": "9101",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
   "kv_namespaces": [
     {
       "binding": "CONFIG"
@@ -36,12 +46,31 @@
   "env": {
     "staging": {
       "name": "zerocanvas-sites-staging",
+      // Until production launches, staging's temporary links use the free one-level wildcard
+      // certificate on zerocanvas.site. The wildcard route needs a proxied `*` DNS record;
+      // usercontent-staging (Preview, Embed) is a Custom Domain, which takes precedence.
       "vars": {
-        "ZEROCANVAS_ENV": "staging"
+        "ZEROCANVAS_ENV": "staging",
+        "ZEROCANVAS_APP_ORIGIN": "https://staging.zerocanvas.app",
+        "ZEROCANVAS_SITES_DOMAIN": "zerocanvas.site"
       },
+      "routes": [
+        { "pattern": "usercontent-staging.zerocanvas.site", "custom_domain": true },
+        { "pattern": "*.zerocanvas.site/*", "zone_name": "zerocanvas.site" }
+      ],
+      "workers_dev": true,
+      // Password tries per link and visitor.
+      "ratelimits": [
+        {
+          "name": "PASSWORD_LIMIT",
+          "namespace_id": "9102",
+          "simple": { "limit": 10, "period": 60 }
+        }
+      ],
       "kv_namespaces": [
         {
-          "binding": "CONFIG"
+          "binding": "CONFIG",
+          "id": "aac588e760884c5f840c74ab50032690"
         }
       ],
       "r2_buckets": [
@@ -54,8 +83,17 @@
     "production": {
       "name": "zerocanvas-sites-production",
       "vars": {
-        "ZEROCANVAS_ENV": "production"
+        "ZEROCANVAS_ENV": "production",
+        "ZEROCANVAS_APP_ORIGIN": "https://app.zerocanvas.app"
       },
+      // Password tries per link and visitor.
+      "ratelimits": [
+        {
+          "name": "PASSWORD_LIMIT",
+          "namespace_id": "9103",
+          "simple": { "limit": 10, "period": 60 }
+        }
+      ],
       "kv_namespaces": [
         {
           "binding": "CONFIG"

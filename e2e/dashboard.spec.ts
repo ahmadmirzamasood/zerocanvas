@@ -8,7 +8,7 @@ test.beforeEach(async ({ context, page }) => {
 
 test("create, rename, duplicate, delete and restore a project", async ({ page }) => {
   const projects = page.getByRole("list", { name: "Projects" });
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start your first site" })).toBeVisible();
 
   // Create (Astro).
   const dialog = await openDialog(page, "New project", "New project");
@@ -91,7 +91,7 @@ test("Free plan: a fourth project is refused with a clear message", async ({ pag
   await dialog.getByLabel("Name").fill("Four");
   await dialog.getByRole("button", { name: "Create project" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(
-    "The Free plan includes 3 projects. Delete a project you no longer need, or upgrade to Pro when it's available.",
+    "The Free plan includes 3 projects. Delete a project you no longer need, or upgrade to Pro in Settings → Billing.",
   );
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

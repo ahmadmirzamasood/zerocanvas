@@ -1,7 +1,3 @@
 # Copy to .dev.vars for local development. Never commit .dev.vars.
 # Must equal ROOM_TOKEN_SECRET in apps/web/.dev.vars and workers/realtime/.dev.vars.
 ROOM_TOKEN_SECRET=local-dev-only-room-token-secret-0123456789
-# Must equal INTEGRATIONS_KEY in apps/web/.dev.vars.
-INTEGRATIONS_KEY=local-dev-only-integrations-key-0123456789
-# Local only: answer with the rule-based mock model (no API calls, no key needed).
-ZEROCANVAS_AGENT_MOCK=1

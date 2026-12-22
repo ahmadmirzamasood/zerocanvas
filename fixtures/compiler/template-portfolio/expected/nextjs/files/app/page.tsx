@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Home",
+  description: "Websites I have designed and built, with a short line about my work.",
 };
 
 export default function HomePage() {

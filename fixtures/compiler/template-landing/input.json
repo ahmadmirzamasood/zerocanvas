@@ -23,7 +23,7 @@
       "path": "/",
       "seo": {
         "title": "Home",
-        "description": "",
+        "description": "One sentence on what you do and who it is for, shown in search results and link previews.",
         "ogImage": null,
         "noindex": false
       },

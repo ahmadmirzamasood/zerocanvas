@@ -1,7 +1,7 @@
 import { enabledOAuthProviders, turnstileSiteKey } from "@zerocanvas/auth";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { MagicLinkForm, OAuthButtons, PasswordSignInForm } from "@/components/auth/auth-forms";
+import { EmailSignInForms, OAuthButtons } from "@/components/auth/auth-forms";
 import { safeNext } from "@/lib/safe-next";
 import { getServerContext } from "@/lib/server/context";
 import { getSession } from "@/lib/server/session";
@@ -38,19 +38,18 @@ export default async function SignInPage(props: {
           {error}
         </p>
       ) : null}
+      {params.deleted ? (
+        <p role="status" className="rounded-md border p-3 text-sm">
+          Your account and everything in it were deleted.
+        </p>
+      ) : null}
       {params.reset ? (
         <p role="status" className="rounded-md border p-3 text-sm">
           Password changed. Sign in with your new password.
         </p>
       ) : null}
       <OAuthButtons providers={enabledOAuthProviders(authEnv)} next={next} />
-      <PasswordSignInForm next={next} />
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border" />
-        or
-        <span className="h-px flex-1 bg-border" />
-      </div>
-      <MagicLinkForm siteKey={turnstileSiteKey(authEnv)} next={next} />
+      <EmailSignInForms siteKey={turnstileSiteKey(authEnv)} next={next} />
     </>
   );
 }

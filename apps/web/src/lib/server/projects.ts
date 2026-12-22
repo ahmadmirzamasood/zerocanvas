@@ -26,6 +26,10 @@ function withinLimit<T extends Project | null>(ctx: WorkspaceContext, result: T 
   return result as T;
 }
 
+/** Shown in the editor of a project over the plan's limit (BILLING §4: read-only, never deleted). */
+export const PLAN_READ_ONLY_MESSAGE =
+  "Read-only: the Free plan edits your 3 newest projects. Delete one or upgrade to edit this one.";
+
 export function toDto(p: Project): ProjectDto {
   return {
     id: p.id,

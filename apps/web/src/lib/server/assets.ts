@@ -11,8 +11,9 @@ import "server-only";
  *    sniffed type, `nosniff` and a sandbox CSP, so even an SVG can't run script if opened.
  */
 import type { WorkspaceContext } from "@zerocanvas/auth";
+import type { PlanState } from "@zerocanvas/billing";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
-import { type AssetRow, forWorkspace } from "@zerocanvas/db";
+import { type AssetRow, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import {
   cloudflareImages,
   type ImagesBinding,
@@ -25,7 +26,9 @@ import {
 import type { Asset } from "@zerocanvas/model";
 import {
   type AssetUsageDto,
+  type CopyAssetsInput,
   type CreateUploadInput,
+  copyAssetsInput,
   signUploadToken,
   type UploadTicket,
   verifyUploadToken,
@@ -36,7 +39,7 @@ import { parseProjectId } from "./projects";
 
 const MB = 1024 * 1024;
 
-function limits(ctx: { workspace: { id: string } }) {
+function limits(ctx: { workspace: PlanState }) {
   const plan = planForWorkspace(ctx.workspace);
   return {
     plan,
@@ -58,6 +61,26 @@ async function activeProject(ctx: WorkspaceContext, projectId: string) {
   const project = await ctx.repos.projects.get(parseProjectId(projectId));
   if (!project) throw notFound();
   return project;
+}
+
+/** A tiny file can declare an enormous picture that exhausts whatever decodes it. */
+const MAX_IMAGE_PIXELS = 100_000_000;
+
+/** Files added per workspace and hour, across uploads and photo imports. */
+export const UPLOADS_PER_HOUR = 200;
+
+/**
+ * Abuse limit, not a plan limit (SECURITY "Abuse / cost"): storage quotas cap what is kept,
+ * this caps upload-and-delete churn. One D1 statement, so parallel uploads can't pass it.
+ */
+export async function countUpload(
+  repos: Pick<ReturnType<typeof forWorkspace>, "usage">,
+  now: Date = new Date(),
+  max: number = UPLOADS_PER_HOUR,
+) {
+  const hour = now.toISOString().slice(0, 13);
+  if ((await repos.usage.incrementWithinLimit(hour, "uploads", 1, max)) === null)
+    throw new ApiFailure("RATE_LIMITED", `You can add ${max} files an hour. Try again later.`, 429);
 }
 
 export async function issueUpload(
@@ -103,7 +126,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** Reads at most `max` bytes; a longer body is refused without buffering all of it. */
-async function readCapped(request: Request, max: number): Promise<Uint8Array> {
+export async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > max) throw tooLarge(max);
   const reader = request.body?.getReader();
@@ -148,7 +171,7 @@ export async function receiveUpload(
   const project = await repos.projects.get(c.pid);
   if (!project) throw notFound();
 
-  return storeFile(
+  const { asset } = await storeFile(
     server,
     repos,
     project.id,
@@ -157,11 +180,13 @@ export async function receiveUpload(
     await readCapped(request, c.max),
     newId,
   );
+  return asset;
 }
 
 /**
  * Checks, sanitizes and stores one file for a project, then records it within the plan's
- * storage (uploads, and stock photos copied into the project).
+ * storage (uploads, and stock photos copied into the project). `removed` names what the SVG
+ * sanitizer left out; the names come from the file, so treat them as untrusted text.
  */
 export async function storeFile(
   server: ServerContext,
@@ -171,8 +196,11 @@ export async function storeFile(
   fileName: string,
   input: Uint8Array,
   newId: () => string,
-): Promise<Asset> {
+): Promise<{ asset: Asset; removed: string[] }> {
+  // Checked here so uploads, a replayed upload link and photo imports all count.
+  await countUpload(repos);
   let bytes = input;
+  let removed: string[] = [];
   const sniffed = sniffUpload(bytes, fileName);
   if (!sniffed.ok)
     throw new ApiFailure("UPLOAD_REJECTED", sniffed.message, 415, { reason: sniffed.code });
@@ -180,12 +208,21 @@ export async function storeFile(
     const clean = sanitizeSvg(new TextDecoder().decode(bytes));
     if (!clean.ok) throw new ApiFailure("UPLOAD_REJECTED", clean.message, 415, { reason: "SVG" });
     bytes = new TextEncoder().encode(clean.svg);
+    removed = clean.removed;
   }
   const dims = imageSize(sniffed.mime, bytes);
   if (!dims)
     throw new ApiFailure("UPLOAD_REJECTED", "This image file is damaged or incomplete.", 415, {
       reason: "DIMENSIONS",
     });
+  // SVG is drawn from shapes: its declared size costs nothing to read.
+  if (sniffed.mime !== "image/svg+xml" && dims.width * dims.height > MAX_IMAGE_PIXELS)
+    throw new ApiFailure(
+      "UPLOAD_REJECTED",
+      "This image is over 100 megapixels. Resize it and try again.",
+      415,
+      { reason: "DIMENSIONS" },
+    );
   const sha = await sha256Hex(bytes);
   const key = `assets/${sha}.${sniffed.ext}`;
   const objectKey = `ws/${c.ws}/${key}`;
@@ -194,7 +231,11 @@ export async function storeFile(
       httpMetadata: { contentType: sniffed.mime },
       sha256: sha,
     });
-  const l = limits({ workspace: { id: c.ws } });
+  // Uploads carry a token, not a session: read the plan from the workspace row now, so a
+  // downgrade since the token was issued applies.
+  const workspace = await workspacesRepo(server.db).get(c.ws);
+  if (!workspace) throw notFound();
+  const l = limits({ workspace });
   const id = newId();
   const name = [...fileName]
     .filter((ch) => ch.charCodeAt(0) >= 32)
@@ -216,11 +257,12 @@ export async function storeFile(
     { maxFiles: l.files, maxBytes: l.bytes },
   );
   if ("limitReached" in row) {
-    // The object may be new and now unreferenced; leave it only if another row uses it.
-    if (!(await repos.assets.findByKey(projectId, key))) await server.env.FILES.delete(objectKey);
+    // The object may be new and now unreferenced; leave it if any project of the workspace
+    // uses it (a concurrent upload or copy of the same file elsewhere, P4B-12).
+    if (!(await repos.assets.keyInUse(key))) await server.env.FILES.delete(objectKey);
     throw storageFull(l, await repos.assets.usage());
   }
-  return toAsset(row);
+  return { asset: toAsset(row), removed };
 }
 
 export function toAsset(row: AssetRow): Asset {
@@ -233,6 +275,82 @@ export function toAsset(row: AssetRow): Asset {
     bytes: row.bytes,
     key: row.r2Key,
   };
+}
+
+export type CopyAssetsResult = {
+  /** Source asset id → the target project's asset for the same stored file. */
+  assets: Record<string, Asset>;
+  /** Assets that stay behind, with what to tell the user. */
+  refused: { id: string; message: string }[];
+};
+
+/**
+ * Brings assets of another project of the same workspace into this one, for a paste
+ * (P4B-12). Files are stored once per workspace by content, so a copy is a new row pointing
+ * at the same R2 object: it adds no storage, and deleting either project's asset keeps the
+ * object while the other row exists (`deleteAsset`). Both projects are looked up in the
+ * caller's workspace, so nothing crosses workspaces. Each file still has to fit the plan as
+ * it is now: its per-file size, and the file count and storage if the object were new
+ * (it can be, when the source row went meanwhile).
+ */
+export async function copyAssets(
+  ctx: WorkspaceContext,
+  projectId: string,
+  input: CopyAssetsInput,
+  newId: () => string,
+): Promise<CopyAssetsResult> {
+  const { sourceProjectId, assetIds } = copyAssetsInput.parse(input);
+  const target = await activeProject(ctx, projectId);
+  const source = await activeProject(ctx, sourceProjectId);
+  const l = limits(ctx);
+  const out: CopyAssetsResult = { assets: {}, refused: [] };
+  const refuse = (id: string, message: string) => out.refused.push({ id, message });
+  for (const id of assetIds) {
+    const row = await ctx.repos.assets.get(source.id, id);
+    if (!row) {
+      refuse(id, "Its file isn't in the project it was copied from any more.");
+      continue;
+    }
+    const have = await ctx.repos.assets.findByKey(target.id, row.r2Key);
+    if (have) {
+      out.assets[id] = toAsset(have);
+      continue;
+    }
+    if (row.bytes > l.fileBytes) {
+      refuse(
+        id,
+        `This file is ${size(row.bytes)}. Your plan allows files up to ${size(l.fileBytes)}.`,
+      );
+      continue;
+    }
+    try {
+      await countUpload(ctx.repos);
+    } catch (e) {
+      refuse(id, e instanceof Error ? e.message : "Too many files added. Try again later.");
+      continue;
+    }
+    const created = await ctx.repos.assets.createWithinLimits(
+      {
+        id: newId(),
+        projectId: target.id,
+        r2Key: row.r2Key,
+        name: row.name,
+        mime: row.mime,
+        bytes: row.bytes,
+        width: row.width,
+        height: row.height,
+        sha256: row.sha256,
+        createdBy: ctx.user.id,
+      },
+      { maxFiles: l.files, maxBytes: l.bytes },
+    );
+    if ("limitReached" in created) {
+      refuse(id, storageFull(l, await ctx.repos.assets.usage()).message);
+      continue;
+    }
+    out.assets[id] = toAsset(created);
+  }
+  return out;
 }
 
 export async function storageUsage(ctx: WorkspaceContext): Promise<AssetUsageDto> {

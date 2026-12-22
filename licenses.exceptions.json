@@ -17,6 +17,11 @@
       "reason": "APPROVED by owner 2026-11-24. Browser-support data used by next/browserslist at build time (transitive via next and @opennextjs/cloudflare). CC-BY is a permissive attribution license for data, not copyleft."
     },
     {
+      "name": "@isaacs/nonrecursive-glob-match",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-23 (declined 2026-12-07). Permissive Blue Oak license; transitive via @opennextjs/cloudflare build tooling."
+    },
+    {
       "name": "glob",
       "license": "BlueOak-1.0.0",
       "reason": "APPROVED by owner 2026-11-24. Blue Oak Model License is OSI-approved and permissive (MIT-like). Transitive via @opennextjs/cloudflare and next build tooling."
@@ -45,11 +50,6 @@
       "name": "path-scurry",
       "license": "BlueOak-1.0.0",
       "reason": "APPROVED by owner 2026-11-24. Permissive Blue Oak license; transitive build tooling."
-    },
-    {
-      "name": "fast-sha256",
-      "license": "Unlicense",
-      "reason": "PENDING owner approval (asked in the P7-2 PR, 2026-11-28). Public-domain dedication (permissive, like CC0/0BSD). Transitive: @anthropic-ai/sdk 1.14.0 -> standardwebhooks -> fast-sha256 (webhook signature helper the agent never calls). Default if declined: drop the SDK for raw fetch to the Messages API."
     }
   ]
 }

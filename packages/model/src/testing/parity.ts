@@ -43,6 +43,9 @@ export function invalidFixtures(): Record<string, unknown> {
     "unknown-style-prop": mutate((d) => {
       at(d, "nodes", "title", "style", "desktop").color = "#ffffff";
     }),
+    "unknown-focal-key": mutate((d) => {
+      at(d, "nodes", "pic", "style", "desktop", "focal").z = 0;
+    }),
     "unknown-node-type": mutate((d) => {
       at(d, "nodes", "title").type = "video";
     }),

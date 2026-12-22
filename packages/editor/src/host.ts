@@ -5,12 +5,25 @@
 import type { Asset, IconSvg, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import type {
+  AgentModelSelection,
+  AgentProvider,
   CommentAnchor,
   CommentMember,
   CommentThreadView,
   CommentView,
+  DesktopMcpStatus,
+  GitHubPublishInput,
+  GitHubPublishStatus,
   HistoryLimits,
+  ModelCatalogEntry,
+  ProviderDetectionStatus,
+  ProviderUsageSnapshot,
   RevisionView,
+  TempLinkInput,
+  TempLinkStatus,
+  UsageLimitRecovery,
+  VercelPublishInput,
+  VercelPublishStatus,
 } from "@zerocanvas/protocol";
 
 export type SyncSummary = {
@@ -33,12 +46,29 @@ export type AssetUsage = {
 };
 
 /** Uploads and file URLs (P5-4). The app checks, sanitizes and stores files server-side. */
+/** Assets the server added to this project for a paste from another one (P4B-12). */
+export type CopiedAssets = {
+  ok: true;
+  /** Source asset id → this project's asset for the same stored file. */
+  assets: Record<string, Asset>;
+  /** Assets that stayed behind, with the reason to show. */
+  refused: { id: string; message: string }[];
+};
+
 export type AssetHost = {
   /** Uploads one file; the asset comes back ready for an `upsertAsset` op. */
   upload: (file: File) => Promise<{ ok: true; asset: Asset } | { ok: false; message: string }>;
   /** An authorized URL for the file, optionally a resized variant. */
   url: (asset: Asset, width?: number) => string;
   usage: () => Promise<AssetUsage | null>;
+  /**
+   * Brings assets of another project in the same workspace into this one (P4B-12), so a
+   * paste keeps their images. Absent where that isn't available.
+   */
+  copy?: (
+    sourceProjectId: string,
+    assetIds: string[],
+  ) => Promise<CopiedAssets | { ok: false; message: string }>;
 };
 
 /** One page exported as an image (Page inspector, Export section). */
@@ -47,6 +77,10 @@ export type ImageExportRequest = {
   breakpoint: "desktop" | "tablet" | "mobile";
   format: "png" | "jpeg" | "webp";
   scale: number;
+  /** JPEG and WebP only. */
+  quality?: number;
+  /** One layer instead of the whole page. */
+  nodeId?: string;
 };
 
 /** Image export (P5-9); the plan's largest scale is enforced server-side. */
@@ -55,10 +89,10 @@ export type ExportHost = {
   maxScale: () => Promise<number | null>;
   image: (
     input: ImageExportRequest,
-  ) => Promise<{ ok: true; url: string } | { ok: false; message: string }>;
+  ) => Promise<{ ok: true; image: Blob } | { ok: false; message: string }>;
 };
 
-type Result<T> = ({ ok: true } & T) | { ok: false; message: string };
+export type Result<T> = ({ ok: true } & T) | { ok: false; message: string };
 
 /** A web font the Typography picker offers, with the weights the family has. */
 export type FontOption = { family: string; weights: number[] };
@@ -89,11 +123,17 @@ export type EditorHost = {
   sync: SyncSummary;
   /**
    * Applies one transaction (one undo step). Returns the error if it doesn't apply. A `label`
-   * makes it its own History revision with that summary (restores).
+   * makes it its own History revision with that summary (restores). A `group` joins the
+   * previous transaction's undo step when that one had the same group (nudge bursts).
    */
-  apply: (ops: Op[], options?: { label?: string }) => { message: string } | null;
+  apply: (ops: Op[], options?: { label?: string; group?: string }) => { message: string } | null;
   undo: () => void;
   redo: () => void;
+  /**
+   * Set when the plan makes this project read-only (a downgrade left more projects than the
+   * plan allows, BILLING §4). The room refuses changes anyway; this says why and where to go.
+   */
+  readOnly?: { message: string; actionHref: string; actionLabel: string } | null;
   /** Absent where uploads aren't available (tests, previews). */
   assets?: AssetHost;
   /** Absent where image export isn't available. */
@@ -104,15 +144,73 @@ export type EditorHost = {
   preview?: PreviewHost;
   /**
    * What the plan allows with generated code (BILLING §2). Copy rules are a soft deterrent
-   * in Code View; export and push are enforced server-side when they exist (P9).
+   * in Code View; export and push are enforced server-side.
    */
   code?: CodeAccess;
-  /** Absent where the agent isn't configured (no agent worker URL). */
-  agent?: AgentHost;
+  /** Saves the generated project as a ZIP (Pro, P9-8). */
+  downloadCode?: () => Promise<{ ok: true } | { ok: false; message: string }>;
   /** Absent where comments aren't available (tests, previews). */
   comments?: CommentsHost;
   /** Absent where History isn't available (tests, previews). */
   history?: HistoryHost;
+  /** Absent where publishing isn't available (tests, previews). */
+  publish?: PublishHost;
+  /**
+   * Injected only by the ZeroCanvas Desktop bridge (P11, `docs/engineering/DESKTOP_AGENTS.md`).
+   * Absent in hosted web mode so the in-editor composer stays hidden.
+   */
+  desktopAgent?: DesktopAgentHost;
+};
+
+/** Desktop local-agent orchestration bridge (P11-2). */
+export type DesktopAgentHost = {
+  providers: readonly ProviderDetectionStatus[];
+  /** Runtime-discovered models merged over the static fallback catalog. */
+  catalog?: Readonly<Partial<Record<AgentProvider, readonly ModelCatalogEntry[]>>>;
+  selection: AgentModelSelection;
+  onSelectionChange: (next: AgentModelSelection) => void;
+  /** Starred models keyed as `<provider>:<slug>`. */
+  favorites?: readonly string[];
+  onToggleFavorite?: (modelKey: string) => void;
+  usageSnapshots?: readonly ProviderUsageSnapshot[];
+  usageLimitRecovery?: UsageLimitRecovery | null;
+  onCancelRecovery?: (recoveryId: string) => void;
+  running?: boolean;
+  /** Project-scoped ZeroCanvas MCP connection status on Desktop (P11-5). */
+  mcpStatus?: DesktopMcpStatus | null;
+  onConnectMcp?: () => void | Promise<void>;
+  mcpError?: string | null;
+  /** Latest streamed assistant output for the active thread. */
+  outputText?: string;
+  onSendPrompt: (prompt: string) => void | Promise<void>;
+  onStopTurn?: () => void;
+  onRefreshProviders?: () => void;
+};
+
+/** Publishing (P9-2): runs only from a click in the Publish dialog. */
+export type PublishHost = {
+  link: () => Promise<Result<TempLinkStatus>>;
+  /** Puts the current version on the project's temporary link. */
+  publishLink: (input: Omit<TempLinkInput, "revisionId">) => Promise<Result<TempLinkStatus>>;
+  removeLink: () => Promise<Result<object>>;
+  /** Pro: the project's code, in a repository the user owns. */
+  github: {
+    status: () => Promise<Result<GitHubPublishStatus>>;
+    publish: (
+      input: Omit<GitHubPublishInput, "revisionId">,
+    ) => Promise<Result<GitHubPublishStatus>>;
+    connectUrl: string;
+    disconnect: () => Promise<Result<object>>;
+  };
+  /** The site, in the user's own Vercel account. */
+  vercel: {
+    status: () => Promise<Result<VercelPublishStatus>>;
+    publish: (via: VercelPublishInput["via"]) => Promise<Result<VercelPublishStatus>>;
+    connectUrl: string;
+    disconnect: () => Promise<Result<object>>;
+  };
+  /** The tab to open the dialog at, when the editor loads. */
+  openAt?: "github" | "vercel";
 };
 
 /** History (P8-2): revisions recorded by the project room, each with a stored snapshot. */
@@ -155,24 +253,12 @@ export type CommentsHost = {
   subscribe: (onChange: () => void) => () => void;
 };
 
-/** A skill the Agent tab's picker offers (P7-5): built-in packs, plus user skills on Pro. */
-export type SkillOption = {
-  id: string;
-  name: string;
-  description: string;
-  source: "builtin" | "user";
-};
-
-/** The design agent (P7-4): a WebSocket to the project's AgentSession, opened with a room token. */
-export type AgentHost = {
-  connect: () => Promise<WebSocket>;
-  skills: () => Promise<SkillOption[]>;
-};
-
 export type CodeAccess = { copy: boolean; export: boolean; githubPush: boolean };
 
 /** Preview renders in a sandboxed iframe on the usercontent origin (P5-7). */
 export type PreviewHost = {
   /** The usercontent origin, e.g. `https://usercontent.zerocanvas.site`. */
   origin: string;
+  /** Opens Preview on this page when the editor loads: a link from an agent (P7-14). */
+  openAt?: string;
 };

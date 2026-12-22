@@ -38,7 +38,16 @@ type OutlineItem =
   | { type: "text"; tag: (typeof TAGS)["text"][number]; text: string }
   | { type: "link"; text: string; href: string }
   | { type: "image"; alt: string };
-type Outline = { pages: { id: string; name: string; path: string; nodes: OutlineItem[] }[] };
+type Outline = {
+  pages: {
+    id: string;
+    name: string;
+    path: string;
+    /** The page's meta description (search results, link previews). */
+    description?: string;
+    nodes: OutlineItem[];
+  }[];
+};
 
 const OUTLINES: Record<TemplateMeta["id"], Outline> = {
   blank: blank as Outline,
@@ -184,6 +193,7 @@ export function templateDocument(
       path: p.path,
     });
     root.children = p.nodes.map((item) => expand(item, ids, nodes));
+    page.seo.description = p.description ?? "";
     nodes[root.id] = root;
     return page;
   });

@@ -9,10 +9,9 @@
 | **Google** | Sign in | OAuth 2.0 / OIDC through Better Auth | All |
 | **GitHub (login)** | Sign in | OAuth App through Better Auth, scope `read:user user:email` | All |
 | **Email** | Magic link, verification, password reset, comment notifications, approval notifications | **Resend** API from a Worker; templates in `packages/emails` (React Email) | All |
-| **GitHub (repo)** | Push generated code | **GitHub App** (not the login OAuth app): the user installs it on chosen repos; we use installation tokens with `contents: write`, `metadata: read`. We create the repo or use an empty existing one, commit on each publish, and never force-push | Pro |
-| **Vercel** | Deploy | **Vercel Integration** (OAuth) → access token per team. If GitHub is connected: create/link a Vercel project to the repo so pushes auto-deploy. Otherwise: direct deploy via the deployments API with file upload. We read deployment status and logs to show in Publish | Pro; Free: 1 project, direct deploy with badge |
+| **GitHub (repo)** | Push generated code | **GitHub App** (not the login OAuth app): the user installs it on chosen repos; we use installation tokens with `contents: write`, `metadata: read`. The user creates the repo on GitHub (creating it for them would need the much wider `administration` permission) and picks it; we commit on each publish and never force-push | Pro |
+| **Vercel** | Deploy | **Vercel Integration** (OAuth) → one-hour access tokens, requested when needed and never stored. If GitHub is connected: create/link a Vercel project to the repo so pushes auto-deploy. Otherwise: direct deploy via the deployments API with file upload. We read deployment status and logs to show in Publish | Pro; Free: 1 project, direct deploy with badge |
 | **Polar** | Subscriptions, checkout, portal, usage | Hosted checkout + webhooks | All |
-| **Anthropic** | Built-in agent models | API from the agent Durable Object; BYO key for Pro | All |
 | **Google Fonts** | Font picker, self-hosted in generated code (`next/font/google`, Astro font files) | Static font list synced daily to R2 | All |
 | **Iconify** | Icon picker (Lucide, Phosphor, etc.) | Icons inlined as SVG components in generated code; proxy + cache via Worker | All |
 | **Unsplash** | Stock photos in the Assets panel | API through a Worker proxy; follow their attribution and hotlinking rules (download into R2 when inserted, trigger the download endpoint) | All |

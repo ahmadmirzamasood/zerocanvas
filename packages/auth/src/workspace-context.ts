@@ -8,7 +8,7 @@ import {
 } from "@zerocanvas/db";
 import { PERSONAL_WORKSPACE_NAME } from "./auth.ts";
 
-export type SessionUser = { id: string; email: string; name: string };
+export type SessionUser = { id: string; email: string; name: string; emailVerified?: boolean };
 
 export type WorkspaceContext = {
   user: SessionUser;

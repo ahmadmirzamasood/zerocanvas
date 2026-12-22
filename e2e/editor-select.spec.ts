@@ -76,7 +76,8 @@ test("select, drag to reorder, resize, measure and delete on the canvas", async 
   // Resize on Mobile only: click the heading in the mobile frame, drag its right handle.
   const mobileHeading = frame(page, "mobile").locator("main section h1");
   const mh = await box(mobileHeading);
-  await page.mouse.dblclick(mh.x + mh.width / 2, mh.y + mh.height / 2);
+  // A click: the heading is already selected, and a double-click would edit its text (P4B-7).
+  await page.mouse.click(mh.x + mh.width / 2, mh.y + mh.height / 2);
   await expect(
     page.getByRole("group", { name: "Breakpoints" }).getByRole("button", { name: /Mobile/ }),
   ).toHaveAttribute("aria-pressed", "true");

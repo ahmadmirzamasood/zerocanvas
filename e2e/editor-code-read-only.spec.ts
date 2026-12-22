@@ -46,6 +46,13 @@ test("code view is read-only, explains how to edit code, and Free can't copy", a
   const popover = page.getByRole("dialog", { name: "Editing code" });
   await expect(popover).toContainText("export the project as a ZIP or push it");
   await expect(popover).toContainText("Code export and GitHub push are part of Pro.");
+  await expect(popover.getByRole("button", { name: "Download ZIP" })).toHaveCount(0);
+  // The server refuses too (P9-8), whatever the page shows.
+  const projectId = new URL(page.url()).pathname.split("/").pop();
+  const refused = await page.request.post(`/api/projects/${projectId}/exports/code`, {
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect([refused.status(), (await refused.json()).error.code]).toEqual([403, "PLAN_REQUIRED"]);
   const shots = process.env.ZEROCANVAS_SCREENSHOTS;
   if (shots) await page.screenshot({ path: `${shots}/code-read-only.png` });
   await page.keyboard.press("Escape");

@@ -23,7 +23,7 @@
       "path": "/",
       "seo": {
         "title": "Home",
-        "description": "",
+        "description": "Plan, track and ship your team's work in one place. Try it free.",
         "ogImage": null,
         "noindex": false
       },
@@ -35,7 +35,7 @@
       "path": "/pricing",
       "seo": {
         "title": "Pricing",
-        "description": "",
+        "description": "Plans and prices: Starter, Pro and Business.",
         "ogImage": null,
         "noindex": false
       },

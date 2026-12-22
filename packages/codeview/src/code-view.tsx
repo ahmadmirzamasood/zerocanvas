@@ -34,7 +34,12 @@ import {
   type TreeEntry,
 } from "./files.ts";
 
-import { type CodeAccess, EditCodeCallToAction, ReadOnlyBadge } from "./read-only.tsx";
+import {
+  type CodeAccess,
+  type DownloadCode,
+  EditCodeCallToAction,
+  ReadOnlyBadge,
+} from "./read-only.tsx";
 
 const NO_SPANS: readonly Span[] = [];
 
@@ -54,6 +59,8 @@ export type CodeViewProps = {
   onPickNode?: (id: string | null) => void;
   /** What the plan allows with the code; without it, copy is allowed and no call to action. */
   access?: CodeAccess;
+  /** Absent where code export isn't available. */
+  onDownload?: DownloadCode;
 };
 
 type Row = { entry: TreeEntry; depth: number };
@@ -76,6 +83,7 @@ export function CodeView({
   selectedNode = null,
   onPickNode,
   access,
+  onDownload,
 }: CodeViewProps) {
   const [copyNotice, setCopyNotice] = useState(false);
   const paths = useMemo(() => Object.keys(files), [files]);
@@ -196,7 +204,7 @@ export function CodeView({
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {header}
             <ReadOnlyBadge />
-            {access ? <EditCodeCallToAction access={access} /> : null}
+            {access ? <EditCodeCallToAction access={access} onDownload={onDownload} /> : null}
           </div>
         </div>
         {copyNotice ? (

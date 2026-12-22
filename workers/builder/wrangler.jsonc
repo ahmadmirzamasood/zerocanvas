@@ -1,0 +1,110 @@
+// ZeroCanvas builder: Cloudflare config for dev (top level, Miniflare), staging and production.
+// This worker holds no D1, R2, KV or secret binding on purpose: it hands a source archive to a
+// container and hands the built site back (docs/engineering/SECURITY.md "Build sandbox"). Its one
+// store, FONT_CACHE, keeps public Google Fonts answers so builds don't need Google every time.
+// Containers need Docker. `pnpm dev` turns them off (wrangler has no containers on Windows), and
+// the jobs worker uses a stand-in build locally. CI runs the real container.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zerocanvas-builder-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "dev": {
+    "port": 8792,
+    "inspector_port": 9235
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BuildSandbox"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["FontCache"]
+    }
+  ],
+  "vars": {
+    "ZEROCANVAS_ENV": "local"
+  },
+  "containers": [
+    {
+      "class_name": "BuildSandbox",
+      "image": "./Dockerfile",
+      "image_build_context": "../..",
+      "instance_type": "standard-3",
+      "max_instances": 20
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BUILD_SANDBOX",
+        "class_name": "BuildSandbox"
+      },
+      {
+        "name": "FONT_CACHE",
+        "class_name": "FontCache"
+      }
+    ]
+  },
+  "env": {
+    "staging": {
+      "name": "zerocanvas-builder-staging",
+      "vars": {
+        "ZEROCANVAS_ENV": "staging"
+      },
+      "containers": [
+        {
+          "class_name": "BuildSandbox",
+          "image": "./Dockerfile",
+          "image_build_context": "../..",
+          "instance_type": "standard-3",
+          "max_instances": 20
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "BUILD_SANDBOX",
+            "class_name": "BuildSandbox"
+          },
+          {
+            "name": "FONT_CACHE",
+            "class_name": "FontCache"
+          }
+        ]
+      }
+    },
+    "production": {
+      "name": "zerocanvas-builder-production",
+      "vars": {
+        "ZEROCANVAS_ENV": "production"
+      },
+      "containers": [
+        {
+          "class_name": "BuildSandbox",
+          "image": "./Dockerfile",
+          "image_build_context": "../..",
+          "instance_type": "standard-3",
+          "max_instances": 20
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "BUILD_SANDBOX",
+            "class_name": "BuildSandbox"
+          },
+          {
+            "name": "FONT_CACHE",
+            "class_name": "FontCache"
+          }
+        ]
+      }
+    }
+  }
+}

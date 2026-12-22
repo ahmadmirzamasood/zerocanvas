@@ -54,46 +54,46 @@
   },
   "spans": [
     {
-      "end": 2075,
+      "end": 2126,
       "node": "id2",
       "path": "app/page.tsx",
       "start": 180
     },
     {
-      "end": 2063,
+      "end": 2114,
       "node": "n6",
       "path": "app/page.tsx",
       "start": 237
     },
     {
-      "end": 742,
+      "end": 759,
       "node": "n1",
       "path": "app/page.tsx",
       "start": 393
     },
     {
-      "end": 1068,
+      "end": 1085,
       "node": "n2",
       "path": "app/page.tsx",
-      "start": 751
+      "start": 768
     },
     {
-      "end": 1394,
+      "end": 1428,
       "node": "n3",
       "path": "app/page.tsx",
-      "start": 1077
+      "start": 1094
     },
     {
-      "end": 1721,
+      "end": 1755,
       "node": "n4",
       "path": "app/page.tsx",
-      "start": 1403
+      "start": 1437
     },
     {
-      "end": 2046,
+      "end": 2097,
       "node": "n5",
       "path": "app/page.tsx",
-      "start": 1730
+      "start": 1764
     }
   ]
 }

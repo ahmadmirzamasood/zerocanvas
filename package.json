@@ -21,8 +21,7 @@
     "deploy:staging": "node scripts/deploy.ts staging",
     "deploy:production": "node scripts/deploy.ts production",
     "db:generate": "pnpm --filter @zerocanvas/db db:generate",
-    "db:migrate": "pnpm --filter @zerocanvas/web db:migrate",
-    "eval": "node --experimental-transform-types --no-warnings scripts/eval.ts"
+    "db:migrate": "pnpm --filter @zerocanvas/web db:migrate"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

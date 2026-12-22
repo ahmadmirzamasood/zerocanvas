@@ -21,6 +21,7 @@
     "@zerocanvas/billing": "workspace:*",
     "@zerocanvas/db": "workspace:*",
     "@zerocanvas/protocol": "workspace:*",
+    "@zerocanvas/skills": "workspace:*",
     "zod": "4.6.7"
   }
 }

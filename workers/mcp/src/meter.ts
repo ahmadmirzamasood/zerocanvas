@@ -1,6 +1,6 @@
 /**
- * MCP metering (BILLING §3, SECURITY T9): a per-client, per-minute rate limit and a monthly
- * quota per workspace, both checked and counted in one D1 statement each (`incrementWithinLimit`),
+ * MCP metering (BILLING §3, SECURITY T9): a per-client, per-minute rate limit and a weekly
+ * quota per workspace (weeks start Monday 00:00 UTC), both checked and counted in one D1 statement each (`incrementWithinLimit`),
  * so parallel calls can't slip past. A screenshot counts as several calls.
  */
 import { METRICS, PLANS, type PlanId, usagePeriod } from "@zerocanvas/billing";
@@ -45,16 +45,16 @@ export async function meterMcpCall(
       retryAfterSeconds: 60 - now.getUTCSeconds(),
     };
   const cost = input.tool === "screenshot" ? limits.mcpScreenshotCost : 1;
-  const monthly = await usage.incrementWithinLimit(
+  const weekly = await usage.incrementWithinLimit(
     usagePeriod(now),
     METRICS.mcpCalls,
     cost,
-    limits.mcpCallsPerMonth,
+    limits.mcpCallsPerWeek,
   );
-  if (monthly === null)
+  if (weekly === null)
     return {
       ok: false,
-      message: `This workspace has used its ${limits.mcpCallsPerMonth} MCP calls for the month. They reset next month.`,
+      message: `This workspace has used its ${limits.mcpCallsPerWeek} MCP calls for the week. They reset on Monday at 00:00 UTC.`,
     };
   return { ok: true, cost };
 }

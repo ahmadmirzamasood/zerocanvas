@@ -15,8 +15,11 @@ import {
   measureBetween,
   type Point,
   type Rect,
+  rectFromPoints,
+  rectsTouch,
+  type Spacing,
 } from "@zerocanvas/layout";
-import type { BreakpointId, ProjectDocument } from "@zerocanvas/model";
+import type { BreakpointId, Focal, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import { cn } from "@zerocanvas/ui/lib/utils";
 import {
@@ -28,8 +31,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { ASSET_DRAG_TYPE, type InsertDrop, insertDropAt } from "./asset-drop.ts";
 import { type Camera, screenToWorld, worldRectToScreen } from "./camera.ts";
 import { offsetIn, pinPoint } from "./comments.ts";
+import { focalAt, focalFromPoint, focalOps } from "./focal.ts";
 import type { FrameBox } from "./frames.ts";
 import {
   type DragContext,
@@ -40,7 +45,24 @@ import {
   resizeEndOps,
   resizePreview,
 } from "./gestures.ts";
-import { type Boxes, clickTarget, drillTarget, hitPath } from "./hit.ts";
+import {
+  type Boxes,
+  clickTarget,
+  drillTarget,
+  hitPath,
+  marqueeBox,
+  marqueeHits,
+  marqueeSelection,
+  selectionLevel,
+} from "./hit.ts";
+import { type TextTarget, textTargetAt } from "./inline-text.ts";
+import {
+  caretAt,
+  InlineTextEditor,
+  instanceLayerAt,
+  type TextEdit,
+  textElement,
+} from "./inline-text-editor.tsx";
 import type { Guides } from "./inspector/inspector.tsx";
 import { parentMap } from "./tree.ts";
 
@@ -98,7 +120,32 @@ type Session =
       start: { x: number; y: number };
       rect: Rect;
       guides: Guide[];
+      spacing: Spacing[];
       frame: Rect;
+    }
+  | {
+      /** Dragging a cropped image's focal point marker (P4B-10). */
+      kind: "focal";
+      id: string;
+      /** The image's box on screen; the point is the pointer's place in it. */
+      screen: Rect;
+      start: Focal;
+      focal: Focal;
+    }
+  | {
+      /** A press on the canvas or a frame's background: a click, or a drag-a-box (P4B-4). */
+      kind: "marquee";
+      /** World points (not frame-local): the box may start outside every frame. */
+      start: Point;
+      end: Point;
+      screenStart: Point;
+      moved: boolean;
+      /** The one frame the box is limited to: where it started, or the first it reaches. */
+      bp: BreakpointId | null;
+      /** Shift: add to the selection. */
+      additive: boolean;
+      /** The selection if this turns out to be a click. */
+      click: string[];
     };
 
 export type SelectionLayerProps = {
@@ -119,10 +166,20 @@ export type SelectionLayerProps = {
   guides?: Guides;
   /** Locked layers (and everything inside them) can't be picked on the canvas. */
   locked?: ReadonlySet<string>;
-  /** Layers the agent is working on (P7-4), outlined in violet on every breakpoint. */
-  highlight?: readonly string[];
   /** Comment pins on this page (P8-1), and placing a new one. */
   comments?: CanvasComments;
+  /** Dropping an asset or image files on the canvas (P4B-3); absent where it isn't allowed. */
+  imageDrop?: ImageDrop;
+  /** Double-click on a selected text layer edits it in place (P4B-7); absent when read-only. */
+  onTextEdit?: (target: TextTarget, bp: BreakpointId, caret: number | null) => void;
+  /** The text being edited in place, if any. */
+  textEdit?: { edit: TextEdit; onDraft: (draft: string) => void; onDone: () => void } | null;
+};
+
+export type ImageDrop = {
+  /** The ghost's size while an image is over a Free container. */
+  size: { width: number; height: number };
+  onDrop: (drop: InsertDrop, bp: BreakpointId, data: DataTransfer) => void;
 };
 
 export type CommentPin = {
@@ -151,6 +208,10 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const [hover, setHover] = useState<{ bp: BreakpointId; id: string } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [alt, setAlt] = useState(false);
+  const [dropping, setDropping] = useState<{
+    bp: BreakpointId;
+    drop: Exclude<InsertDrop, { kind: "none" }>;
+  } | null>(null);
   const parents = useMemo(() => parentMap(doc), [doc]);
 
   // Re-measure after every render that could move layers, and when frames resize.
@@ -194,7 +255,31 @@ export function SelectionLayer(props: SelectionLayerProps) {
     return cut >= 0 ? path.slice(0, cut) : path;
   };
 
+  /** The marquee's frame-local box and the selection it makes, as it stands. */
+  const marqueeState = (s: Extract<Session, { kind: "marquee" }>) => {
+    const frame = s.bp ? frameRect(s.bp) : null;
+    const box = s.bp && frame ? marqueeBox(s.start, s.end, frame) : null;
+    const hits =
+      s.bp && box
+        ? marqueeHits(
+            {
+              doc,
+              parents,
+              pageRoot,
+              selection,
+              boxes: boxesOf(s.bp),
+              bp: s.bp,
+              locked: props.locked,
+            },
+            box,
+          )
+        : [];
+    return { box, selection: marqueeSelection(selection, hits, s.additive, pageRoot) };
+  };
+  const marqueeResult = (s: Extract<Session, { kind: "marquee" }>) => marqueeState(s).selection;
+
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button === 2 && !props.panning) return selectForMenu(e);
     if (e.button !== 0 || props.panning) return;
     const at = locate(e);
     if (!at) return;
@@ -210,16 +295,38 @@ export function SelectionLayer(props: SelectionLayerProps) {
       props.comments.onPlace({ nodeId, breakpoint: at.bp, ...offset });
       return;
     }
-    if (!at.bp) {
-      props.onSelectionChange([]);
-      return;
-    }
+    const startMarquee = (bp: BreakpointId | null, click: string[]) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const w = screenToWorld(camera, at.screen);
+      setSession({
+        kind: "marquee",
+        start: w,
+        end: w,
+        screenStart: at.screen,
+        moved: false,
+        bp,
+        additive: e.shiftKey,
+        click,
+      });
+    };
+    if (!at.bp) return startMarquee(null, e.shiftKey ? selection : []);
     const path = pick(at.bp, at.local);
     const target = clickTarget(path, parents, selection.at(-1) ?? null, e.ctrlKey || e.metaKey);
     if (at.bp !== editing) props.onEditingChange(at.bp);
-    if (!target) {
-      props.onSelectionChange([]);
-      return;
+    // The page body, or the container of the selection: its background starts a marquee.
+    const level = selectionLevel(parents, pageRoot, selection);
+    if (!target || target === pageRoot || (target === level && selection.length > 0)) {
+      const toggled = target && selection.includes(target);
+      const click = !target
+        ? []
+        : e.shiftKey
+          ? toggled
+            ? selection.filter((s) => s !== target)
+            : [...selection, target]
+          : toggled
+            ? selection
+            : [target];
+      return startMarquee(at.bp, click);
     }
     if (e.shiftKey) {
       props.onSelectionChange(
@@ -231,6 +338,20 @@ export function SelectionLayer(props: SelectionLayerProps) {
     if (!selection.includes(target)) props.onSelectionChange(ids);
     e.currentTarget.setPointerCapture(e.pointerId);
     setSession({ kind: "press", start: at.screen, bp: at.bp, world: at.local, ids });
+  };
+
+  /**
+   * Right-click selects what's under the pointer, so the context menu acts on it. A layer that's
+   * already selected keeps the whole selection (to act on several at once); empty space clears it.
+   */
+  const selectForMenu = (e: React.PointerEvent) => {
+    const at = locate(e);
+    if (!at) return;
+    if (!at.bp) return props.onSelectionChange([]);
+    if (at.bp !== editing) props.onEditingChange(at.bp);
+    const target = clickTarget(pick(at.bp, at.local), parents, selection.at(-1) ?? null, false);
+    if (!target) return props.onSelectionChange([]);
+    if (!selection.includes(target)) props.onSelectionChange([target]);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -248,6 +369,23 @@ export function SelectionLayer(props: SelectionLayerProps) {
       const path = pick(at.bp, at.local);
       const id = clickTarget(path, parents, selection.at(-1) ?? null, e.ctrlKey || e.metaKey);
       setHover(id ? { bp: at.bp, id } : null);
+      return;
+    }
+    if (session.kind === "focal") {
+      const focal = focalFromPoint(session.screen, at.screen);
+      previewFocal(session.id, focal);
+      setSession({ ...session, focal });
+      return;
+    }
+    if (session.kind === "marquee") {
+      const end = screenToWorld(camera, at.screen);
+      const moved =
+        session.moved ||
+        Math.hypot(at.screen.x - session.screenStart.x, at.screen.y - session.screenStart.y) >=
+          DRAG_START;
+      const box = rectFromPoints(session.start, end);
+      const bp = session.bp ?? frames.find((f) => rectsTouch(f.rect, box))?.breakpoint ?? null;
+      setSession({ ...session, end, moved, bp });
       return;
     }
     if (session.kind === "press") {
@@ -284,24 +422,109 @@ export function SelectionLayer(props: SelectionLayerProps) {
     }
     const dx = (at.screen.x - session.start.x) / camera.zoom;
     const dy = (at.screen.y - session.start.y) / camera.zoom;
-    const { rect, guides } = resizePreview(session.ctx, dx, dy, e.shiftKey);
-    setSession({ ...session, rect, guides });
+    const { rect, guides, spacing } = resizePreview(session.ctx, dx, dy, e.shiftKey);
+    setSession({ ...session, rect, guides, spacing });
   };
 
   const onPointerUp = () => {
     const s = session;
     setSession(null);
     if (!s || s.kind === "press") return;
+    if (s.kind === "focal") {
+      const moved = s.focal.x !== s.start.x || s.focal.y !== s.start.y;
+      // The preview stays until the compiled CSS with the new point arrives.
+      if (moved && !props.apply(focalOps(s.id, editing, s.focal))) focalPreview.current = s.id;
+      else previewFocal(s.id, null);
+      return;
+    }
+    if (s.kind === "marquee") {
+      if (!s.moved) return props.onSelectionChange(s.click);
+      if (s.bp && s.bp !== editing) props.onEditingChange(s.bp);
+      return props.onSelectionChange(marqueeResult(s));
+    }
     // One gesture, one transaction.
     const ops = s.kind === "drag" ? dragOps(s.ctx, s.preview) : resizeEndOps(s.ctx, s.rect);
     if (ops.length) props.apply(ops);
   };
 
+  /** An asset from the Assets panel or files from the OS: both go through `imageDrop`. */
+  const dropAt = (e: React.DragEvent) => {
+    const types = [...e.dataTransfer.types];
+    if (!props.imageDrop || !(types.includes(ASSET_DRAG_TYPE) || types.includes("Files")))
+      return null;
+    e.preventDefault();
+    const at = locate(e);
+    const drop = at?.bp
+      ? insertDropAt(
+          {
+            doc,
+            bp: at.bp,
+            pageRoot,
+            parents,
+            boxes: boxesOf(at.bp),
+            flow: (id) => measured.get(at.bp as BreakpointId)?.flows.get(id) ?? "column",
+            locked: props.locked,
+          },
+          at.local,
+        )
+      : ({ kind: "none" } as const);
+    e.dataTransfer.dropEffect = drop.kind === "none" ? "none" : "copy";
+    return at?.bp && drop.kind !== "none" ? { bp: at.bp as BreakpointId, drop } : null;
+  };
+  const onDragOver = (e: React.DragEvent) => setDropping(dropAt(e));
+  const onDrop = (e: React.DragEvent) => {
+    const d = dropAt(e);
+    setDropping(null);
+    if (!d) return;
+    if (d.bp !== editing) props.onEditingChange(d.bp);
+    props.imageDrop?.onDrop(d.drop, d.bp, e.dataTransfer);
+  };
+
   const onDoubleClick = (e: React.MouseEvent) => {
     const at = locate(e);
-    if (!at?.bp) return;
-    const next = drillTarget(pick(at.bp, at.local), selection.at(-1) ?? null);
-    if (next) props.onSelectionChange([next]);
+    if (!at?.bp || props.textEdit) return;
+    const path = pick(at.bp, at.local);
+    const next = drillTarget(path, selection.at(-1) ?? null);
+    if (next) return props.onSelectionChange([next]);
+    // Nothing deeper: a selected text layer (or a text layer of a selected instance) is edited.
+    const selected = selection.length === 1 ? (selection[0] as string) : null;
+    if (!props.onTextEdit || !selected) return;
+    const instance =
+      doc.nodes[selected]?.type === "instance"
+        ? textElement(world, at.bp, { kind: "node", nodeId: selected })
+        : null;
+    const layerId = instance ? instanceLayerAt(instance, e.clientX, e.clientY) : null;
+    const target = textTargetAt(doc, selected, path, layerId);
+    if (!target) return;
+    const el = textElement(world, at.bp, target);
+    props.onTextEdit(target, at.bp, el ? caretAt(el, layer.current, e.clientX, e.clientY) : null);
+  };
+
+  /**
+   * Shows a dragged focal point on the rendered image before it is applied (an inline
+   * `object-position` the next render no longer needs); null removes it.
+   */
+  const previewFocal = (id: string, focal: Focal | null) => {
+    const el = world?.querySelector(
+      `[data-zc-frame="${editing}"] [data-zc-node="${CSS.escape(id)}"]`,
+    );
+    const img = el instanceof HTMLImageElement ? el : el?.querySelector("img");
+    if (img) img.style.objectPosition = focal ? `${focal.x}% ${focal.y}%` : "";
+  };
+
+  const focalPreview = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderKey is the compile output.
+  useLayoutEffect(() => {
+    const id = focalPreview.current;
+    focalPreview.current = null;
+    if (id) previewFocal(id, null);
+  }, [props.renderKey]);
+
+  const startFocal = (id: string, screen: Rect, focal: Focal, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    layer.current?.setPointerCapture(e.pointerId);
+    setSession({ kind: "focal", id, screen, start: focal, focal });
   };
 
   const startResize = (handle: Handle, e: React.PointerEvent) => {
@@ -333,6 +556,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
       start: { x: e.clientX - (box0?.left ?? 0), y: e.clientY - (box0?.top ?? 0) },
       rect: box,
       guides: [],
+      spacing: [],
       frame,
     });
   };
@@ -391,24 +615,17 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const editingBoxes = boxesOf(editing);
   const resizing = session?.kind === "resize" ? session : null;
   const dragging = session?.kind === "drag" ? session : null;
+  const marquee = session?.kind === "marquee" && session.moved ? session : null;
+  // While a box is drawn, the outlines show the selection it will make.
+  const marqueeNow = marquee ? marqueeState(marquee) : null;
+  const shown = marqueeNow?.selection ?? selection;
 
-  for (const id of props.highlight ?? []) {
-    for (const f of frames) {
-      const b = boxesOf(f.breakpoint).get(id);
-      if (b)
-        outline(
-          `agent-${f.breakpoint}-${id}`,
-          toScreen(f.breakpoint, b),
-          "outline-2 outline-dashed outline-violet-500 transition-[outline-color] duration-200",
-          "agent-highlight",
-        );
-    }
-  }
-  if (hover && !selection.includes(hover.id) && !session) {
+  const editingText = Boolean(props.textEdit);
+  if (hover && !selection.includes(hover.id) && !session && !editingText) {
     const b = boxesOf(hover.bp).get(hover.id);
     if (b) outline("hover", toScreen(hover.bp, b), "outline outline-1 outline-[#0d99ff]");
   }
-  for (const id of selection) {
+  for (const id of shown) {
     for (const f of frames) {
       const b = boxesOf(f.breakpoint).get(id);
       if (!b) continue;
@@ -425,7 +642,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
   const single = selection.length === 1 && selection[0] !== pageRoot ? selection[0] : null;
   const singleBox = single ? (resizing?.rect ?? editingBoxes.get(single)) : undefined;
   const singleScreen = singleBox ? toScreen(editing, singleBox) : null;
-  if (singleScreen && !dragging) {
+  if (singleScreen && !dragging && !marquee && !editingText) {
     for (const h of HANDLES) {
       const x =
         singleScreen.x +
@@ -461,6 +678,31 @@ export function SelectionLayer(props: SelectionLayerProps) {
       );
   }
 
+  // A cropped image's focal point (P4B-10): drag it to choose what the crop keeps in view.
+  const focusing = session?.kind === "focal" ? session : null;
+  const singleNode = single ? doc.nodes[single] : undefined;
+  const focal = focusing?.focal ?? (singleNode ? focalAt(doc, singleNode, editing) : null);
+  if (single && singleScreen && focal && !dragging && !marquee && !resizing) {
+    const screen = singleScreen;
+    overlays.push(
+      <div
+        key="focal"
+        data-testid="focal-marker"
+        data-focal={`${focal.x},${focal.y}`}
+        aria-hidden
+        title={`Focal point ${focal.x}%, ${focal.y}%`}
+        onPointerDown={(e) => startFocal(single, screen, focal, e)}
+        className="absolute grid size-6 -translate-x-1/2 -translate-y-1/2 cursor-move place-items-center"
+        style={{
+          left: screen.x + (screen.width * focal.x) / 100,
+          top: screen.y + (screen.height * focal.y) / 100,
+        }}
+      >
+        <span className="size-3 rounded-full border-2 border-white bg-[#0d99ff] shadow-[0_0_0_1px_rgb(0_0_0/0.2),0_1px_3px_rgb(0_0_0/0.3)]" />
+      </div>,
+    );
+  }
+
   const guides: Guide[] =
     resizing?.guides ?? (dragging?.preview.kind === "absolute" ? dragging.preview.guides : []);
   const guideFrame = resizing ? editing : (dragging?.ctx.bp ?? editing);
@@ -485,6 +727,29 @@ export function SelectionLayer(props: SelectionLayerProps) {
       );
   }
 
+  // Equal spacing (P4B-8): each matching gap, with end caps and its size.
+  const spacing: Spacing[] =
+    resizing?.spacing ?? (dragging?.preview.kind === "absolute" ? dragging.preview.spacing : []);
+  for (const [i, sp] of spacing.entries()) {
+    const r =
+      sp.axis === "x"
+        ? toScreen(guideFrame, { x: sp.from, y: sp.at, width: sp.to - sp.from, height: 0 })
+        : toScreen(guideFrame, { x: sp.at, y: sp.from, width: 0, height: sp.to - sp.from });
+    if (r) overlays.push(spacingMarker(i, sp, r));
+  }
+
+  if (marquee) {
+    const box = marqueeNow?.box;
+    outline(
+      "marquee",
+      marquee.bp && box
+        ? toScreen(marquee.bp, box)
+        : worldRectToScreen(camera, rectFromPoints(marquee.start, marquee.end)),
+      "rounded-[1px] border border-[#0d99ff] bg-[#0d99ff]/10",
+      "marquee",
+    );
+  }
+
   if (dragging) {
     const p = dragging.preview;
     const bp = dragging.ctx.bp;
@@ -494,27 +759,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
         toScreen(bp, p.ghost),
         "outline outline-1 outline-dashed outline-[#0d99ff] bg-[#0d99ff]/5",
       );
-      const { x1, y1, x2, y2 } = p.line;
-      const r = toScreen(bp, {
-        x: Math.min(x1, x2),
-        y: Math.min(y1, y2),
-        width: Math.abs(x2 - x1),
-        height: Math.abs(y2 - y1),
-      });
-      if (r)
-        overlays.push(
-          <div
-            key="drop"
-            data-testid="drop-indicator"
-            className="pointer-events-none absolute bg-[#0d99ff]"
-            style={{
-              left: r.x - (r.width ? 0 : 1),
-              top: r.y - (r.height ? 0 : 1),
-              width: Math.max(2, r.width),
-              height: Math.max(2, r.height),
-            }}
-          />,
-        );
+      overlays.push(dropIndicator(p.line, (r) => toScreen(bp, r)));
       const target = boxesOf(bp).get(p.parentId);
       if (target)
         outline("drop-target", toScreen(bp, target), "outline outline-1 outline-[#0d99ff]");
@@ -525,6 +770,26 @@ export function SelectionLayer(props: SelectionLayerProps) {
           toScreen(bp, m.rect),
           "outline outline-1 outline-[#0d99ff] bg-[#0d99ff]/5",
         );
+    }
+  }
+
+  if (dropping) {
+    const { bp, drop } = dropping;
+    const target = boxesOf(bp).get(drop.parentId);
+    if (target) outline("drop-target", toScreen(bp, target), "outline outline-1 outline-[#0d99ff]");
+    if (drop.kind === "flow") overlays.push(dropIndicator(drop.line, (r) => toScreen(bp, r)));
+    else if (drop.kind === "absolute" && target && props.imageDrop) {
+      const { width, height } = props.imageDrop.size;
+      outline(
+        "drop-ghost",
+        toScreen(bp, {
+          x: target.x + drop.point.x - width / 2,
+          y: target.y + drop.point.y - height / 2,
+          width,
+          height,
+        }),
+        "outline outline-1 outline-dashed outline-[#0d99ff] bg-[#0d99ff]/5",
+      );
     }
   }
 
@@ -588,9 +853,51 @@ export function SelectionLayer(props: SelectionLayerProps) {
       onPointerCancel={() => setSession(null)}
       onPointerLeave={() => setHover(null)}
       onDoubleClick={onDoubleClick}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(null);
+      }}
+      onDrop={onDrop}
     >
       {overlays}
+      {props.textEdit ? (
+        <InlineTextEditor
+          edit={props.textEdit.edit}
+          world={world}
+          layer={layer.current}
+          onDraft={props.textEdit.onDraft}
+          onDone={props.textEdit.onDone}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** The blue insertion line of an auto-layout drop (layer drags and image drops). */
+function dropIndicator(
+  line: { x1: number; y1: number; x2: number; y2: number },
+  toScreen: (r: Rect) => Rect | null,
+): ReactNode {
+  const { x1, y1, x2, y2 } = line;
+  const r = toScreen({
+    x: Math.min(x1, x2),
+    y: Math.min(y1, y2),
+    width: Math.abs(x2 - x1),
+    height: Math.abs(y2 - y1),
+  });
+  if (!r) return null;
+  return (
+    <div
+      key="drop"
+      data-testid="drop-indicator"
+      className="pointer-events-none absolute bg-[#0d99ff]"
+      style={{
+        left: r.x - (r.width ? 0 : 1),
+        top: r.y - (r.height ? 0 : 1),
+        width: Math.max(2, r.width),
+        height: Math.max(2, r.height),
+      }}
+    />
   );
 }
 
@@ -614,6 +921,47 @@ function measureLine(i: number, m: Measure, toScreen: (r: Rect) => Rect | null):
         className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-[#f24822] px-1 font-mono text-[10px] leading-4 text-white tabular-nums"
       >
         {Math.round(m.distance)}
+      </span>
+    </div>
+  );
+}
+
+/** End-cap length on screen for spacing markers. */
+const CAP_PX = 8;
+
+/** One equal gap: a line across the gap, caps at both ends and the gap in pixels. */
+function spacingMarker(i: number, sp: Spacing, r: Rect): ReactNode {
+  const across = sp.axis === "x";
+  const cap = across
+    ? "absolute top-1/2 h-2 w-px -translate-y-1/2 bg-[#f24822]"
+    : "absolute left-1/2 h-px w-2 -translate-x-1/2 bg-[#f24822]";
+  return (
+    <div
+      key={`sp-${i}`}
+      data-testid="spacing-marker"
+      data-gap={Math.round(sp.gap)}
+      className="pointer-events-none absolute"
+      style={{
+        left: across ? r.x : r.x - CAP_PX / 2,
+        top: across ? r.y - CAP_PX / 2 : r.y,
+        width: across ? Math.max(1, r.width) : CAP_PX,
+        height: across ? CAP_PX : Math.max(1, r.height),
+      }}
+    >
+      <div
+        className={
+          across
+            ? "absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[#f24822]"
+            : "absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[#f24822]"
+        }
+      />
+      <div className={cap} style={across ? { left: 0 } : { top: 0 }} />
+      <div className={cap} style={across ? { right: 0 } : { bottom: 0 }} />
+      <span
+        data-testid="spacing-label"
+        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-[#f24822] px-1 font-mono text-[10px] leading-4 text-white tabular-nums"
+      >
+        {Math.round(sp.gap)}
       </span>
     </div>
   );

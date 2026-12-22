@@ -23,6 +23,17 @@ export default async function SignUpPage() {
       </div>
       <OAuthButtons providers={enabledOAuthProviders(authEnv)} next="/dashboard" />
       <SignUpForm siteKey={turnstileSiteKey(authEnv)} />
+      <p className="text-xs text-muted-foreground">
+        By creating an account you agree to the{" "}
+        <a className="underline underline-offset-4" href="/terms">
+          Terms
+        </a>{" "}
+        and{" "}
+        <a className="underline underline-offset-4" href="/privacy">
+          Privacy Policy
+        </a>
+        .
+      </p>
     </>
   );
 }

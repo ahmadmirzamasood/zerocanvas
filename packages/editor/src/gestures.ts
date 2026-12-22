@@ -14,6 +14,7 @@ import {
   type Point,
   type Rect,
   resizeRect,
+  type Spacing,
   snapMove,
   snapResize,
   snapTargets,
@@ -204,6 +205,8 @@ export type DragPreview =
       kind: "absolute";
       moves: { id: string; rect: Rect; left: number; top: number }[];
       guides: Guide[];
+      /** Equal-spacing markers (P4B-8). */
+      spacing: Spacing[];
     }
   | {
       kind: "flow";
@@ -249,10 +252,35 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
       const rect = { ...b, x: b.x + sdx, y: b.y + sdy };
       return [{ id, rect, left: rect.x - parentBox.x, top: rect.y - parentBox.y }];
     });
-    return { kind: "absolute", moves, guides: snapped.guides };
+    return { kind: "absolute", moves, guides: snapped.guides, spacing: snapped.spacing };
   }
 
-  // Auto layout: find the deepest container under the pointer that can take the layers.
+  const drop = flowDrop(ctx, ids, p);
+  if (!drop) return { kind: "none" };
+  return {
+    kind: "flow",
+    ...drop,
+    ghost: { ...firstBox, x: firstBox.x + dx, y: firstBox.y + dy },
+  };
+}
+
+export type FlowDropContext = Pick<DragContext, "doc" | "pageRoot" | "parents" | "boxes" | "flow">;
+
+/**
+ * Where layers dropped at `p` land in auto layout: the deepest container under the pointer
+ * that can take them (not one of them or inside them), the index among its children and the
+ * insertion line. Shared by layer drags and asset/file drops (P4B-3).
+ */
+export function flowDrop(
+  ctx: FlowDropContext,
+  ids: readonly string[],
+  p: Point,
+): {
+  parentId: string;
+  index: number;
+  line: { x1: number; y1: number; x2: number; y2: number };
+} | null {
+  const { doc, boxes } = ctx;
   const path = hitPath(doc, ctx.pageRoot, boxes, p);
   let parentId: string | null = null;
   for (let i = path.length - 1; i >= 0; i--) {
@@ -263,7 +291,7 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
       break;
     }
   }
-  if (!parentId) return { kind: "none" };
+  if (!parentId) return null;
   // Near a container's leading or trailing edge (along its parent's flow), drop beside it
   // rather than into it, so siblings can be reordered around containers.
   for (;;) {
@@ -283,13 +311,7 @@ export function dragPreview(ctx: DragContext, p: Point): DragPreview {
   const axis = ctx.flow(parentId);
   const index = dropIndex(kidBoxes, axis, p);
   const line = dropLine(kidBoxes, axis, index, boxes.get(parentId) as Rect);
-  return {
-    kind: "flow",
-    parentId,
-    index,
-    line,
-    ghost: { ...firstBox, x: firstBox.x + dx, y: firstBox.y + dy },
-  };
+  return { parentId, index, line };
 }
 
 /** The ops for a finished drag: one transaction, or none when nothing changes. */
@@ -318,9 +340,9 @@ export function resizePreview(
   dx: number,
   dy: number,
   keepRatio: boolean,
-): { rect: Rect; guides: Guide[] } {
+): { rect: Rect; guides: Guide[]; spacing: Spacing[] } {
   const raw = resizeRect(ctx.start, ctx.handle, dx, dy, { keepRatio });
-  if (keepRatio) return { rect: raw, guides: [] };
+  if (keepRatio) return { rect: raw, guides: [], spacing: [] };
   return snapResize(raw, handleEdges(ctx.handle), snapTargets(ctx.parent, ctx.siblings), ctx.snap);
 }
 
@@ -339,45 +361,5 @@ export function resizeEndOps(ctx: ResizeContext, rect: Rect): Op[] {
   );
 }
 
-/** Copies each layer (with its subtree and new ids) right after the original. */
-export function duplicateOps(
-  doc: ProjectDocument,
-  parents: ParentMap,
-  ids: readonly string[],
-  newId: () => string,
-): { ops: Op[]; copies: string[] } {
-  const ops: Op[] = [];
-  const copies: string[] = [];
-  const offset = new Map<string, number>();
-  for (const id of ids) {
-    const parentId = parents.get(id);
-    const parent = parentId ? doc.nodes[parentId] : undefined;
-    if (!parentId || !parent || !("children" in parent)) continue;
-    const map = new Map<string, string>();
-    const nodes: Node[] = [];
-    const walk = (nid: string) => {
-      const n = doc.nodes[nid];
-      if (!n) return;
-      const copy = structuredClone(n) as Node;
-      const fresh = newId();
-      map.set(nid, fresh);
-      copy.id = fresh;
-      nodes.push(copy);
-      if (copy.type === "frame" || copy.type === "link") {
-        const kids = copy.children;
-        copy.children = [];
-        for (const k of kids) {
-          walk(k);
-          copy.children.push(map.get(k) as string);
-        }
-      }
-    };
-    walk(id);
-    const added = offset.get(parentId) ?? 0;
-    const index = parent.children.indexOf(id) + 1 + added;
-    offset.set(parentId, added + 1);
-    ops.push({ op: "insertNodes", parentId, index, nodes });
-    copies.push(nodes[0]?.id as string);
-  }
-  return { ops, copies };
-}
+/** Shared with the `duplicate_nodes` agent tool (P7-10). */
+export { duplicateOps } from "@zerocanvas/ops";

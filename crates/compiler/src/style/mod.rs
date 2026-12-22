@@ -72,6 +72,7 @@ pub enum Slot {
     Opacity,
     Blend,
     Blur,
+    ObjectPosition,
 }
 
 impl Slot {
@@ -271,7 +272,8 @@ pub fn merge(base: &Props, over: &Props) -> Props {
         shadows,
         opacity,
         blend,
-        blur
+        blur,
+        focal
     )
 }
 
@@ -430,6 +432,7 @@ pub fn reset(slot: Slot, node: NodeInfo) -> Decl {
         Slot::Opacity => Decl::one("opacity-100", "opacity", "1"),
         Slot::Blend => Decl::one("mix-blend-normal", "mix-blend-mode", "normal"),
         Slot::Blur => Decl::one("blur-none", "filter", "none"),
+        Slot::ObjectPosition => Decl::one("object-center", "object-position", "center"),
     }
 }
 
@@ -938,6 +941,17 @@ pub fn decls(input: &BpInput, env: &Env) -> BTreeMap<Slot, Decl> {
             format!("blur({}px)", num(b))
         };
         put(Slot::Blur, Decl::one(c, "filter", css));
+    }
+    // Present only on Crop images: the tree drops it everywhere else.
+    if let Some(f) = p.focal {
+        put(
+            Slot::ObjectPosition,
+            Decl::one(
+                format!("object-[{}%_{}%]", f.x, f.y),
+                "object-position",
+                format!("{}% {}%", f.x, f.y),
+            ),
+        );
     }
     out
 }

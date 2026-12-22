@@ -3,7 +3,7 @@ import { z } from "zod";
 
 const mcpEnvSchema = z.object({
   ROOM_TOKEN_SECRET: z.string().min(32),
-  /** The MCP worker (P7-6), e.g. https://mcp.zerocanvas.com; http only locally. */
+  /** The MCP worker (P7-6), e.g. https://mcp.zerocanvas.app; http only locally. */
   ZEROCANVAS_MCP_URL: z.url(),
   ZEROCANVAS_ENV: z.enum(["local", "staging", "production"]),
 });

@@ -3,12 +3,13 @@ import { AuthConfigError, enabledOAuthProviders, parseAuthEnv } from "./env.ts";
 import { decodeMockCode, encodeMockCode } from "./mock-oauth.ts";
 
 const base = {
+  ZEROCANVAS_ENV: "local",
   BETTER_AUTH_URL: "http://localhost:3000",
   BETTER_AUTH_SECRET: "x".repeat(32),
 };
 const deployed = {
   ZEROCANVAS_ENV: "staging",
-  BETTER_AUTH_URL: "https://staging.zerocanvas.com",
+  BETTER_AUTH_URL: "https://staging.zerocanvas.app",
   BETTER_AUTH_SECRET: "x".repeat(32),
   TURNSTILE_SITE_KEY: "0x4AAAAAAA",
   TURNSTILE_SECRET_KEY: "0x4AAAAAAA-secret",
@@ -20,13 +21,19 @@ describe("parseAuthEnv", () => {
     expect(parseAuthEnv(base).ZEROCANVAS_ENV).toBe("local");
   });
 
+  // A deploy that lost the variable must not pass for local, where dev-only routes answer.
+  it("refuses an env that doesn't say where it runs", () => {
+    const { ZEROCANVAS_ENV: _, ...unnamed } = base;
+    expect(() => parseAuthEnv(unnamed)).toThrow(/ZEROCANVAS_ENV/);
+  });
+
   it("accepts a complete deployed env", () => {
     expect(parseAuthEnv(deployed).ZEROCANVAS_ENV).toBe("staging");
   });
 
   it.each([
     [{ ZEROCANVAS_OAUTH_MOCK: "1" }, /ZEROCANVAS_OAUTH_MOCK/],
-    [{ BETTER_AUTH_URL: "http://staging.zerocanvas.com" }, /https/],
+    [{ BETTER_AUTH_URL: "http://staging.zerocanvas.app" }, /https/],
     [{ TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }, /test keys/],
     [{ RESEND_API_KEY: "" }, /RESEND_API_KEY/],
     [{ GOOGLE_CLIENT_ID: "id" }, /GOOGLE_CLIENT_SECRET/],

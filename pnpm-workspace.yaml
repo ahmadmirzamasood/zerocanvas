@@ -5,5 +5,9 @@ packages:
 
 # Only these dependencies may run install scripts (native binaries).
 allowBuilds:
+  electron: true
   esbuild: true
   workerd: true
+
+patchedDependencies:
+  "@opennextjs/aws@4.2.1": patches/@opennextjs__aws@4.2.1.patch

@@ -19,7 +19,7 @@ export default function HomePage() {
             alt="Photo 1"
             width={1200}
             height={900}
-            className="size-full object-cover"
+            className="size-full object-cover object-[inherit]"
           />
         </figure>
         <figure
@@ -41,7 +41,7 @@ export default function HomePage() {
             alt="Photo 3"
             width={1200}
             height={900}
-            className="size-full object-cover"
+            className="size-full object-cover object-[inherit]"
           />
         </figure>
         <figure
@@ -63,7 +63,7 @@ export default function HomePage() {
             alt="Photo 5"
             width={1200}
             height={900}
-            className="size-full object-cover"
+            className="size-full object-cover object-[inherit]"
           />
         </figure>
       </section>

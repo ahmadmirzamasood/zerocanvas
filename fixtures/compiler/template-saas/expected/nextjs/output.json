@@ -51,82 +51,82 @@
   },
   "spans": [
     {
-      "end": 1155,
+      "end": 1238,
       "node": "home-body",
       "path": "app/page.tsx",
-      "start": 178
+      "start": 261
     },
     {
-      "end": 842,
+      "end": 925,
       "node": "home-1",
       "path": "app/page.tsx",
-      "start": 235
+      "start": 318
     },
     {
-      "end": 571,
+      "end": 654,
       "node": "home-2",
       "path": "app/page.tsx",
-      "start": 396
+      "start": 479
     },
     {
-      "end": 825,
+      "end": 908,
       "node": "home-3",
       "path": "app/page.tsx",
-      "start": 580
+      "start": 663
     },
     {
-      "end": 809,
+      "end": 892,
       "node": "home-4",
       "path": "app/page.tsx",
-      "start": 707
+      "start": 790
     },
     {
-      "end": 1143,
+      "end": 1226,
       "node": "home-5",
       "path": "app/page.tsx",
-      "start": 849
+      "start": 932
     },
     {
-      "end": 1126,
+      "end": 1209,
       "node": "home-6",
       "path": "app/page.tsx",
-      "start": 1011
+      "start": 1094
     },
     {
-      "end": 1039,
+      "end": 1102,
       "node": "pricing-body",
       "path": "app/pricing/page.tsx",
-      "start": 154
+      "start": 217
     },
     {
-      "end": 1027,
+      "end": 1090,
       "node": "pricing-1",
       "path": "app/pricing/page.tsx",
-      "start": 211
+      "start": 274
     },
     {
-      "end": 524,
+      "end": 587,
       "node": "pricing-2",
       "path": "app/pricing/page.tsx",
-      "start": 375
+      "start": 438
     },
     {
-      "end": 687,
+      "end": 750,
       "node": "pricing-3",
       "path": "app/pricing/page.tsx",
-      "start": 533
+      "start": 596
     },
     {
-      "end": 846,
+      "end": 909,
       "node": "pricing-4",
       "path": "app/pricing/page.tsx",
-      "start": 696
+      "start": 759
     },
     {
-      "end": 1010,
+      "end": 1073,
       "node": "pricing-5",
       "path": "app/pricing/page.tsx",
-      "start": 855
+      "start": 918
     }
   ]
 }

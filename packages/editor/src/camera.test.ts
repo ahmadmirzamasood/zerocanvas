@@ -2,7 +2,9 @@ import { defaultBreakpoints } from "@zerocanvas/model";
 import { describe, expect, it } from "vitest";
 import {
   clampZoom,
+  FOCUS_MAX_ZOOM,
   fitRect,
+  focusCamera,
   MAX_ZOOM,
   MIN_ZOOM,
   panBy,
@@ -78,6 +80,55 @@ describe("camera", () => {
     expect(fitRect({ x: 0, y: 0, width: 1e7, height: 1 }, { width: 800, height: 600 }).zoom).toBe(
       MIN_ZOOM,
     );
+  });
+});
+
+describe("zoom to selection", () => {
+  const frame = { x: 1320, y: 0, width: 810, height: 2000 };
+  const size = { width: 1000, height: 600 };
+  const must = <T>(v: T | null): T => {
+    if (v === null) throw new Error("no camera");
+    return v;
+  };
+
+  it("centres the selection's boxes, placed in their frame, with padding", () => {
+    const cam = focusCamera(frame, [{ x: 0, y: 100, width: 400, height: 200 }], size);
+    // 1000 - 2 × 48 = 904 wide, 600 - 96 = 504 high: the width limits it (904 / 400).
+    expect(cam?.zoom).toBeCloseTo(2.26);
+    const mid = worldToScreen(must(cam), { x: 1320 + 200, y: 200 });
+    expect(mid.x).toBeCloseTo(500);
+    expect(mid.y).toBeCloseTo(300);
+  });
+
+  it("fits the union of several boxes", () => {
+    const cam = focusCamera(
+      frame,
+      [
+        { x: 0, y: 0, width: 100, height: 100 },
+        { x: 700, y: 400, width: 110, height: 100 },
+      ],
+      size,
+    );
+    // Union 810 × 500: the height limits it (504 / 500).
+    expect(cam?.zoom).toBeCloseTo(504 / 500);
+    const tl = worldToScreen(must(cam), { x: 1320, y: 0 });
+    expect(tl.y).toBeCloseTo(48);
+  });
+
+  it("magnifies a small layer, but no further than 400%", () => {
+    const cam = focusCamera(frame, [{ x: 10, y: 10, width: 16, height: 16 }], size);
+    expect(FOCUS_MAX_ZOOM).toBe(4);
+    expect(cam?.zoom).toBe(FOCUS_MAX_ZOOM);
+  });
+
+  it("ignores empty boxes (hidden layers), and gives nothing when every box is empty", () => {
+    const shown = { x: 0, y: 0, width: 400, height: 200 };
+    expect(focusCamera(frame, [shown, { x: 900, y: 900, width: 0, height: 0 }], size)).toEqual(
+      focusCamera(frame, [shown], size),
+    );
+    expect(focusCamera(frame, [{ x: 5, y: 5, width: 0, height: 0 }], size)).toBeNull();
+    expect(focusCamera(frame, [], size)).toBeNull();
+    expect(focusCamera(frame, [shown], { width: 0, height: 0 })).toBeNull();
   });
 });
 

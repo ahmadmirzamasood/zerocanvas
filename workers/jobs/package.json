@@ -6,13 +6,19 @@
   "type": "module",
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir dist",
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --persist-to ../../apps/web/.wrangler/state",
     "typecheck": "wrangler types && tsc --noEmit",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
     "@zerocanvas/billing": "workspace:*",
-    "@zerocanvas/db": "workspace:*"
+    "@zerocanvas/compiler-wasm": "workspace:*",
+    "@zerocanvas/crdt": "workspace:*",
+    "@zerocanvas/db": "workspace:*",
+    "@zerocanvas/integrations": "workspace:*",
+    "@zerocanvas/model": "workspace:*",
+    "@zerocanvas/protocol": "workspace:*",
+    "loro-crdt": "1.21.2"
   },
   "devDependencies": {
     "wrangler": "4.166.0"

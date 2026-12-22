@@ -31,40 +31,33 @@
 | Image export PNG / JPEG / WebP | 1× and 2× | 1× to 4×, batch export of all breakpoints |
 | History | 7 days, 3 named versions | 1 year, unlimited named versions |
 | Asset storage | 250 MB, 100 files, 5 MB per file | 25 GB, 10,000 files, 50 MB per file |
-| Agent credits / month | 30 | 1,500 |
-| Bring your own Anthropic key (agent doesn't use credits) | No | Yes |
 | Built-in Skills | Yes | Yes |
 | Custom Skills | No | Up to 50 |
-| External MCP access | Yes, limited (see §3) | Yes |
+| External MCP access (your own agent) | 150 calls / week (see §3) | 50,000 calls / week |
 | Support | Community | Email, 2 business days |
 
 **Decided 2026-11-23: Free + Vercel.** Free users can publish 1 project to Vercel by direct deploy (no GitHub) with a small "Made with ZeroCanvas" badge. GitHub push and ZIP export stay Pro. This was accepted knowing that source can technically be pulled from a Vercel deployment.
 
-## 3. Agent credits and MCP calls
+## 3. MCP calls (your own agent)
 
-Two different things are metered:
+**Decided 2026-12-07: no built-in agent.** ZeroCanvas pays for no model tokens. People bring their own agent (Claude Code, Codex, Cursor or any MCP client) and connect it to ZeroCanvas's remote MCP server; their model provider bills them. The editor's Agents tab explains how to connect. There are no agent credits, no bring-your-own-key setting and no top-up packs.
 
-1. **Agent credits.** These cover ZeroCanvas's built-in agent, where ZeroCanvas pays the model provider. **1 credit = 1 agent turn using up to 20k input + 2k output tokens.** Larger turns cost more credits, rounded up. A turn's internal tool calls are included; they are not counted as MCP calls.
-2. **MCP calls.** These cover external agents (Claude Code, Cursor and others) calling ZeroCanvas's remote MCP server. The user pays their own model costs. Each tool call counts as 1.
+Only **MCP calls** are metered. Each tool call counts as 1.
 
 | Limit | Free | Pro |
 |---|---|---|
-| Agent credits per month | 30 | 1,500 |
-| Max tool calls inside one agent turn | 25 | 100 |
-| Max concurrent agent runs | 1 | 3 |
-| **External MCP calls per month** | **500** | **20,000** |
+| **MCP calls per week** | **150** | **50,000** |
 | MCP rate limit | 20 calls / minute | 120 calls / minute |
-| MCP write calls (edits) | Included in the monthly total | Included |
+| MCP write calls (edits) | Included in the weekly total | Included |
 | Connected MCP clients | 1 | 10 |
 | Screenshot tool calls (expensive) | Count as 5 calls | Count as 2 calls |
-| When the limit is hit | Hard stop until reset; upgrade prompt | Hard stop by default; optional top-up packs: 500 credits for $10, 10,000 MCP calls for $5 |
-| BYO key | No | Agent turns on your key use no credits, still subject to rate limits |
+| When the limit is hit | Hard stop until the weekly reset; upgrade prompt | Hard stop until the weekly reset |
 
 Rules:
-- Counters reset monthly on the billing anniversary (Free: the signup day).
+- Counters reset every Monday at 00:00 UTC, for every workspace.
 - Read-only MCP tools on a project you own still count. This keeps the abuse surface simple.
 - Users see usage meters in Settings → Usage, and get an in-app warning at 80% and 100%.
-- Targets to check in beta: the model cost of the agent should stay ≤ 30% of Pro revenue at the median user. Infrastructure cost per free user should stay < $0.15 / month. If either is missed, change the credit size, not the price.
+- Target to check in beta: infrastructure cost per free user should stay < $0.15 / month.
 
 ## 4. Payments provider
 

@@ -25,14 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       # rust-toolchain.toml pins the version and components; rustup installs them on first use.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-deny
       - run: pnpm install --frozen-lockfile
@@ -45,14 +45,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       # The compiler WASM (packages/compiler-wasm/pkg) is built, not committed.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: wasm-bindgen@0.2.130
       - run: pnpm install --frozen-lockfile
@@ -65,14 +65,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       # The compiler WASM (packages/compiler-wasm/pkg) is built, not committed.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: wasm-bindgen@0.2.130
       - run: pnpm install --frozen-lockfile
@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -112,14 +112,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       # The compiler WASM (packages/compiler-wasm/pkg) is built, not committed; the editor bundles it.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: wasm-bindgen@0.2.130
       - run: pnpm install --frozen-lockfile
@@ -128,6 +128,20 @@ jobs:
       # Proves the Cloudflare bundle builds and every staging binding resolves, without credentials.
       - run: pnpm --filter @zerocanvas/web cf:build
       - run: pnpm --filter @zerocanvas/web exec wrangler deploy --dry-run --env staging --outdir dist
+      # The deployed bundle runs OpenNext's middleware, which `pnpm dev` and e2e never exercise.
+      # @opennextjs/aws 4.2.0 and 4.2.1 (patched) crash it on every request with a Cookie header (staging, 2026-12-07),
+      # so serve the real bundle and load a page with a cookie.
+      - name: Cloudflare bundle serves a request with cookies
+        run: |
+          cp apps/web/.dev.vars.example apps/web/.dev.vars
+          pnpm --filter @zerocanvas/web exec wrangler dev --port 8799 > /tmp/web-dev.log 2>&1 &
+          for _ in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8799/ && break; sleep 2; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Cookie: a=b' http://127.0.0.1:8799/sign-in)
+          echo "GET /sign-in with a cookie: $code"
+          if [ "$code" = 000 ] || [ "$code" -ge 500 ] || grep -q "reading 'parse'" /tmp/web-dev.log; then
+            tail -n 60 /tmp/web-dev.log
+            exit 1
+          fi
 
   generated:
     name: Generated projects (${{ matrix.framework }})
@@ -142,12 +156,30 @@ jobs:
         framework: [nextjs, astro]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: crates/compiler/templates/*/package-lock.json
       - run: node scripts/build-fixtures.ts ${{ matrix.framework }} --dir "$RUNNER_TEMP/generated"
+
+  build-sandbox:
+    name: Build sandbox (T5, build time)
+    # The real build container: no secrets, allowlisted hosts only, killed at the limit, and
+    # generated sites build in under 90 s (P9-1).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run workers/builder/test
+        env:
+          ZEROCANVAS_CONTAINER_TESTS: "1"
 
   canvas-parity:
     name: Canvas parity (renderer vs built site)
@@ -158,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -181,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -198,20 +230,43 @@ jobs:
             animation-report/videos
           retention-days: 7
 
+  lighthouse:
+    name: Lighthouse (starter templates)
+    # P10-6, PRD "Output quality": every page of the landing, portfolio and SaaS templates,
+    # built for Next.js and Astro, scores >= 90 in every Lighthouse category (median of 3).
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: node scripts/lighthouse-templates.ts --out lighthouse-report --work "$RUNNER_TEMP/lighthouse"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse-report
+          path: lighthouse-report/*.json
+          retention-days: 7
+
   e2e:
     name: E2E (Playwright against pnpm dev + Miniflare)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       # The compiler WASM (packages/compiler-wasm/pkg) is built, not committed; the editor loads it.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: wasm-bindgen@0.2.130
       - run: pnpm install --frozen-lockfile
@@ -220,10 +275,15 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
       # P7-3: the agent's screenshot tool (local Browser Rendering in the agent worker) matches
-      # the canvas frame. Miniflare downloads its own Chrome on first use.
-      - run: pnpm exec vitest run workers/agent/src/screenshot.browser.test.ts
+      # the canvas frame, and exported images match it too (P9-7). Miniflare downloads its own
+      # Chrome on first use.
+      - run: pnpm exec vitest run workers/agent/src/screenshot.browser.test.ts workers/agent/src/export.integration.test.ts
         env:
           ZEROCANVAS_BROWSER_TESTS: "1"
+      # P9-8: exported ZIPs build with `npm i && npm run build`.
+      - run: pnpm exec vitest run workers/agent/src/export-code.integration.test.ts
+        env:
+          ZEROCANVAS_BUILD_TESTS: "1"
       # Phase 4 exit: the landing page e2e/exit-landing.spec.ts built in the UI, compiled and
       # built as a Next.js site, must match the editor's canvas screenshots (≤ 1% of pixels).
       - run: node scripts/parity.ts --doc test-results/exit-landing/doc.json --canvas test-results/exit-landing --dir "$RUNNER_TEMP/exit-site" --report parity-exit
@@ -241,7 +301,8 @@ jobs:
     name: Deploy staging
     # Off until the owner connects Cloudflare: set repository variable CLOUDFLARE_DEPLOY_ENABLED=true.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'
-    needs: [lint, typecheck, unit, rust, parity, build, generated, canvas-parity, e2e]
+    needs:
+      [lint, typecheck, unit, rust, parity, build, generated, build-sandbox, canvas-parity, e2e]
     runs-on: ubuntu-latest
     environment:
       name: staging
@@ -261,11 +322,20 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
+      # The agent worker bundles the compiler WASM (packages/compiler-wasm/pkg), which is built, not
+      # committed. Same steps as the Build job, so the deployed bundle is the one CI built and tested.
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: wasm-bindgen@0.2.130
       - run: pnpm install --frozen-lockfile
+      - run: pnpm compiler:build
+      - run: pnpm build
       - run: pnpm deploy:staging
       - name: Smoke test staging
         if: vars.STAGING_URL != ''

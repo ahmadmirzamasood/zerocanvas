@@ -1,0 +1,19 @@
+{
+  "name": "@zerocanvas/worker-builder",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Builds generated sites in a Cloudflare Container with no secrets and an egress allowlist",
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --containers-rollout none --outdir dist",
+    "dev": "wrangler dev --enable-containers=false",
+    "typecheck": "wrangler types && tsc --noEmit",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@zerocanvas/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "wrangler": "4.166.0"
+  }
+}

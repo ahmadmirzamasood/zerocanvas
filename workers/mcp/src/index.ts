@@ -18,16 +18,23 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
-import { createDb, workspacesRepo } from "@zerocanvas/db";
+import { createDb, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import {
+  isAllowedMcpClient,
+  MCP_MAX_PROJECTS,
+  type McpConnection,
   type McpGrantProps,
   type McpScope,
+  redactLogs,
   signMcpConsentRequest,
+  verifyMcpConnectionsRequest,
   verifyMcpConsentGrant,
 } from "@zerocanvas/protocol";
 import { type AgentToolsRpc, createZeroCanvasServer } from "./server.ts";
 
 type McpEnv = Env & { ROOM_TOKEN_SECRET: string; OAUTH_PROVIDER: OAuthHelpers };
+
+redactLogs();
 
 const SCOPES = ["read", "write", "offline_access"];
 
@@ -49,6 +56,13 @@ async function authorize(request: Request, env: McpEnv): Promise<Response> {
   const oauth = env.OAUTH_PROVIDER;
   const authRequest = await oauth.parseAuthRequest(request);
   const described = await oauth.describeConsent(authRequest);
+  if (!isAllowedMcpClient(described.clientName)) {
+    return page(
+      403,
+      "Client not supported",
+      "Only Claude Code, Grok Build and Codex can connect to ZeroCanvas.",
+    );
+  }
   const tx = await oauth.beginConsent(authRequest);
   const scopes = authRequest.scope.filter((s): s is McpScope => s === "read" || s === "write");
   const token = await signMcpConsentRequest(
@@ -94,7 +108,7 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
     return page(
       403,
       "Too many connected clients",
-      `Your plan allows ${max} connected MCP client${max === 1 ? "" : "s"} per workspace. Disconnect one, then try again.`,
+      `Your plan allows ${max} connected MCP client${max === 1 ? "" : "s"} per workspace. Disconnect one in ZeroCanvas under Settings → Connections, then try again.`,
     );
   const props: McpGrantProps = {
     userId: grant.sub,
@@ -105,11 +119,114 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId: grant.sub,
-    metadata: { workspaceId: grant.ws },
+    // Shown in Settings → Connections, which names the projects. The ids aren't secret (they're in
+    // every project URL); what the client may do is enforced from the encrypted props alone.
+    metadata: {
+      workspaceId: grant.ws,
+      scopes: grant.scopes,
+      projects: grant.projects.length,
+      projectIds: grant.projects,
+    },
     scope: approved.request.scope,
     props,
   });
   return withHeaders(Response.redirect(redirectTo, 302), approved.headers);
+}
+
+/**
+ * Settings → Connections (SECURITY: MCP row): the app, with a request it signed for one user and
+ * workspace, lists that user's connections there or revokes one. Revoking deletes the grant and
+ * every token issued under it, so the client is cut off at its next call.
+ */
+async function connections(request: Request, env: McpEnv): Promise<Response> {
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+  const req = await verifyMcpConnectionsRequest(token, env.ROOM_TOKEN_SECRET);
+  if (!req) return Response.json({ error: "forbidden" }, { status: 403 });
+  const oauth = env.OAUTH_PROVIDER;
+  const mine = async () => {
+    const items = [];
+    let cursor: string | undefined;
+    do {
+      const page = await oauth.listUserGrants(req.sub, { cursor });
+      items.push(...page.items.filter((g) => g.metadata?.workspaceId === req.ws));
+      cursor = page.cursor;
+    } while (cursor);
+    return items;
+  };
+  const grants = await mine();
+  const db = createDb(env.DB as unknown as Parameters<typeof createDb>[0]);
+  const created = forWorkspace(db, req.ws).mcpGrants;
+  if (req.action === "revoke") {
+    // Only a grant of this user in this workspace; anything else looks like it's already gone.
+    // revokeGrant deletes the grant and every access and refresh token issued under it.
+    if (grants.some((g) => g.id === req.grantId)) {
+      await oauth.revokeGrant(req.grantId, req.sub);
+      await env.OAUTH_KV.delete(lastUsedKey(req.grantId));
+      await created.removeGrant(req.grantId);
+    }
+    return Response.json({ ok: true });
+  }
+  const list: McpConnection[] = [];
+  for (const g of grants) {
+    const [client, lastUsedAt, own] = await Promise.all([
+      oauth.lookupClient(g.clientId),
+      env.OAUTH_KV.get(lastUsedKey(g.id)),
+      created.projectIds(g.id),
+    ]);
+    const scopes = (Array.isArray(g.metadata?.scopes) ? g.metadata.scopes : g.scope).filter(
+      (s: unknown): s is McpScope => s === "read" || s === "write",
+    );
+    const ids: unknown = g.metadata?.projectIds;
+    list.push({
+      id: g.id,
+      client: (client?.clientName || g.clientId).slice(0, 200),
+      scopes,
+      projects: typeof g.metadata?.projects === "number" ? g.metadata.projects + own.length : null,
+      projectIds: Array.isArray(ids)
+        ? [...ids.filter((id): id is string => typeof id === "string"), ...own].slice(
+            0,
+            MCP_MAX_PROJECTS,
+          )
+        : null,
+      createdAt: new Date(g.createdAt * (g.createdAt < 1e12 ? 1000 : 1)).toISOString(),
+      lastUsedAt,
+    });
+  }
+  return Response.json({ connections: list });
+}
+
+/**
+ * Last use of a connection, for Settings → Connections. Written at most every few minutes per
+ * grant (per isolate) so busy clients don't turn every tool call into a KV write; kept as long as
+ * a refresh token lives, and deleted on revoke.
+ */
+const LAST_USED_EVERY_MS = 5 * 60_000;
+const LAST_USED_TTL_SECONDS = 30 * 24 * 60 * 60;
+const lastUsedWritten = new Map<string, number>();
+const lastUsedKey = (grantId: string) => `zc:last-used:${grantId}`;
+
+/** Issued tokens are `userId:grantId:secret`. */
+function grantIdOf(token: string): string | null {
+  const parts = token.split(":");
+  return parts[parts.length - 2] || null;
+}
+
+function recordLastUsed(
+  env: McpEnv,
+  grantId: string | null,
+  execution: ExecutionContext,
+  now = Date.now(),
+) {
+  if (!grantId) return;
+  if (now - (lastUsedWritten.get(grantId) ?? 0) < LAST_USED_EVERY_MS) return;
+  lastUsedWritten.set(grantId, now);
+  if (lastUsedWritten.size > 10_000) lastUsedWritten.clear();
+  execution.waitUntil(
+    env.OAUTH_KV.put(lastUsedKey(grantId), new Date(now).toISOString(), {
+      expirationTtl: LAST_USED_TTL_SECONDS,
+    }).catch(() => {}),
+  );
 }
 
 const defaultHandler = {
@@ -120,6 +237,7 @@ const defaultHandler = {
         return Response.json({ worker: "zerocanvas-mcp", ok: true });
       if (pathname === "/authorize") return await authorize(request, env);
       if (pathname === "/authorize/callback") return await callback(request, env);
+      if (pathname === "/connections") return await connections(request, env);
     } catch (e) {
       if (!(e instanceof AuthorizationError)) throw e;
       if (e.redirectTo) return Response.redirect(e.redirectTo, 302);
@@ -133,17 +251,28 @@ const apiHandler = {
   async fetch(request: Request, env: McpEnv, execution: ExecutionContext): Promise<Response> {
     // The provider passes the grant's props and the verified token (`auth`).
     const ctx = execution as ExecutionContext<McpGrantProps> & {
-      auth: { clientId?: string; scope: string[] };
+      auth: { clientId?: string; scope: string[]; token: string };
     };
     const props = ctx.props;
+    const grantId = grantIdOf(ctx.auth.token);
+    recordLastUsed(env, grantId, execution);
     // A token's scopes can only narrow the grant; take the stricter of the two.
     const scopes = props.scopes.filter((s) => ctx.auth.scope.includes(s));
     if (!scopes.includes("read")) return new Response("insufficient_scope", { status: 403 });
+    const clientId = ctx.auth.clientId ?? "unknown";
     const handler = createMcpHandler(() =>
       createZeroCanvasServer({
-        env: { DB: env.DB, AGENT: env.AGENT as unknown as AgentToolsRpc },
+        env: {
+          DB: env.DB,
+          AGENT: env.AGENT as unknown as AgentToolsRpc,
+          ROOM_TOKEN_SECRET: env.ROOM_TOKEN_SECRET,
+          ZEROCANVAS_APP_URL: env.ZEROCANVAS_APP_URL,
+        },
         props: { ...props, scopes },
-        clientId: ctx.auth.clientId ?? "unknown",
+        clientId,
+        grantId,
+        // Read only when a tool marks what it wrote (comment replies), not on every request.
+        clientName: async () => (await env.OAUTH_PROVIDER.lookupClient(clientId))?.clientName,
       }),
     );
     return handler.fetch(request);

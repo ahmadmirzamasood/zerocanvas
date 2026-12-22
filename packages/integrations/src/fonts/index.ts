@@ -73,6 +73,10 @@ export function googleCssUrl(families: string[]): string | null {
 }
 
 const GSTATIC = "https://fonts.gstatic.com/";
+
+/** The stylesheet and font files a page with Google fonts loads, and nothing else. */
+export const isGoogleFontUrl = (url: string) =>
+  url.startsWith("https://fonts.googleapis.com/css2?") || url.startsWith(`${GSTATIC}s/`);
 /** Font file paths the proxy forwards (`s/<family>/v<n>/<file>.woff2`). */
 export const FONT_FILE_PATH = /^s\/[a-z0-9]+\/v\d+\/[A-Za-z0-9_-]+\.woff2$/;
 
