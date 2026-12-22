@@ -49,8 +49,7 @@ export function listSkillsText(userRows: readonly UserSkillRow[], userSkillsAllo
 }
 
 export type SkillLookup =
-  | { ok: true; text: string }
-  | { ok: false; message: string; needsUserRow?: string };
+  { ok: true; text: string } | { ok: false; message: string; needsUserRow?: string };
 
 /** Resolves a built-in id directly; a `user:<id>` id needs the row, passed in by the caller. */
 export function getSkillText(

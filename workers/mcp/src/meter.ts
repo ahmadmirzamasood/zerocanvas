@@ -15,8 +15,7 @@ export type UsageStore = {
 };
 
 export type MeterResult =
-  | { ok: true; cost: number }
-  | { ok: false; message: string; retryAfterSeconds?: number };
+  { ok: true; cost: number } | { ok: false; message: string; retryAfterSeconds?: number };
 
 async function sha(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

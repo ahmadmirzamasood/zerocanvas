@@ -58,8 +58,7 @@ import {
 type Apply = (ops: Op[]) => { message: string } | null;
 
 type Editing =
-  | { mode: "new"; draft: VariableDraft }
-  | { mode: "edit"; id: string; draft: VariableDraft };
+  { mode: "new"; draft: VariableDraft } | { mode: "edit"; id: string; draft: VariableDraft };
 
 export function VariablesPanel(props: { doc: ProjectDocument; apply: Apply }) {
   const { doc } = props;

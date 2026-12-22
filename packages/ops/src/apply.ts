@@ -29,8 +29,7 @@ export type OpError = {
 };
 
 export type ApplyResult =
-  | { ok: true; doc: ProjectDocument; inverse: Op[]; ops: Op[] }
-  | { ok: false; error: OpError };
+  { ok: true; doc: ProjectDocument; inverse: Op[]; ops: Op[] } | { ok: false; error: OpError };
 
 class OpFailure extends Error {
   // A plain field, not a parameter property: scripts load this file with Node's type stripping.

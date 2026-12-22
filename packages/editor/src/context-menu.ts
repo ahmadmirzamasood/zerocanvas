@@ -6,8 +6,7 @@
 import type { Command } from "./commands.ts";
 
 export type MenuEntry =
-  | { kind: "command"; command: Command }
-  | { kind: "submenu"; title: string; items: Command[] };
+  { kind: "command"; command: Command } | { kind: "submenu"; title: string; items: Command[] };
 export type MenuSection = MenuEntry[];
 export type MenuTarget = "layer" | "canvas";
 

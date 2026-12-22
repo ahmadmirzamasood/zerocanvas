@@ -161,8 +161,7 @@ const ATTRIBUTES = new Set([
 ]);
 
 export type SanitizeResult =
-  | { ok: true; svg: string; removed: string[] }
-  | { ok: false; message: string };
+  { ok: true; svg: string; removed: string[] } | { ok: false; message: string };
 
 const escapeText = (s: string) =>
   s
