@@ -13,8 +13,7 @@ import type { ProjectDocument } from "@zerocanvas/model";
 import { applyDiff, type CompileReply, type CompileRequest } from "./compile-diff.ts";
 
 export type ChannelResult =
-  | { ok: true; output: CompileOutput; ms: number }
-  | { ok: false; message: string };
+  { ok: true; output: CompileOutput; ms: number } | { ok: false; message: string };
 
 type Channel = {
   seq: number;

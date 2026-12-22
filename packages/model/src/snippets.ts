@@ -49,8 +49,7 @@ export const pageCodeSchema = z.strictObject({
 export type PageCode = z.infer<typeof pageCodeSchema>;
 
 export type SnippetParse =
-  | { ok: true; elements: SnippetElement[] }
-  | { ok: false; message: string };
+  { ok: true; elements: SnippetElement[] } | { ok: false; message: string };
 
 const ALLOWED = `Only <script>, <style>, <noscript>, <meta> and <link> can go in page code.`;
 

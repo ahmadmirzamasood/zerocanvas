@@ -10,8 +10,7 @@ import { componentOf, setPropValueOps } from "./components.ts";
 
 /** A text layer on the page, or a component's text layer seen through one instance. */
 export type TextTarget =
-  | { kind: "node"; nodeId: string }
-  | { kind: "instance"; instanceId: string; layerId: string };
+  { kind: "node"; nodeId: string } | { kind: "instance"; instanceId: string; layerId: string };
 
 export const plainText = (spans: readonly TextSpan[]): string => spans.map((s) => s.text).join("");
 
