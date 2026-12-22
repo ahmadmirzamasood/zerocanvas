@@ -17,15 +17,17 @@ export default async function EditorPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ comment?: string | string[]; publish?: string | string[] }>;
+  searchParams: Promise<Partial<Record<"comment" | "publish" | "preview", string | string[]>>>;
 }) {
   const { projectId } = await params;
   if (!isProjectId(projectId)) notFound();
   const { repos, workspace, user } = await requireWorkspace();
   // `?comment=<thread>` from a notification email; only an id-shaped value is passed on.
-  const { comment, publish } = await searchParams;
-  const initialThreadId =
-    typeof comment === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(comment) ? comment : null;
+  // `?preview=<page>` from an agent's `get_preview_link` opens Preview on that page (P7-14).
+  const { comment, publish, preview } = await searchParams;
+  const idShaped = (v: unknown) =>
+    typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null;
+  const initialThreadId = idShaped(comment);
   const project = await repos.projects.get(projectId);
   if (!project) notFound();
   const plan = planForWorkspace(workspace);
@@ -43,6 +45,7 @@ export default async function EditorPage({
       me={{ id: user.id, name: user.name }}
       initialThreadId={initialThreadId}
       openPublish={publish === "github" || publish === "vercel" ? publish : undefined}
+      openPreview={idShaped(preview) ?? undefined}
     />
   );
 }

@@ -2,7 +2,7 @@
  * The MCP server (PRD F24, ARCHITECTURE §9): the agent tools, each taking a `projectId`, plus
  * `list_projects`, the skill tools `list_skills` and `get_skill` (P7-8), `prepare_image_upload`
  * (P7-12), and the comment tools `reply_to_comment` and `set_comment_resolved` (P7-11, in
- * `comments.ts`), and `create_project` (P7-13). Every call is checked against the grant (workspace,
+ * `comments.ts`), `create_project` (P7-13) and `add_svg` (P7-14). Every call is checked against the grant (workspace,
  * projects, scopes) and the workspace's membership, metered, and — for write tools — audit-logged.
  * The tools themselves run in the agent worker (`AgentTools`), which commits writes to ProjectRoom.
  */
@@ -28,6 +28,10 @@ import {
 import { meterMcpCall } from "./meter.ts";
 import { getSkillText, listSkillsText } from "./skills.ts";
 import {
+  ADD_SVG,
+  addSvg,
+  addSvgDescription,
+  addSvgInput,
   issueMcpUpload,
   PREPARE_IMAGE_UPLOAD,
   prepareImageUploadDescription,
@@ -47,7 +51,7 @@ export type AgentToolsRpc = {
     claims: RoomClaimsV1,
     name: string,
     input: unknown,
-    opts: { allowWrite: boolean; txId: string; projectName?: string },
+    opts: { allowWrite: boolean; txId: string; projectName?: string; projectUrl?: string },
   ): Promise<ToolCallResult>;
   notifyComments(claims: RoomClaimsV1): Promise<void>;
 };
@@ -86,6 +90,9 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
   const server = new McpServer({ name: "zerocanvas", version: "1.0.0" });
   const db = createDb(ctx.env.DB as unknown as Parameters<typeof createDb>[0]);
   const { props } = ctx;
+
+  /** Where a project opens in the app. */
+  const projectUrl = (id: string) => new URL(`/p/${id}`, ctx.env.ZEROCANVAS_APP_URL).toString();
 
   /** What this connection may reach: the projects picked at consent, then those it created. */
   async function grantedIds(repos: ReturnType<typeof forWorkspace>): Promise<string[]> {
@@ -247,12 +254,11 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
         action: "mcp.write",
         meta: { tool: "create_project", client, ok: true, changes: 0 },
       });
-      const url = new URL(`/p/${project.id}`, ctx.env.ZEROCANVAS_APP_URL);
       return {
         content: [
           {
             type: "text",
-            text: `Created [${project.id}] ${JSON.stringify(project.name)} ${project.framework}, template ${project.templateId}.\nOpen it: ${url}\nUse this id as projectId; start with get_design_context.`,
+            text: `Created [${project.id}] ${JSON.stringify(project.name)} ${project.framework}, template ${project.templateId}.\nOpen it: ${projectUrl(project.id)}\nUse this id as projectId; start with get_design_context.`,
           },
         ],
       };
@@ -283,7 +289,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
   }
 
   /**
-   * The checks the comment tools pass, in the order the design tools below use: grant, plan
+   * The checks the comment tools and `add_svg` pass, in the order the design tools below use: grant, plan
    * (read-only project), scope, meter.
    */
   async function writeAccess(
@@ -315,7 +321,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
   async function auditWrite(
     a: ProjectAccess,
     tool: string,
-    meta: { ok: boolean; threadId: string },
+    meta: { ok: boolean; threadId?: string; bytes?: number },
   ) {
     await a.repos.audit.record({
       actorUserId: props.userId,
@@ -440,6 +446,36 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
     },
   );
 
+  server.registerTool(
+    ADD_SVG,
+    {
+      description: addSvgDescription,
+      inputSchema: addSvgInput.extend({ projectId }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args: { projectId: string; name: string; svg: string }) => {
+      const gate = await writeAccess(args.projectId, ADD_SVG);
+      if (!gate.ok) return error(gate.message);
+      const { a } = gate;
+      const body = new TextEncoder().encode(args.svg);
+      const refused = await uploadRefusal(a.plan, a.repos.assets, body.byteLength);
+      const out = refused
+        ? { ok: false, text: refused }
+        : await addSvg({
+            name: args.name,
+            body,
+            plan: a.plan,
+            userId: props.userId,
+            workspaceId: props.workspaceId,
+            projectId: a.project.id,
+            appUrl: ctx.env.ZEROCANVAS_APP_URL,
+            secret: ctx.env.ROOM_TOKEN_SECRET,
+          });
+      await auditWrite(a, ADD_SVG, { ok: out.ok, bytes: body.byteLength });
+      return { content: [{ type: "text", text: out.text }], isError: !out.ok };
+    },
+  );
+
   for (const tool of TOOLS) {
     const write = tool.kind === "write";
     server.registerTool(
@@ -490,7 +526,12 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
           },
           tool.name,
           input,
-          { allowWrite: props.scopes.includes("write"), txId, projectName: a.project.name },
+          {
+            allowWrite: props.scopes.includes("write"),
+            txId,
+            projectName: a.project.name,
+            projectUrl: projectUrl(a.project.id),
+          },
         );
         if (write)
           await a.repos.audit.record({

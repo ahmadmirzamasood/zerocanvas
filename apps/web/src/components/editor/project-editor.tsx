@@ -290,6 +290,7 @@ export function ProjectEditor({
   me,
   initialThreadId,
   openPublish,
+  openPreview,
   readOnly,
   mcpUrl = null,
 }: {
@@ -306,6 +307,8 @@ export function ProjectEditor({
   initialThreadId: string | null;
   /** Opens the Publish dialog: the user comes back from connecting a service. */
   openPublish: PublishHost["openAt"];
+  /** Opens Preview on this page id (`?preview=`, P7-14). */
+  openPreview?: string;
   /** Why the plan makes this project read-only, or null (BILLING §4 downgrade rule). */
   readOnly: string | null;
 }) {
@@ -393,8 +396,8 @@ export function ProjectEditor({
     [projectId, history, openPublish],
   );
   const preview = useMemo(
-    () => (previewOrigin ? { origin: previewOrigin } : undefined),
-    [previewOrigin],
+    () => (previewOrigin ? { origin: previewOrigin, openAt: openPreview } : undefined),
+    [previewOrigin, openPreview],
   );
   const desktopAgent = useDesktopAgentHost(projectId, mcpUrl);
   const host = useMemo<EditorHost>(

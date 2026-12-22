@@ -317,9 +317,14 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     setSeenTour(true);
     markTourSeen(window.localStorage);
   }, []);
-  const [previewing, setPreviewing] = useState(false);
+  const [previewing, setPreviewing] = useState(host.preview?.openAt !== undefined);
+  // The linked page applies to the Preview the link opened, not to later ones.
+  const [previewAt, setPreviewAt] = useState(host.preview?.openAt);
   const [publishing, setPublishing] = useState(host.publish?.openAt !== undefined);
-  const closePreview = useCallback(() => setPreviewing(false), []);
+  const closePreview = useCallback(() => {
+    setPreviewing(false);
+    setPreviewAt(undefined);
+  }, []);
 
   // Comments (P8-1): threads, comment mode (click to pin), the pin being written, the open thread.
   const comments = useComments(host.comments);
@@ -1071,7 +1076,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
           compiled={projectCompiled}
           host={host}
           origin={host.preview.origin}
-          initialPageId={(main ? pageId : activePageId) ?? realDoc.pages[0]?.id ?? ""}
+          initialPageId={previewAt ?? (main ? pageId : activePageId) ?? realDoc.pages[0]?.id ?? ""}
           treeOptions={treeOptions}
           onClose={closePreview}
         />

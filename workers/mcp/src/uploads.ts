@@ -100,3 +100,67 @@ export async function issueMcpUpload(input: {
   ].join("\n");
   return { url, expiresAt, maxBytes: max, text };
 }
+
+export const ADD_SVG = "add_svg";
+/** Markup passes through the model's context, so this is about sense, not the plan's file size. */
+export const ADD_SVG_MAX_CHARS = 200_000;
+
+export const addSvgDescription = [
+  "Save SVG markup you wrote (a logo, icon, illustration or pattern) as an image in the project's assets.",
+  "Give it a viewBox. Scripts, styles, animation, foreignObject and external references are removed: set fill and stroke as attributes.",
+  'The reply has the asset id; insert_nodes places it with <Image asset="<id>" alt="…" />.',
+  "For photos and other bitmaps, generate the file with your own tools and send it with prepare_image_upload.",
+].join(" ");
+
+export const addSvgInput = z.object({
+  name: z.string().trim().min(1).max(200).describe('Asset name, e.g. "Logo mark"'),
+  svg: z
+    .string()
+    .max(ADD_SVG_MAX_CHARS)
+    .regex(/^\s*<svg[\s/>]/, "Start with <svg: no XML declaration, DOCTYPE or comment before it")
+    .describe("One complete <svg> element, and nothing before it"),
+});
+
+const uploadReply = z.union([
+  z.object({
+    asset: z.object({ id: z.string(), width: z.number(), height: z.number(), bytes: z.number() }),
+  }),
+  z.object({ error: z.object({ message: z.string() }) }),
+]);
+
+/**
+ * `add_svg` (P7-14): the agent's markup goes to the app through the same one-time upload as a
+ * file, so the sanitizer, plan limits and hourly cap have one implementation. Only the app's own
+ * address is fetched, and the URL is never shown.
+ */
+export async function addSvg(
+  input: Omit<Parameters<typeof issueMcpUpload>[0], "fileName"> & {
+    name: string;
+    body: Uint8Array;
+  },
+): Promise<{ ok: boolean; text: string }> {
+  const { name, body, ...issue } = input;
+  const fileName = /\.svg$/i.test(name) ? name : `${name}.svg`;
+  const { url } = await issueMcpUpload({ ...issue, fileName });
+  const failed = { ok: false, text: "The SVG couldn't be saved. Try again in a moment." };
+  try {
+    const res = await fetch(url, {
+      method: "PUT",
+      body: body as Uint8Array<ArrayBuffer>,
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    const reply = uploadReply.safeParse(await res.json());
+    if (!reply.success) return failed;
+    if ("error" in reply.data) return { ok: false, text: reply.data.error.message };
+    const { id, width, height, bytes } = reply.data.asset;
+    return {
+      ok: true,
+      text: `Added ${JSON.stringify(fileName)} (${width}x${height}, ${size(bytes)}). Place it with <Image asset="${id}" alt="…" /> in insert_nodes.`,
+    };
+  } catch (e) {
+    // The URL holds the token: log the kind of failure only.
+    console.error("MCP add_svg upload failed", { error: e instanceof Error ? e.name : "unknown" });
+    return failed;
+  }
+}

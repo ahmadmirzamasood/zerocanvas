@@ -32,6 +32,8 @@ export type ToolContext = {
   comments?: () => Promise<CommentSummary[]>;
   /** The project's name, which lives in D1 rather than the document (P7-9). */
   projectName?: string;
+  /** Where the project opens in the app; absent where that isn't known (P7-14). */
+  projectUrl?: string;
   screenshot?: (input: ScreenshotInput) => Promise<Screenshot>;
 };
 
