@@ -68,7 +68,9 @@ describe("image dimensions (SECURITY: uploads)", () => {
       code: "UPLOAD_REJECTED",
       status: 415,
     });
-    await expect(store(10_000, 10_000)).resolves.toMatchObject({ width: 10_000 });
+    await expect(store(10_000, 10_000)).resolves.toMatchObject({
+      asset: { width: 10_000 },
+    });
   });
 });
 

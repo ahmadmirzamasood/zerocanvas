@@ -20,7 +20,7 @@ async function upload(request: Request, route: { params: Promise<{ token: string
       getByName(name: string): UploadRoom;
     };
     const { token } = await route.params;
-    const asset = await receiveMcpUpload(
+    const { asset, removed } = await receiveMcpUpload(
       {
         server,
         secret: config.ROOM_TOKEN_SECRET,
@@ -40,6 +40,8 @@ async function upload(request: Request, route: { params: Promise<{ token: string
           height: asset.height,
           bytes: asset.bytes,
         },
+        // Only an SVG has anything removed.
+        ...(removed.length ? { removed } : {}),
         next: `Use <Image asset="${asset.id}" alt="…" /> in insert_nodes.`,
       },
       201,

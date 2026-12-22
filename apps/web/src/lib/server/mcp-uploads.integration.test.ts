@@ -46,7 +46,7 @@ const appServer = createServer(async (req, res) => {
   };
   if (appDown) return void reply(502, "bad gateway");
   try {
-    reply(201, { asset: await receiveMcpUpload(deps, token, put(Buffer.concat(chunks))) });
+    reply(201, await receiveMcpUpload(deps, token, put(Buffer.concat(chunks))));
   } catch (e) {
     const { code, message, status } = e as { code: string; message: string; status?: number };
     reply(status ?? 500, { error: { code, message } });
@@ -283,7 +283,8 @@ describe("prepare_image_upload (P7-12)", () => {
 
   it("accepts a PNG once; it is then in list_assets and insert_nodes places it", async () => {
     const { token } = await prepare("dot.png", PNG.byteLength);
-    const asset = await receiveMcpUpload(deps, token, put(PNG));
+    const { asset, removed } = await receiveMcpUpload(deps, token, put(PNG));
+    expect(removed).toEqual([]);
     expect(asset).toMatchObject({ name: "dot.png", mime: "image/png", width: 1, height: 1 });
     expect((await roomDoc()).assets[asset.id]).toMatchObject({ key: asset.key });
 
@@ -337,7 +338,7 @@ describe("prepare_image_upload (P7-12)", () => {
 
     // Script and handlers are stripped from an SVG that is otherwise fine.
     const svg = await prepare("icon.svg", 200);
-    const asset = await receiveMcpUpload(
+    const { asset, removed } = await receiveMcpUpload(
       deps,
       svg.token,
       put(
@@ -345,6 +346,7 @@ describe("prepare_image_upload (P7-12)", () => {
       ),
     );
     const stored = new TextDecoder().decode(files.get(`ws/${ids.ws}/${asset.key}`));
+    expect(removed).toEqual(["event handlers", "<script>"]);
     expect(stored).toContain("<rect");
     expect(stored).not.toMatch(/script|onload/i);
   });
@@ -420,6 +422,7 @@ describe("add_svg (P7-14)", () => {
     const stored = new TextDecoder().decode(files.get(`ws/${ids.ws}/${asset?.key}`));
     expect(stored).toContain("<path");
     expect(stored).not.toMatch(/script|onload/i);
+    expect(out.text).toContain("Removed for safety: event handlers, <script>.");
     // The upload link behind it is the worker's own and never shown.
     expect(out.text).not.toContain("/api/uploads/");
 
@@ -435,6 +438,22 @@ describe("add_svg (P7-14)", () => {
     expect(entry).toMatchObject({ action: "mcp.write", targetId: ids.x });
     // SECURITY: what the agent wrote isn't logged.
     expect(JSON.stringify(entry?.meta)).not.toContain("<svg");
+  });
+
+  it("mentions removals only when there are some, and keeps the list short", async () => {
+    const clean = await addSvg('<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', "Clean");
+    expect(clean, clean.text).toMatchObject({ isError: false });
+    expect(clean.text).not.toContain("Removed");
+
+    // Names come from the file, so a long or crowded one can't flood the reply.
+    const attrs = Array.from({ length: 30 }, (_, i) => `data-${i}="x"`).join(" ");
+    const noisy = await addSvg(
+      `<svg viewBox="0 0 1 1" ${"z".repeat(5000)}="1" ${attrs}><path d="M0 0"/></svg>`,
+      "Noisy",
+    );
+    expect(noisy, noisy.text).toMatchObject({ isError: false });
+    expect(noisy.text).toContain("and 11 more");
+    expect(noisy.text.length).toBeLessThan(1000);
   });
 
   it("says why markup is refused, and adds nothing", async () => {

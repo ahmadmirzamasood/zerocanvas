@@ -22,7 +22,7 @@ export const prepareImageUploadDescription = [
   `The URL works once and expires ${MCP_UPLOAD_TTL_SECONDS / 60} minutes after it is issued.`,
   `Largest file: the plan's per-file size (${size(PLANS.free.limits.assetFileBytes)} on Free, ${size(PLANS.pro.limits.assetFileBytes)} on Pro; the result says which), within the workspace's storage.`,
   "The bytes must match the file name's extension; SVGs are sanitized.",
-  'The JSON reply has asset.id; the image is then in list_assets, and insert_nodes places it with <Image asset="<id>" alt="…" />.',
+  'The JSON reply has asset.id (and removed, if an SVG had parts taken out); the image is then in list_assets, and insert_nodes places it with <Image asset="<id>" alt="…" />.',
   "Only files you have locally: there is no upload from a web address.",
 ].join(" ");
 
@@ -108,7 +108,7 @@ export const ADD_SVG_MAX_CHARS = 200_000;
 export const addSvgDescription = [
   "Save SVG markup you wrote (a logo, icon, illustration or pattern) as an image in the project's assets.",
   "Give it a viewBox. Scripts, styles, animation, foreignObject and external references are removed: set fill and stroke as attributes.",
-  'The reply has the asset id; insert_nodes places it with <Image asset="<id>" alt="…" />.',
+  'The reply has the asset id and names anything removed; insert_nodes places it with <Image asset="<id>" alt="…" />.',
   "For photos and other bitmaps, generate the file with your own tools and send it with prepare_image_upload.",
 ].join(" ");
 
@@ -124,6 +124,8 @@ export const addSvgInput = z.object({
 const uploadReply = z.union([
   z.object({
     asset: z.object({ id: z.string(), width: z.number(), height: z.number(), bytes: z.number() }),
+    // Absent when nothing was removed, and from an app deployed before it was reported.
+    removed: z.array(z.string()).default([]),
   }),
   z.object({ error: z.object({ message: z.string() }) }),
 ]);
@@ -154,9 +156,13 @@ export async function addSvg(
     if (!reply.success) return failed;
     if ("error" in reply.data) return { ok: false, text: reply.data.error.message };
     const { id, width, height, bytes } = reply.data.asset;
+    const { removed } = reply.data;
+    const note = removed.length
+      ? ` Removed for safety: ${removed.join(", ")}. If the picture needs it, redraw that part with plain shapes and attributes.`
+      : "";
     return {
       ok: true,
-      text: `Added ${JSON.stringify(fileName)} (${width}x${height}, ${size(bytes)}). Place it with <Image asset="${id}" alt="…" /> in insert_nodes.`,
+      text: `Added ${JSON.stringify(fileName)} (${width}x${height}, ${size(bytes)}). Place it with <Image asset="${id}" alt="…" /> in insert_nodes.${note}`,
     };
   } catch (e) {
     // The URL holds the token: log the kind of failure only.
