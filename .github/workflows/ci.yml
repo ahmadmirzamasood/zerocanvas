@@ -129,7 +129,7 @@ jobs:
       - run: pnpm --filter @zerocanvas/web cf:build
       - run: pnpm --filter @zerocanvas/web exec wrangler deploy --dry-run --env staging --outdir dist
       # The deployed bundle runs OpenNext's middleware, which `pnpm dev` and e2e never exercise.
-      # @opennextjs/aws 4.2.0 crashed it on every request with a Cookie header (staging, 2026-12-07),
+      # @opennextjs/aws 4.2.0 and 4.2.1 (patched) crash it on every request with a Cookie header (staging, 2026-12-07),
       # so serve the real bundle and load a page with a cookie.
       - name: Cloudflare bundle serves a request with cookies
         run: |

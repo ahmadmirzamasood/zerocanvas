@@ -10,4 +10,4 @@ allowBuilds:
   workerd: true
 
 patchedDependencies:
-  "@opennextjs/aws@4.2.0": patches/@opennextjs__aws@4.2.0.patch
+  "@opennextjs/aws@4.2.1": patches/@opennextjs__aws@4.2.1.patch
