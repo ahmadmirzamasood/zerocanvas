@@ -30,8 +30,14 @@ async function build(
   fill: (dir: string) => void,
   {
     google,
+    read,
     ...options
-  }: { framework: "nextjs" | "astro"; timeoutMs?: number; google?: "unreachable" },
+  }: {
+    framework: "nextjs" | "astro";
+    timeoutMs?: number;
+    google?: "unreachable";
+    read?: "late";
+  },
 ): Promise<Result> {
   const dir = mkdtempSync(join(tmpdir(), "zc-build-"));
   try {
@@ -40,14 +46,18 @@ async function build(
     const res = await harness.fetch("/", {
       method: "POST",
       body: source,
-      headers: { "x-options": JSON.stringify(options), ...(google && { "x-google": google }) },
+      headers: {
+        "x-options": JSON.stringify(options),
+        ...(google && { "x-google": google }),
+        ...(read && { "x-read": read }),
+      },
     });
     const site = Buffer.from(await res.arrayBuffer());
     const tar = (...args: string[]) =>
       execFileSync("tar", args, { input: site, encoding: "utf8", maxBuffer: 1 << 28 });
     const info = JSON.parse(decodeURIComponent(res.headers.get("x-result") ?? "{}"));
     const files = site.length ? tar("-tf", "-").split("\n").filter(Boolean) : [];
-    // Now and then a finished site arrived without its fonts (P9-1b): was it the archive?
+    // A site must never arrive with files missing (P9-1b).
     if (info.ok)
       expect(files.length, `${site.length} byte archive with: ${files.join(" ")}`).toBe(
         info.counted,
@@ -144,6 +154,18 @@ describe.runIf(process.env.ZEROCANVAS_CONTAINER_TESTS === "1")("build container"
       const result = await build(project("echo it broke && exit 3"), { framework: "astro" });
       expect(result).toMatchObject({ ok: false, code: "BUILD_FAILED" });
       expect(result.log).toContain("it broke");
+    },
+    5 * MINUTE,
+  );
+
+  it(
+    "hands over the whole site however late it is read (P9-1b)",
+    async () => {
+      const script = "mkdir out && head -c 64000000 /dev/zero > out/big.bin && echo hi > out/a.txt";
+      const result = await build(project(script), { framework: "nextjs", read: "late" });
+      expect(result, result.log).toMatchObject({ ok: true, counted: 2 });
+      expect(result.files.sort()).toEqual(["./a.txt", "./big.bin"]);
+      expect(result.read("big.bin").length).toBe(64_000_000);
     },
     5 * MINUTE,
   );
