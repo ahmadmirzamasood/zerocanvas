@@ -37,11 +37,24 @@ export type McpUploadDeps = {
   now?: () => number;
 };
 
+const MAX_REMOVED = 20;
+const MAX_REMOVED_CHARS = 60;
+
+/** What the sanitizer removed, short enough for an agent's context: the names are the file's. */
+function shortList(removed: string[]): string[] {
+  const names = removed
+    .slice(0, MAX_REMOVED)
+    .map((n) => (n.length > MAX_REMOVED_CHARS ? `${n.slice(0, MAX_REMOVED_CHARS)}…` : n));
+  const more = removed.length - names.length;
+  return more > 0 ? [...names, `and ${more} more`] : names;
+}
+
+/** The new asset, and what was removed from it when it is an SVG. */
 export async function receiveMcpUpload(
   deps: McpUploadDeps,
   token: string,
   request: Request,
-): Promise<Asset> {
+): Promise<{ asset: Asset; removed: string[] }> {
   const now = deps.now?.() ?? Date.now();
   const verified = await verifyMcpUploadToken(token, deps.secret, now);
   if (!verified.ok)
@@ -87,7 +100,7 @@ export async function receiveMcpUpload(
       meta,
     });
   try {
-    const asset = await storeFile(
+    const { asset, removed } = await storeFile(
       deps.server as ServerContext,
       repos,
       project.id,
@@ -124,7 +137,7 @@ export async function receiveMcpUpload(
         500,
       );
     await audit({ ok: true, assetId: asset.id, mime: asset.mime, bytes: asset.bytes });
-    return asset;
+    return { asset, removed: shortList(removed) };
   } catch (e) {
     await audit({ ok: false, code: e instanceof ApiFailure ? e.code : "INTERNAL" });
     throw e;

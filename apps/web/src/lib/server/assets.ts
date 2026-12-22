@@ -171,7 +171,7 @@ export async function receiveUpload(
   const project = await repos.projects.get(c.pid);
   if (!project) throw notFound();
 
-  return storeFile(
+  const { asset } = await storeFile(
     server,
     repos,
     project.id,
@@ -180,11 +180,13 @@ export async function receiveUpload(
     await readCapped(request, c.max),
     newId,
   );
+  return asset;
 }
 
 /**
  * Checks, sanitizes and stores one file for a project, then records it within the plan's
- * storage (uploads, and stock photos copied into the project).
+ * storage (uploads, and stock photos copied into the project). `removed` names what the SVG
+ * sanitizer left out; the names come from the file, so treat them as untrusted text.
  */
 export async function storeFile(
   server: ServerContext,
@@ -194,10 +196,11 @@ export async function storeFile(
   fileName: string,
   input: Uint8Array,
   newId: () => string,
-): Promise<Asset> {
+): Promise<{ asset: Asset; removed: string[] }> {
   // Checked here so uploads, a replayed upload link and photo imports all count.
   await countUpload(repos);
   let bytes = input;
+  let removed: string[] = [];
   const sniffed = sniffUpload(bytes, fileName);
   if (!sniffed.ok)
     throw new ApiFailure("UPLOAD_REJECTED", sniffed.message, 415, { reason: sniffed.code });
@@ -205,6 +208,7 @@ export async function storeFile(
     const clean = sanitizeSvg(new TextDecoder().decode(bytes));
     if (!clean.ok) throw new ApiFailure("UPLOAD_REJECTED", clean.message, 415, { reason: "SVG" });
     bytes = new TextEncoder().encode(clean.svg);
+    removed = clean.removed;
   }
   const dims = imageSize(sniffed.mime, bytes);
   if (!dims)
@@ -258,7 +262,7 @@ export async function storeFile(
     if (!(await repos.assets.keyInUse(key))) await server.env.FILES.delete(objectKey);
     throw storageFull(l, await repos.assets.usage());
   }
-  return toAsset(row);
+  return { asset: toAsset(row), removed };
 }
 
 export function toAsset(row: AssetRow): Asset {
