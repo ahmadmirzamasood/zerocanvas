@@ -364,3 +364,40 @@ describe("named versions and retention (P8-3)", () => {
     expect((await workspacesRepo(t.db).page(null)).map((w) => w.id)).toContain(ws.id);
   });
 });
+
+describe("mcpGrantsRepo (P7-13)", () => {
+  it("links a created project to its grant, only within the limit and the workspace", async () => {
+    await insertTestUser(t.d1, { id: "user-g", email: "g@example.com" });
+    await insertTestUser(t.d1, { id: "user-h", email: "h@example.com" });
+    const g = await workspacesRepo(t.db).ensurePersonal({ userId: "user-g", name: "G" });
+    const h = await workspacesRepo(t.db).ensurePersonal({ userId: "user-h", name: "H" });
+    const repos = forWorkspace(t.db, g.id);
+    const input = {
+      name: "By agent",
+      framework: "astro" as const,
+      templateId: "landing",
+      createdBy: "user-g",
+    };
+    // Parallel calls can't pass the limit, and a refused one links nothing.
+    const made = await Promise.all(
+      Array.from({ length: 5 }, () => repos.projects.createWithinLimit(input, 2, "grant-1")),
+    );
+    const ids = made.flatMap((m) => ("id" in m ? [m.id] : []));
+    expect(ids).toHaveLength(2);
+    expect((await repos.mcpGrants.projectIds("grant-1")).sort()).toEqual([...ids].sort());
+    expect(await repos.projects.get(ids[0] as string)).toMatchObject({ ...input, deletedAt: null });
+    // No limit on Pro: still linked.
+    project(await repos.projects.createWithinLimit(input, Number.POSITIVE_INFINITY, "grant-1"));
+    expect(await repos.mcpGrants.projectIds("grant-1")).toHaveLength(3);
+
+    // Other grants and other workspaces see nothing, and can't remove it.
+    expect(await repos.mcpGrants.projectIds("grant-2")).toEqual([]);
+    const other = forWorkspace(t.db, h.id).mcpGrants;
+    expect(await other.projectIds("grant-1")).toEqual([]);
+    await other.removeGrant("grant-1");
+    expect(await repos.mcpGrants.projectIds("grant-1")).toHaveLength(3);
+    await repos.mcpGrants.removeGrant("grant-1");
+    expect(await repos.mcpGrants.projectIds("grant-1")).toEqual([]);
+    expect(await repos.projects.countActive()).toBe(3);
+  });
+});

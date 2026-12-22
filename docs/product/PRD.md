@@ -85,7 +85,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 **F23. Code export (Pro).** Download the project as a ZIP. GitHub push and Vercel publish are also code delivery and follow the same gating (see `docs/product/BILLING.md` §2 for the recommended rule).
 
 ### Platform
-**F24. MCP server.** Remote MCP endpoint so external agents can read and edit projects with OAuth consent per workspace, metered per `docs/product/BILLING.md`.
+**F24. MCP server.** Remote MCP endpoint so external agents can read and edit projects with OAuth consent per workspace, metered per `docs/product/BILLING.md`. A connection reaches the projects picked at consent. One that may change the design can also create projects (`create_project`, within the plan's project limit) and reaches those too. Agents can't delete projects.
 
 **F25. Billing.** Free and Pro plans (`docs/product/BILLING.md`), checkout, upgrade/downgrade, invoices, usage meters (weekly MCP calls, projects, storage, files) visible in settings.
 

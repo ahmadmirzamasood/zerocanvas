@@ -18,7 +18,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { limitFor, planForWorkspace } from "@zerocanvas/billing";
-import { createDb, workspacesRepo } from "@zerocanvas/db";
+import { createDb, forWorkspace, workspacesRepo } from "@zerocanvas/db";
 import {
   isAllowedMcpClient,
   MCP_MAX_PROJECTS,
@@ -155,20 +155,24 @@ async function connections(request: Request, env: McpEnv): Promise<Response> {
     return items;
   };
   const grants = await mine();
+  const db = createDb(env.DB as unknown as Parameters<typeof createDb>[0]);
+  const created = forWorkspace(db, req.ws).mcpGrants;
   if (req.action === "revoke") {
     // Only a grant of this user in this workspace; anything else looks like it's already gone.
     // revokeGrant deletes the grant and every access and refresh token issued under it.
     if (grants.some((g) => g.id === req.grantId)) {
       await oauth.revokeGrant(req.grantId, req.sub);
       await env.OAUTH_KV.delete(lastUsedKey(req.grantId));
+      await created.removeGrant(req.grantId);
     }
     return Response.json({ ok: true });
   }
   const list: McpConnection[] = [];
   for (const g of grants) {
-    const [client, lastUsedAt] = await Promise.all([
+    const [client, lastUsedAt, own] = await Promise.all([
       oauth.lookupClient(g.clientId),
       env.OAUTH_KV.get(lastUsedKey(g.id)),
+      created.projectIds(g.id),
     ]);
     const scopes = (Array.isArray(g.metadata?.scopes) ? g.metadata.scopes : g.scope).filter(
       (s: unknown): s is McpScope => s === "read" || s === "write",
@@ -178,9 +182,12 @@ async function connections(request: Request, env: McpEnv): Promise<Response> {
       id: g.id,
       client: (client?.clientName || g.clientId).slice(0, 200),
       scopes,
-      projects: typeof g.metadata?.projects === "number" ? g.metadata.projects : null,
+      projects: typeof g.metadata?.projects === "number" ? g.metadata.projects + own.length : null,
       projectIds: Array.isArray(ids)
-        ? ids.filter((id): id is string => typeof id === "string").slice(0, MCP_MAX_PROJECTS)
+        ? [...ids.filter((id): id is string => typeof id === "string"), ...own].slice(
+            0,
+            MCP_MAX_PROJECTS,
+          )
         : null,
       createdAt: new Date(g.createdAt * (g.createdAt < 1e12 ? 1000 : 1)).toISOString(),
       lastUsedAt,
@@ -199,10 +206,18 @@ const LAST_USED_TTL_SECONDS = 30 * 24 * 60 * 60;
 const lastUsedWritten = new Map<string, number>();
 const lastUsedKey = (grantId: string) => `zc:last-used:${grantId}`;
 
-function recordLastUsed(env: McpEnv, token: string, execution: ExecutionContext, now = Date.now()) {
-  // Issued tokens are `userId:grantId:secret`.
+/** Issued tokens are `userId:grantId:secret`. */
+function grantIdOf(token: string): string | null {
   const parts = token.split(":");
-  const grantId = parts[parts.length - 2];
+  return parts[parts.length - 2] || null;
+}
+
+function recordLastUsed(
+  env: McpEnv,
+  grantId: string | null,
+  execution: ExecutionContext,
+  now = Date.now(),
+) {
   if (!grantId) return;
   if (now - (lastUsedWritten.get(grantId) ?? 0) < LAST_USED_EVERY_MS) return;
   lastUsedWritten.set(grantId, now);
@@ -239,7 +254,8 @@ const apiHandler = {
       auth: { clientId?: string; scope: string[]; token: string };
     };
     const props = ctx.props;
-    recordLastUsed(env, ctx.auth.token, execution);
+    const grantId = grantIdOf(ctx.auth.token);
+    recordLastUsed(env, grantId, execution);
     // A token's scopes can only narrow the grant; take the stricter of the two.
     const scopes = props.scopes.filter((s) => ctx.auth.scope.includes(s));
     if (!scopes.includes("read")) return new Response("insufficient_scope", { status: 403 });
@@ -254,6 +270,7 @@ const apiHandler = {
         },
         props: { ...props, scopes },
         clientId,
+        grantId,
         // Read only when a tool marks what it wrote (comment replies), not on every request.
         clientName: async () => (await env.OAUTH_PROVIDER.lookupClient(clientId))?.clientName,
       }),
