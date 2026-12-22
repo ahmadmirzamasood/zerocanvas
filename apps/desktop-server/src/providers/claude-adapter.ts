@@ -13,8 +13,9 @@ import {
   CLAUDE_API_EFFORT_OPTIONS,
   type ProviderAdapterCapabilities,
   type ProviderRuntimeEvent,
+  ZEROCANVAS_MCP_SERVER_NAME,
 } from "@zerocanvas/protocol";
-import { formatClaudeMcpConfig } from "../mcp/injection.ts";
+import { formatClaudeMcpConfig, projectInstructions } from "../mcp/injection.ts";
 import { extractTurnTokenUsage } from "../usage/transcript-analytics.ts";
 import {
   type ActiveTurnState,
@@ -24,6 +25,19 @@ import {
 } from "./cli-adapter-base.ts";
 
 const API_EFFORT_SET = new Set<string>(CLAUDE_API_EFFORT_OPTIONS);
+
+const PROJECT_TOOL_PREFIX = `mcp__${ZEROCANVAS_MCP_SERVER_NAME}__`;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function displayToolName(raw: unknown): string {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  return name.replace(PROJECT_TOOL_PREFIX, "").slice(0, 128) || "tool";
+}
 
 export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
   readonly provider = "claudeAgent" as const;
@@ -42,9 +56,8 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
     const dir = join(tmpdir(), "zerocanvas-mcp-configs");
     mkdirSync(dir, { recursive: true });
     const filePath = join(dir, `claude-${session.summary.sessionId}.json`);
-    const config = formatClaudeMcpConfig(session.mcpInjection);
-    writeFileSync(filePath, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
     this.mcpConfigPaths.set(session.summary.sessionId, filePath);
+    this.onMcpInjectionUpdated(session);
     return () => {
       this.mcpConfigPaths.delete(session.summary.sessionId);
       try {
@@ -53,6 +66,17 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
         // Ignore if already removed.
       }
     };
+  }
+
+  protected override onMcpInjectionUpdated(session: CliSessionState): void {
+    const filePath = this.mcpConfigPaths.get(session.summary.sessionId);
+    if (!filePath || !session.mcpInjection) return;
+    const config = formatClaudeMcpConfig(session.mcpInjection, session.extraMcpServers);
+    writeFileSync(filePath, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
+  }
+
+  protected nativeSessionIdOf(payload: Record<string, unknown>): string | undefined {
+    return typeof payload.session_id === "string" ? payload.session_id : undefined;
   }
 
   protected modelDiscoveryArgs(): string[] {
@@ -70,16 +94,33 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
 
     let finalPrompt = prompt;
     const args: string[] = [
+      "-p",
       "--output-format",
       "stream-json",
       "--verbose",
+      "--include-partial-messages",
       "--model",
       selection.model,
     ];
 
     const mcpConfigPath = session ? this.mcpConfigPaths.get(session.summary.sessionId) : undefined;
     if (mcpConfigPath) {
-      args.push("--mcp-config", mcpConfigPath);
+      // Nobody can answer a permission prompt in print mode, so the project's own tools are allowed
+      // up front. They are project-scoped and cannot publish, bill or delete projects; every other
+      // tool keeps the user's Claude Code permissions.
+      args.push(
+        "--mcp-config",
+        mcpConfigPath,
+        "--strict-mcp-config",
+        "--allowedTools",
+        `mcp__${ZEROCANVAS_MCP_SERVER_NAME}`,
+      );
+    }
+    if (session?.mcpInjection) {
+      args.push("--append-system-prompt", projectInstructions(session.mcpInjection.projectId));
+    }
+    if (session?.nativeSessionId) {
+      args.push("--resume", session.nativeSessionId);
     }
 
     const effort = selection.options?.effort;
@@ -92,11 +133,10 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
       }
     }
 
-    args.push("-p", finalPrompt);
     const env = session?.mcpInjection
       ? { ZEROCANVAS_PROJECT_ID: session.mcpInjection.projectId }
       : undefined;
-    return { args, ...(env ? { env } : {}) };
+    return { args, stdinText: finalPrompt, ...(env ? { env } : {}) };
   }
 
   protected translateNativeEvent(
@@ -107,102 +147,81 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
     const timestamp = new Date().toISOString();
     const type = typeof payload.type === "string" ? payload.type : "";
 
-    if (type === "delta" || type === "content_block_delta") {
-      const text =
-        typeof payload.text === "string"
-          ? payload.text
-          : payload.delta &&
-              typeof payload.delta === "object" &&
-              typeof (payload.delta as Record<string, unknown>).text === "string"
-            ? ((payload.delta as Record<string, unknown>).text as string)
-            : null;
-      if (text !== null) {
-        const channel = payload.channel === "thinking" ? "thinking" : "assistant";
-        return [
-          {
-            type: "turn.delta",
+    // Subagent output is internal to the turn; only the main conversation is shown.
+    if (typeof payload.parent_tool_use_id === "string") return [];
+
+    if (type === "stream_event") {
+      const event = asRecord(payload.event);
+      const delta = event?.type === "content_block_delta" ? asRecord(event.delta) : null;
+      const thinking = delta?.type === "thinking_delta";
+      const text = thinking ? delta.thinking : delta?.type === "text_delta" ? delta.text : null;
+      if (typeof text !== "string" || text.length === 0) return [];
+      return [
+        {
+          type: "turn.delta",
+          sessionId,
+          turnId: turn.turnId,
+          text,
+          channel: thinking ? "thinking" : "assistant",
+          timestamp,
+        },
+      ];
+    }
+
+    // Text in `assistant` messages already arrived as stream events; only tool calls are new.
+    if (type === "assistant" || type === "user") {
+      const content = asRecord(payload.message)?.content;
+      if (!Array.isArray(content)) return [];
+      const events: ProviderRuntimeEvent[] = [];
+      for (const item of content) {
+        const block = asRecord(item);
+        if (block?.type === "tool_use" && typeof block.id === "string") {
+          const toolName = displayToolName(block.name);
+          turn.toolNames.set(block.id, toolName);
+          events.push({
+            type: "turn.tool",
             sessionId,
             turnId: turn.turnId,
-            text,
-            channel,
+            toolName,
+            status: "started",
             timestamp,
-          },
-        ];
+          });
+        } else if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
+          events.push({
+            type: "turn.tool",
+            sessionId,
+            turnId: turn.turnId,
+            toolName: turn.toolNames.get(block.tool_use_id) ?? "tool",
+            status: block.is_error === true ? "failed" : "completed",
+            timestamp,
+          });
+        }
       }
+      return events;
     }
 
-    if (type === "tool_use" || type === "tool_result") {
-      const toolName =
-        typeof payload.name === "string" && payload.name.trim().length > 0
-          ? payload.name.trim().slice(0, 128)
-          : "tool";
-      const status =
-        type === "tool_use" ? "started" : payload.is_error === true ? "failed" : "completed";
-      const summary =
-        typeof payload.summary === "string" && payload.summary.trim().length > 0
-          ? payload.summary.trim().slice(0, 500)
-          : undefined;
-      return [
-        {
-          type: "turn.tool",
-          sessionId,
-          turnId: turn.turnId,
-          toolName,
-          status,
-          ...(summary ? { summary } : {}),
-          timestamp,
-        },
-      ];
-    }
-
-    if (type === "approval_request") {
-      const requestId =
-        typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-          ? payload.requestId.trim().slice(0, 128)
-          : `${turn.turnId}-approval`;
-      const title =
-        typeof payload.title === "string" && payload.title.trim().length > 0
-          ? payload.title.trim().slice(0, 240)
-          : "Approval required";
-      const kind =
-        payload.kind === "command" || payload.kind === "question" ? payload.kind : "tool";
-      return [
-        {
-          type: "turn.approval_requested",
-          sessionId,
-          turnId: turn.turnId,
-          requestId,
-          kind,
-          title,
-          ...(typeof payload.detail === "string" && payload.detail.trim().length > 0
-            ? { detail: payload.detail.trim().slice(0, 2000) }
-            : {}),
-          timestamp,
-        },
-      ];
+    if (type === "rate_limit_event") {
+      const info = asRecord(payload.rate_limit_info);
+      if (info?.status === "rejected" && typeof info.resetsAt === "number") {
+        turn.resetAt = new Date(info.resetsAt * 1000).toISOString();
+      }
+      return [];
     }
 
     if (type === "result") {
       if (payload.is_error === true) {
-        const message =
-          typeof payload.error === "string" && payload.error.trim().length > 0
-            ? payload.error.trim().slice(0, 1000)
-            : typeof payload.result === "string" && payload.result.trim().length > 0
-              ? payload.result.trim().slice(0, 1000)
-              : "Claude Code turn failed.";
-        const resetAt =
-          typeof payload.resetAt === "string" && payload.resetAt.trim().length > 0
-            ? payload.resetAt.trim()
-            : undefined;
+        const errors = Array.isArray(payload.errors) ? payload.errors : [];
+        const message = [payload.result, ...errors].find(
+          (m): m is string => typeof m === "string" && m.trim().length > 0,
+        );
         return [
           {
             type: "turn.failed",
             sessionId,
             turnId: turn.turnId,
-            code:
-              typeof payload.code === "string" && payload.code ? payload.code : "PROVIDER_ERROR",
-            message,
-            ...(resetAt ? { resetAt } : {}),
+            code: turn.resetAt ? "RATE_LIMITED" : "PROVIDER_ERROR",
+            message: message?.trim().slice(0, 1000) ?? "Claude Code turn failed.",
+            ...(turn.resetAt ? { resetAt: turn.resetAt } : {}),
             timestamp,
           },
         ];

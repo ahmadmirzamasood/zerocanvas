@@ -33,7 +33,7 @@ export function generatePerLaunchToken(): string {
   return randomBytes(32).toString("base64url");
 }
 
-function stopChildProcess(child: ChildProcess, graceMs = 3_000): Promise<void> {
+function stopChildProcess(child: ChildProcess, graceMs = 8_000): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve();
   }
@@ -43,8 +43,6 @@ function stopChildProcess(child: ChildProcess, graceMs = 3_000): Promise<void> {
         child.kill("SIGKILL");
       }
     }, graceMs);
-    timer.unref();
-
     child.once("exit", () => {
       clearTimeout(timer);
       resolve();
@@ -55,7 +53,9 @@ function stopChildProcess(child: ChildProcess, graceMs = 3_000): Promise<void> {
     } catch {
       // Ignore already-closed stdin.
     }
-    child.kill("SIGTERM");
+    // Windows has no SIGTERM: kill() ends the process at once and leaves its agents running. The
+    // server already shuts down when stdin closes.
+    if (process.platform !== "win32") child.kill("SIGTERM");
   });
 }
 

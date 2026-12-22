@@ -150,6 +150,28 @@ describe("AgentsPanel desktop bridge gating", () => {
     expect(html).not.toContain("Use your own agent");
   });
 
+  it("says how to get an agent ready when none is", () => {
+    const base: DesktopAgentHost = {
+      providers: [{ provider: "claudeAgent", installed: true, authenticated: false }],
+      selection: { provider: "claudeAgent", model: "claude-sonnet-5" },
+      onSelectionChange: () => {},
+      onSendPrompt: () => {},
+    };
+    const signedOut = renderToStaticMarkup(<AgentsPanel desktopAgent={base} />);
+    expect(signedOut).toContain("claude auth login");
+    expect(signedOut).not.toContain("codex login");
+
+    const missing = renderToStaticMarkup(
+      <AgentsPanel
+        desktopAgent={{
+          ...base,
+          providers: [{ provider: "claudeAgent", installed: false, authenticated: false }],
+        }}
+      />,
+    );
+    expect(missing).toContain("Install Claude Code or Codex");
+  });
+
   it("renders project MCP connect prompt and connected status in DesktopAgentPanel", () => {
     const base: DesktopAgentHost = {
       providers: PROVIDERS,
@@ -172,7 +194,7 @@ describe("AgentsPanel desktop bridge gating", () => {
       />,
     );
     expect(disconnectedHtml).toContain('data-testid="desktop-mcp-status"');
-    expect(disconnectedHtml).toContain("Connect ZeroCanvas MCP to edit this project");
+    expect(disconnectedHtml).toContain("Your first message will ask for access to this project");
     expect(disconnectedHtml).toContain("Connect");
 
     const connectedHtml = renderToStaticMarkup(

@@ -77,20 +77,28 @@ if (args[0] === "models" && args[1] === "--json") {
   process.exit(0);
 }
 
-const pIdx = args.indexOf("-p");
-const prompt = pIdx >= 0 ? args[pIdx + 1] ?? "" : "";
+const { readFileSync } = await import("node:fs");
+const prompt = readFileSync(0, "utf8");
+const emit = (event) => console.log(JSON.stringify(event));
+const text = (value) => emit({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: value } }, session_id: "claude-native-1", parent_tool_use_id: null });
+emit({ type: "system", subtype: "init", session_id: "claude-native-1" });
+if (prompt.includes("SIGNED_OUT")) {
+  emit({ type: "result", subtype: "success", is_error: true, result: "Failed to authenticate", session_id: "claude-native-1" });
+  process.exit(1);
+}
 if (prompt.includes("SLEEP_FOREVER")) {
-  console.log(JSON.stringify({ type: "delta", text: "working..." }));
-  setTimeout(() => process.exit(0), 2_000);
+  text("working... pid=" + process.pid);
+  setTimeout(() => process.exit(0), 20_000);
 } else {
   const effortIdx = args.indexOf("--effort");
   const effort = effortIdx >= 0 ? args[effortIdx + 1] : "none";
-  console.log(JSON.stringify({ type: "tool_use", name: "insert_nodes", summary: "Adding hero" }));
-  console.log(JSON.stringify({ type: "delta", text: "effort=" + effort + " " }));
-  console.log(JSON.stringify({ type: "delta", text: "prompt=" + prompt }));
-  console.log(JSON.stringify({ type: "tool_result", name: "insert_nodes", summary: "Added hero" }));
-  console.log(JSON.stringify({ type: "result", result: "effort=" + effort + " prompt=" + prompt }));
-  process.exit(0);
+  const resumeIdx = args.indexOf("--resume");
+  const resumed = resumeIdx >= 0 ? " resumed=" + args[resumeIdx + 1] : "";
+  emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "mcp__zerocanvas__insert_nodes", input: {} }] }, parent_tool_use_id: null });
+  emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] }, parent_tool_use_id: null });
+  const reply = "effort=" + effort + " prompt=" + prompt + resumed;
+  text(reply);
+  emit({ type: "result", subtype: "success", is_error: false, result: reply, session_id: "claude-native-1" });
 }
 `;
 
@@ -128,23 +136,24 @@ if (args[0] === "models" && args[1] === "--json") {
   process.exit(0);
 }
 if (args[0] === "exec") {
-  const prompt = args[args.length - 1] ?? "";
+  const { readFileSync } = await import("node:fs");
+  const prompt = args.at(-1) === "-" ? readFileSync(0, "utf8") : "no stdin";
+  const emit = (event) => console.log(JSON.stringify(event));
+  emit({ type: "thread.started", thread_id: "codex-native-1" });
+  emit({ type: "turn.started" });
   if (prompt.includes("RATE_LIMIT")) {
-    console.log(JSON.stringify({
-      type: "turn.failed",
-      code: "RATE_LIMITED",
-      message: "Usage limit reached",
-      resetAt: "2026-12-12T20:00:00.000Z",
-    }));
+    emit({ type: "error", message: "Reconnecting... 1/5" });
+    emit({ type: "turn.failed", error: { message: "Usage limit reached" }, resetAt: "2026-12-12T20:00:00.000Z" });
     process.exit(1);
   }
   const cIdx = args.indexOf("-c");
   const cfg = cIdx >= 0 ? args[cIdx + 1] : "none";
-  console.log(JSON.stringify({ type: "item.started", item: { type: "tool_call", name: "get_page_tree", summary: "Inspecting Home" } }));
-  console.log(JSON.stringify({ type: "item.delta", delta: "cfg=" + cfg + " " }));
-  console.log(JSON.stringify({ type: "item.delta", delta: "prompt=" + prompt }));
-  console.log(JSON.stringify({ type: "item.completed", item: { type: "tool_call", name: "get_page_tree" } }));
-  console.log(JSON.stringify({ type: "turn.completed", outputText: "cfg=" + cfg + " prompt=" + prompt }));
+  const resumeIdx = args.indexOf("resume");
+  const resumed = resumeIdx >= 0 ? " resumed=" + args[resumeIdx + 1] : "";
+  emit({ type: "item.started", item: { id: "item_0", type: "mcp_tool_call", server: "zerocanvas", tool: "get_page_tree", status: "in_progress" } });
+  emit({ type: "item.completed", item: { id: "item_0", type: "mcp_tool_call", server: "zerocanvas", tool: "get_page_tree", status: "completed" } });
+  emit({ type: "item.completed", item: { id: "item_1", type: "agent_message", text: "cfg=" + cfg + " prompt=" + prompt + resumed } });
+  emit({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } });
   process.exit(0);
 }
 process.exit(1);
@@ -204,7 +213,9 @@ describe("ProviderRegistry & Claude Code / Codex adapters (fake CLI integration)
     await registry.stopAll();
   });
 
-  it("streams Claude Code and Codex turns, effort modes, rate-limit resetAt, and interrupts", async () => {
+  it("streams Claude Code and Codex turns, effort modes, rate-limit resetAt, and interrupts", {
+    timeout: 20_000,
+  }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "zc-adapters-stream-"));
     tempDirs.push(dir);
 
@@ -249,6 +260,19 @@ describe("ProviderRegistry & Claude Code / Codex adapters (fake CLI integration)
       true,
     );
 
+    // The next turn resumes the same conversation, and prompts survive quotes, `&` and newlines.
+    const followUp = await claude.sendTurn({
+      sessionId: claudeSession.sessionId,
+      prompt: 'Make it "bold" & blue\nthen stop',
+    });
+    const resumed = await waitForEvent(
+      events,
+      (ev) => ev.type === "turn.completed" && ev.turnId === followUp.turnId,
+    );
+    expect(resumed.type === "turn.completed" && resumed.outputText).toBe(
+      'effort=none prompt=ultrathink: Make it "bold" & blue\nthen stop resumed=claude-native-1',
+    );
+
     // 2. Claude Code turn with API effort (`high`) and interrupt on a long-running turn.
     const t2 = await claude.sendTurn({
       sessionId: claudeSession.sessionId,
@@ -259,13 +283,21 @@ describe("ProviderRegistry & Claude Code / Codex adapters (fake CLI integration)
         options: { effort: "high" },
       },
     });
-    await waitForEvent(events, (ev) => ev.type === "turn.delta" && ev.turnId === t2.turnId);
+    const working = await waitForEvent(
+      events,
+      (ev) => ev.type === "turn.delta" && ev.turnId === t2.turnId,
+    );
+    const agentPid = Number(
+      /pid=(\d+)/.exec(working.type === "turn.delta" ? working.text : "")?.[1],
+    );
     await claude.interruptTurn(claudeSession.sessionId, t2.turnId);
     const interrupted = await waitForEvent(
       events,
       (ev) => ev.type === "turn.interrupted" && ev.turnId === t2.turnId,
     );
     expect(interrupted.type).toBe("turn.interrupted");
+    // The agent itself stops, not only the shell wrapper that launched it.
+    expect(() => process.kill(agentPid, 0)).toThrow();
 
     // 3. Codex turn with reasoningEffort (`xhigh`) and rate-limit failure carrying `resetAt`.
     const codexSession = await codex.startSession({
@@ -297,6 +329,28 @@ describe("ProviderRegistry & Claude Code / Codex adapters (fake CLI integration)
       (ev) => ev.type === "turn.failed" && ev.turnId === t4.turnId,
     );
     expect(failed.type === "turn.failed" && failed.resetAt).toBe("2026-12-12T20:00:00.000Z");
+
+    // A failed first turn leaves no conversation to resume.
+    const signedOut = await claude.startSession({
+      cwd: dir,
+      selection: { provider: "claudeAgent", model: "claude-sonnet-5" },
+    });
+    const t5 = await claude.sendTurn({ sessionId: signedOut.sessionId, prompt: "SIGNED_OUT" });
+    const authFailure = await waitForEvent(
+      events,
+      (ev) => ev.type === "turn.failed" && ev.turnId === t5.turnId,
+    );
+    expect(authFailure.type === "turn.failed" && authFailure.message).toBe(
+      "Failed to authenticate",
+    );
+    const t6 = await claude.sendTurn({ sessionId: signedOut.sessionId, prompt: "Again" });
+    const retried = await waitForEvent(
+      events,
+      (ev) => ev.type === "turn.completed" && ev.turnId === t6.turnId,
+    );
+    expect(retried.type === "turn.completed" && retried.outputText).toBe(
+      "effort=none prompt=Again",
+    );
 
     await registry.stopAll();
     expect(claude.inspectSession(claudeSession.sessionId)?.status).toBe("stopped");

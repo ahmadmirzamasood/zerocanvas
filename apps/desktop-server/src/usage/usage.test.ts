@@ -214,6 +214,22 @@ console.log(JSON.stringify({
     expect(third.find((s) => s.instanceId === "personal")?.windows[0]?.usedPercent).toBe(54);
   });
 
+  it("reports usage as unavailable, not an error, when Claude Code has no usage command", async () => {
+    const binaryPath = makeFakeCli(
+      makeTempDir("zc-usage-old-"),
+      "claude",
+      `console.error("error: unknown option '--json'"); process.exit(1);`,
+    );
+    const snapshot = await new ClaudeUsageFetcher().fetch({
+      provider: "claudeAgent",
+      isolateCredentials: false,
+      env: process.env,
+      binaryPath,
+      timeoutMs: 20_000,
+    });
+    expect(snapshot.status).toBe("unavailable");
+  }, 25_000);
+
   it("never throws when a fetcher fails or rejects and redacts secrets from error details", async () => {
     const throwingFetcher: ProviderUsageFetcher = {
       provider: "claudeAgent",

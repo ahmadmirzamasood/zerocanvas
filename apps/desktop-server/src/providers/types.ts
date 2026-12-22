@@ -93,6 +93,8 @@ export interface ProviderAdapter {
   discoverModels?(config?: ProviderConfigOverride): Promise<readonly ModelCatalogEntry[]>;
 
   startSession(input: StartSessionInput): Promise<ProviderSessionSummary>;
+  /** Replaces a session's project MCP credentials (short-lived tokens are renewed per turn). */
+  updateMcpInjection?(sessionId: string, injection: McpServerInjection): void;
   listSessions(): readonly ProviderSessionSummary[];
   inspectSession(sessionId: string): ProviderSessionSummary | null;
   sendTurn(input: SendTurnInput): Promise<{ turnId: string }>;

@@ -52,7 +52,7 @@ When ZeroCanvas runs in a standard browser without the desktop bridge, the web e
 ```
 
 ### Boundaries
-- **Desktop Shell (`apps/desktop`)**: Thin Electron host that starts the local runtime daemon on an ephemeral loopback port (`127.0.0.1:<port>`) with a per-launch random bearer secret, and exposes a minimal preload bridge so `apps/web` / `packages/editor` can discover the loopback endpoint and token.
+- **Desktop Shell (`apps/desktop`)**: Thin Electron host that starts the local runtime daemon on an ephemeral loopback port (`127.0.0.1:<port>`) with a per-launch random bearer secret, and exposes a minimal preload bridge so `apps/web` / `packages/editor` can discover the loopback endpoint and token. It adds that endpoint to `connect-src` for app-origin pages only; the hosted CSP doesn't allow loopback.
 - **Local Runtime Daemon (`apps/desktop-server`)**: Node process owning provider subprocesses, CLI probes, SQLite/local state (sessions, thread transcripts, discovery cache, recovery state), live usage polling, and MCP transport bridging.
 - **ZeroCanvas Cloud (`apps/web`, `workers/mcp`, `workers/agent`, `workers/realtime`)**: Remains authoritative for projects, documents, assets, OAuth grants, plan limits, and weekly MCP metering (`METRICS.mcpCalls`).
 
@@ -120,9 +120,11 @@ Define typed Zod schemas in `packages/protocol` (no `any`) shared by `apps/deskt
 
 ### 5.1 Automatic ZeroCanvas Project MCP Injection
 When the user starts or resumes an agent thread inside ZeroCanvas Desktop for project `P`:
-1. The desktop app ensures an OAuth 2.1 connection exists against `workers/mcp` (scoped to the active workspace and project `P`, with `read` and `write` scopes) or guides the user through the standard `/mcp/consent` sign-in once.
+1. The desktop app ensures an OAuth 2.1 connection exists against `workers/mcp` (scoped to the active workspace and project `P`, with `read` and `write` scopes) or guides the user through the standard `/mcp/consent` sign-in once. The first message in an unconnected project opens that page and is sent by itself once access is approved. The page never opens without a user action.
 2. When `apps/desktop-server` spawns the local agent session, it injects a project-scoped MCP server entry (reserved name `zerocanvas`) pointing either directly to `ZEROCANVAS_MCP_URL/mcp` with the short-lived bearer token or through a local authenticated stdio proxy in `apps/desktop-server` (for CLIs that only support stdio MCP).
 3. All tool calls (`list_skills`, `get_skill`, design reads/writes, `screenshot`) execute in `workers/agent` (`AgentTools`) and commit atomic transactions to `ProjectRoom` so the live canvas, Code View, and undo history update in real time.
+4. The injected `zerocanvas` tools are pre-approved, because the CLIs run non-interactively. They are limited to one project and can't publish, bill or delete projects. Every other tool keeps the user's own CLI permissions. The project token is renewed before each turn.
+5. Agents run in a private folder per project (`~/.zerocanvas/desktop/workspaces/<projectId>`), and the runtime's own bearer token is removed from their environment. Each session is told which project is open and to edit it through the MCP tools, not files (`projectInstructions`).
 
 ### 5.2 Outbound Local & Remote MCP Connectors (Desktop-Only)
 Desktop users may optionally attach third-party MCP servers (e.g., Figma, Linear, Notion, local design-system servers) to their local agent sessions:

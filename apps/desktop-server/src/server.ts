@@ -4,8 +4,11 @@
  * Strictly binds to `127.0.0.1` on an ephemeral port (by default `0`). Every HTTP endpoint and
  * WebSocket upgrade requires the per-launch bearer token and rejects foreign `Origin` headers.
  */
+import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   agentProviderSchema,
   DESKTOP_BRIDGE_VERSION,
@@ -20,6 +23,7 @@ import {
   desktopMcpDisconnectRequestSchema,
   desktopUsageRefreshRequestSchema,
   desktopWsClientMessageSchema,
+  type McpInjectionTransport,
   providerInstanceIdSchema,
 } from "@zerocanvas/protocol";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
@@ -34,7 +38,7 @@ import { McpConnectorManager } from "./mcp/connectors.ts";
 import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
 import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
-import type { McpServerInjection } from "./providers/types.ts";
+import type { McpServerInjection, ProviderAdapter, SendTurnInput } from "./providers/types.ts";
 import { UsageLimitRecoveryReactor } from "./usage/recovery-reactor.ts";
 import { ProviderUsageRegistry } from "./usage/registry.ts";
 import { TokenAnalyticsTracker } from "./usage/transcript-analytics.ts";
@@ -66,6 +70,8 @@ export type DesktopServerOptions = {
    * - `"proxy"`: routes through `http://127.0.0.1:<port>/mcp/proxy/<projectId>` with auto-refresh.
    */
   mcpInjectionMode?: "direct" | "proxy";
+  /** Where sessions started with `cwd: "."` run, one private folder per project. */
+  workspacesDir?: string;
   /** Run startup binary/auth auto-detection when the server starts. */
   autoDetectOnStart?: boolean;
 };
@@ -205,12 +211,56 @@ export async function createDesktopServer(
         if (!adapter) {
           throw new Error(`Session "${sessionId}" was not found.`);
         }
-        return adapter.sendTurn({ sessionId, prompt, selection });
+        return sendTurn(adapter, { sessionId, prompt, selection });
       },
       resumeBufferMs: options.recoveryResumeBufferMs,
     });
   const mcpInjectionMode = options.mcpInjectionMode ?? "direct";
   let boundHttpUrl = "";
+
+  const workspacesDir =
+    options.workspacesDir ?? join(homedir(), ".zerocanvas", "desktop", "workspaces");
+
+  /** The runtime's own cwd is wherever the app was launched, so agents get a private folder. */
+  const resolveSessionCwd = (cwd: string, projectId?: string): string => {
+    if (cwd !== ".") return cwd;
+    const dir = join(workspacesDir, projectId ?? "default");
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  const resolveInjection = async (
+    projectId: string,
+    transport: McpInjectionTransport,
+  ): Promise<McpServerInjection | null> => {
+    const active = await mcpManager.getValidAccessToken(projectId);
+    if (!active) return null;
+    const useProxy = mcpInjectionMode === "proxy";
+    return buildZeroCanvasMcpInjection({
+      transport,
+      projectId,
+      targetUrl: useProxy
+        ? `${boundHttpUrl}/mcp/proxy/${encodeURIComponent(projectId)}`
+        : `${active.mcpUrl}/mcp`,
+      bearerToken: useProxy ? options.token : active.accessToken,
+    });
+  };
+
+  /** Sends a turn with a current project token; the one from session start expires within hours. */
+  const sendTurn = async (
+    adapter: ProviderAdapter,
+    input: SendTurnInput,
+  ): Promise<{ turnId: string }> => {
+    const session = adapter.inspectSession(input.sessionId);
+    if (session?.projectId && session.mcpTransport && adapter.updateMcpInjection) {
+      const injection = await resolveInjection(session.projectId, session.mcpTransport);
+      if (!injection) {
+        throw new Error("ZeroCanvas access for this project ended. Connect again to continue.");
+      }
+      adapter.updateMcpInjection(input.sessionId, injection);
+    }
+    return adapter.sendTurn(input);
+  };
 
   const buildUsageResponse = async (opts?: {
     provider?: ReturnType<typeof agentProviderSchema.parse>;
@@ -367,8 +417,8 @@ export async function createDesktopServer(
 
             let mcpInjection: McpServerInjection | undefined;
             if (msg.projectId) {
-              const active = await mcpManager.getValidAccessToken(msg.projectId);
-              if (!active) {
+              const injection = await resolveInjection(msg.projectId, msg.mcpTransport ?? "http");
+              if (!injection) {
                 sendWs(ws, {
                   type: "error",
                   id: msg.id,
@@ -378,22 +428,12 @@ export async function createDesktopServer(
                 });
                 return;
               }
-              const transport = msg.mcpTransport ?? "http";
-              const useProxy = mcpInjectionMode === "proxy";
-              const targetUrl = useProxy
-                ? `${boundHttpUrl}/mcp/proxy/${encodeURIComponent(msg.projectId)}`
-                : `${active.mcpUrl}/mcp`;
-              const bearerToken = useProxy ? options.token : active.accessToken;
-              mcpInjection = buildZeroCanvasMcpInjection({
-                transport,
-                projectId: msg.projectId,
-                targetUrl,
-                bearerToken,
-              });
+              mcpInjection = injection;
             }
 
+            const cwd = resolveSessionCwd(msg.cwd, msg.projectId);
             const summary = await adapter.startSession({
-              cwd: msg.cwd,
+              cwd,
               selection: msg.selection,
               binaryPath: msg.binaryPath,
               projectId: msg.projectId,
@@ -406,7 +446,7 @@ export async function createDesktopServer(
               providerInstanceId: msg.providerInstanceId,
               model: summary.model,
               selection: msg.selection,
-              cwd: msg.cwd,
+              cwd,
               projectId: msg.projectId,
               binaryPath: msg.binaryPath,
               mcpTransport: msg.mcpTransport,
@@ -430,7 +470,7 @@ export async function createDesktopServer(
               msg.sessionId,
               msg.selection,
             );
-            const { turnId } = await adapter.sendTurn({
+            const { turnId } = await sendTurn(adapter, {
               sessionId: msg.sessionId,
               prompt: msg.prompt,
               selection: msg.selection,
@@ -1099,8 +1139,13 @@ export async function createDesktopServer(
   boundHttpUrl = httpUrl;
 
   let closed = false;
-  const close = async () => {
-    if (closed) return;
+  let closing: Promise<void> | undefined;
+  /** Every caller waits for the same shutdown, so none exits the process before agents stop. */
+  const close = () => {
+    closing ??= shutDown();
+    return closing;
+  };
+  const shutDown = async () => {
     closed = true;
     unsubscribeRegistry();
     unsubscribeMcp();

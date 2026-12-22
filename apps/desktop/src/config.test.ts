@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowRuntimeInCsp,
   DEFAULT_DESKTOP_APP_URL,
   isSafeExternalUrl,
   isTrustedSenderOrigin,
@@ -50,5 +51,16 @@ describe("apps/desktop config and origin trust helpers", () => {
     expect(isSafeExternalUrl("file:///C:/Windows/System32/calc.exe")).toBe(false);
     expect(isSafeExternalUrl("javascript:alert(1)")).toBe(false);
     expect(isSafeExternalUrl("not-a-url")).toBe(false);
+  });
+
+  it("adds the runtime to connect-src and leaves the rest of the policy alone", () => {
+    const runtime = ["http://127.0.0.1:5000", "ws://127.0.0.1:5000"];
+    expect(allowRuntimeInCsp("default-src 'self'; connect-src 'self' wss://rt.app", runtime)).toBe(
+      "default-src 'self'; connect-src 'self' wss://rt.app http://127.0.0.1:5000 ws://127.0.0.1:5000",
+    );
+    expect(allowRuntimeInCsp("default-src 'none'; img-src *", runtime)).toBe(
+      "default-src 'none'; img-src *; connect-src http://127.0.0.1:5000 ws://127.0.0.1:5000",
+    );
+    expect(allowRuntimeInCsp("frame-ancestors 'none'", runtime)).toBe("frame-ancestors 'none'");
   });
 });

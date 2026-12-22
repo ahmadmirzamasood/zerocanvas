@@ -1,7 +1,7 @@
 /**
  * Shared subprocess, line-framing, and session-lifecycle helpers for CLI-backed ProviderAdapters.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   type AgentModelSelection,
@@ -21,7 +21,9 @@ import {
   resolveBinary,
   spawnCliProcess,
 } from "./probe.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 import type {
+  ExternalMcpServerDescriptor,
   McpServerInjection,
   ProviderAdapter,
   ProviderConfigOverride,
@@ -32,7 +34,8 @@ import type {
 
 export type CliTurnSpec = {
   args: string[];
-  stdinText?: string;
+  /** The prompt. Never an argument: `cmd.exe` shims reinterpret quotes, `&` and newlines. */
+  stdinText: string;
   env?: Record<string, string>;
 };
 
@@ -40,8 +43,17 @@ export type ActiveTurnState = {
   turnId: string;
   child: ChildProcess;
   interrupted: boolean;
+  failed?: boolean;
   terminalEmitted: boolean;
   outputParts: string[];
+  /** Conversation id reported by the CLI during this turn. */
+  nativeSessionId?: string;
+  /** Tool names by call id, so results can be labelled. */
+  toolNames: Map<string, string>;
+  /** Last non-terminal error, used when the CLI exits without a failure event. */
+  lastError?: string;
+  /** When the provider refused the turn for quota, the time the quota resets. */
+  resetAt?: string;
 };
 
 export type CliSessionState = {
@@ -50,6 +62,9 @@ export type CliSessionState = {
   binaryPath: string;
   env?: NodeJS.ProcessEnv;
   mcpInjection?: McpServerInjection;
+  extraMcpServers?: readonly ExternalMcpServerDescriptor[];
+  /** The CLI's own conversation id; later turns resume it so the agent keeps its context. */
+  nativeSessionId?: string;
   cleanup?: () => void;
   activeTurn: ActiveTurnState | null;
 };
@@ -77,46 +92,6 @@ export function parseDiscoveredModelsJson(stdout: string): ModelCatalogEntry[] {
     if (check.success) valid.push(check.data);
   }
   return valid;
-}
-
-export function terminateProcess(child: ChildProcess): void {
-  if (child.exitCode !== null || child.killed) return;
-  if (process.platform === "win32" && typeof child.pid === "number") {
-    try {
-      // Best-effort tree cleanup for Windows .cmd/.bat wrappers (e.g. npm shims).
-      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-        shell: false,
-      });
-      killer.unref();
-      const killerGuard = setTimeout(() => {
-        try {
-          killer.kill();
-        } catch {
-          // Ignore if taskkill already exited.
-        }
-      }, 1_000);
-      killerGuard.unref();
-    } catch {
-      // Fall through to direct child.kill below.
-    }
-  }
-  try {
-    child.kill("SIGTERM");
-  } catch {
-    // Process may have exited already.
-  }
-  const killTimer = setTimeout(() => {
-    if (child.exitCode === null) {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Ignore race.
-      }
-    }
-  }, 300);
-  killTimer.unref();
 }
 
 export type CliAdapterOptions = {
@@ -222,6 +197,7 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
       binaryPath: resolved.path,
       env: merged.env,
       mcpInjection: input.mcpInjection,
+      extraMcpServers: input.extraMcpServers,
       activeTurn: null,
     };
     const cleanup = this.onSessionStarted(sessionState);
@@ -240,6 +216,13 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     });
 
     return { ...summary };
+  }
+
+  updateMcpInjection(sessionId: string, injection: McpServerInjection): void {
+    const state = this.sessions.get(sessionId);
+    if (!state || state.summary.status === "stopped") return;
+    state.mcpInjection = injection;
+    this.onMcpInjectionUpdated(state);
   }
 
   listSessions(): readonly ProviderSessionSummary[] {
@@ -279,7 +262,7 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     const child = spawnCliProcess(state.binaryPath, spec.args, {
       cwd: state.summary.cwd,
       env: childEnv,
-      stdio: spec.stdinText !== undefined ? "pipe" : "ignore-stdin",
+      stdio: "pipe",
     });
 
     const now = new Date().toISOString();
@@ -289,6 +272,7 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
       interrupted: false,
       terminalEmitted: false,
       outputParts: [],
+      toolNames: new Map(),
     };
     state.activeTurn = turn;
     state.summary.status = "running";
@@ -304,15 +288,16 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
       timestamp: now,
     });
 
-    if (spec.stdinText !== undefined && child.stdin) {
-      child.stdin.end(spec.stdinText, "utf8");
-    }
+    // The CLI may exit before reading its prompt; the exit handler reports that, not EPIPE.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(spec.stdinText, "utf8");
 
     let stdoutBuffer = "";
     const stderrChunks: string[] = [];
 
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutBuffer += chunk.toString("utf8");
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutBuffer += chunk;
       let nl = stdoutBuffer.indexOf("\n");
       while (nl !== -1) {
         const line = stdoutBuffer.slice(0, nl).trim();
@@ -390,8 +375,12 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
 
       const stderrSummary = stderrChunks.join("").trim().slice(0, 500);
       this.finalizeTurn(state, turn, {
-        code: "CLI_EXIT_ERROR",
-        message: stderrSummary || `Provider CLI exited with status ${code ?? "unknown"}.`,
+        code: turn.resetAt ? "RATE_LIMITED" : "CLI_EXIT_ERROR",
+        resetAt: turn.resetAt,
+        message:
+          turn.lastError ||
+          stderrSummary ||
+          `Provider CLI exited with status ${code ?? "unknown"}.`,
       });
     });
 
@@ -403,15 +392,15 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     if (!state?.activeTurn) return;
     if (turnId && state.activeTurn.turnId !== turnId) return;
     state.activeTurn.interrupted = true;
-    terminateProcess(state.activeTurn.child);
+    await terminateProcessTree(state.activeTurn.child);
   }
 
   async stopSession(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId);
     if (!state || state.summary.status === "stopped") return;
+    const activeChild = state.activeTurn?.child;
     if (state.activeTurn) {
       state.activeTurn.interrupted = true;
-      terminateProcess(state.activeTurn.child);
       state.activeTurn = null;
     }
     state.summary.status = "stopped";
@@ -432,13 +421,11 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
       provider: this.provider,
       timestamp: state.summary.updatedAt,
     });
+    if (activeChild) await terminateProcessTree(activeChild);
   }
 
   async stopAll(): Promise<void> {
-    const ids = [...this.sessions.keys()];
-    for (const id of ids) {
-      await this.stopSession(id);
-    }
+    await Promise.all([...this.sessions.keys()].map((id) => this.stopSession(id)));
     await this.eventQueue.flush();
   }
 
@@ -459,6 +446,8 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
 
   private clearActiveTurn(state: CliSessionState, turn: ActiveTurnState): void {
     if (state.activeTurn?.turnId === turn.turnId) {
+      // A first turn that failed (signed out, quota) may leave nothing to resume.
+      if (!turn.failed) state.nativeSessionId ??= turn.nativeSessionId;
       state.activeTurn = null;
       state.summary.activeTurnId = undefined;
       if (state.summary.status !== "stopped") {
@@ -475,6 +464,7 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
   ): void {
     if (turn.terminalEmitted) return;
     turn.terminalEmitted = true;
+    turn.failed = true;
     this.clearActiveTurn(state, turn);
     this.emit({
       type: "turn.failed",
@@ -506,11 +496,9 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     }
 
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
-    const events = this.translateNativeEvent(
-      state.summary.sessionId,
-      turn,
-      payload as Record<string, unknown>,
-    );
+    const record = payload as Record<string, unknown>;
+    turn.nativeSessionId ??= this.nativeSessionIdOf(record);
+    const events = this.translateNativeEvent(state.summary.sessionId, turn, record);
     for (const ev of events) {
       if (ev.type === "turn.delta" && ev.channel !== "thinking") {
         turn.outputParts.push(ev.text);
@@ -521,6 +509,7 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
         ev.type === "turn.interrupted"
       ) {
         turn.terminalEmitted = true;
+        turn.failed = ev.type === "turn.failed";
         this.clearActiveTurn(state, turn);
       }
       this.emit(ev);
@@ -531,6 +520,11 @@ export abstract class BaseCliProviderAdapter implements ProviderAdapter {
     return undefined;
   }
 
+  /** Called when a session's project token was renewed, before its next turn. */
+  protected onMcpInjectionUpdated(_session: CliSessionState): void {}
+
+  /** Reads the CLI's own conversation id from an event, when it carries one. */
+  protected abstract nativeSessionIdOf(payload: Record<string, unknown>): string | undefined;
   protected abstract modelDiscoveryArgs(): string[];
   protected abstract buildTurnSpec(
     selection: AgentModelSelection,

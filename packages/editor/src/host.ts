@@ -178,6 +178,8 @@ export type DesktopAgentHost = {
   running?: boolean;
   /** Project-scoped ZeroCanvas MCP connection status on Desktop (P11-5). */
   mcpStatus?: DesktopMcpStatus | null;
+  /** The approval page is open in the browser and the user has not answered yet. */
+  awaitingAccess?: boolean;
   onConnectMcp?: () => void | Promise<void>;
   mcpError?: string | null;
   /** Latest streamed assistant output for the active thread. */

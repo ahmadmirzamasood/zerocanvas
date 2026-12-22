@@ -9,7 +9,7 @@ import type {
   ProviderAdapterCapabilities,
   ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
-import { formatCodexMcpArgs } from "../mcp/injection.ts";
+import { formatCodexMcpArgs, projectInstructions } from "../mcp/injection.ts";
 import { extractTurnTokenUsage } from "../usage/transcript-analytics.ts";
 import {
   type ActiveTurnState,
@@ -17,6 +17,12 @@ import {
   type CliSessionState,
   type CliTurnSpec,
 } from "./cli-adapter-base.ts";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 export class CodexAdapter extends BaseCliProviderAdapter {
   readonly provider = "codex" as const;
@@ -28,6 +34,10 @@ export class CodexAdapter extends BaseCliProviderAdapter {
     supportsSlashCommands: false,
     supportsUsagePolling: true,
   };
+
+  protected nativeSessionIdOf(payload: Record<string, unknown>): string | undefined {
+    return typeof payload.thread_id === "string" ? payload.thread_id : undefined;
+  }
 
   protected modelDiscoveryArgs(): string[] {
     return ["models", "--json"];
@@ -42,7 +52,7 @@ export class CodexAdapter extends BaseCliProviderAdapter {
       throw new Error(`Expected codex selection, received ${selection.provider}.`);
     }
 
-    const args: string[] = ["exec", "--json", "--model", selection.model];
+    const args: string[] = ["exec", "--json", "--skip-git-repo-check", "--model", selection.model];
     const effort = selection.options?.reasoningEffort;
     if (effort) {
       args.push("-c", `model_reasoning_effort=${effort}`);
@@ -54,15 +64,19 @@ export class CodexAdapter extends BaseCliProviderAdapter {
     let env: Record<string, string> | undefined;
     if (session?.mcpInjection) {
       const mcp = formatCodexMcpArgs(session.mcpInjection);
-      args.push(...mcp.args);
+      const instructions = projectInstructions(session.mcpInjection.projectId);
+      args.push(...mcp.args, "-c", `developer_instructions=${JSON.stringify(instructions)}`);
       env = {
         ...mcp.env,
         ZEROCANVAS_PROJECT_ID: session.mcpInjection.projectId,
       };
     }
 
-    args.push(prompt);
-    return { args, ...(env ? { env } : {}) };
+    if (session?.nativeSessionId) {
+      args.push("resume", session.nativeSessionId);
+    }
+    args.push("-");
+    return { args, stdinText: prompt, ...(env ? { env } : {}) };
   }
 
   protected translateNativeEvent(
@@ -73,93 +87,48 @@ export class CodexAdapter extends BaseCliProviderAdapter {
     const timestamp = new Date().toISOString();
     const type = typeof payload.type === "string" ? payload.type : "";
 
-    if (type === "item.delta" || type === "agent_message.delta" || type === "assistant.delta") {
-      const text =
-        typeof payload.delta === "string"
-          ? payload.delta
-          : typeof payload.text === "string"
-            ? payload.text
-            : null;
-      if (text !== null) {
-        const channel = payload.channel === "thinking" ? "thinking" : "assistant";
+    if (type === "item.started" || type === "item.completed") {
+      const item = asRecord(payload.item);
+      const itemType = item?.type;
+      if (itemType === "agent_message" || itemType === "reasoning") {
+        if (type !== "item.completed" || typeof item?.text !== "string") return [];
+        const thinking = itemType === "reasoning";
+        // Each message is a complete paragraph, not a token delta.
+        const separator = !thinking && turn.outputParts.length > 0 ? "\n\n" : "";
         return [
           {
             type: "turn.delta",
             sessionId,
             turnId: turn.turnId,
-            text,
-            channel,
+            text: `${separator}${item.text}`,
+            channel: thinking ? "thinking" : "assistant",
             timestamp,
           },
         ];
       }
-    }
-
-    if (type === "item.started" || type === "item.completed") {
-      const item =
-        payload.item && typeof payload.item === "object"
-          ? (payload.item as Record<string, unknown>)
-          : null;
-      const itemType = typeof item?.type === "string" ? item.type : "";
-      if (itemType === "tool_call" || itemType === "command_execution") {
-        const toolName =
-          typeof item?.name === "string" && item.name.trim().length > 0
-            ? item.name.trim().slice(0, 128)
-            : itemType;
-        const status =
-          type === "item.started" ? "started" : item?.status === "failed" ? "failed" : "completed";
-        const summary =
-          typeof item?.summary === "string" && item.summary.trim().length > 0
-            ? item.summary.trim().slice(0, 500)
-            : undefined;
+      if (itemType === "mcp_tool_call" || itemType === "command_execution") {
+        const name = itemType === "mcp_tool_call" ? item?.tool : "command";
         return [
           {
             type: "turn.tool",
             sessionId,
             turnId: turn.turnId,
-            toolName,
-            status,
-            ...(summary ? { summary } : {}),
+            toolName: (typeof name === "string" && name.trim().slice(0, 128)) || "tool",
+            status:
+              type === "item.started"
+                ? "started"
+                : item?.status === "failed"
+                  ? "failed"
+                  : "completed",
             timestamp,
           },
         ];
       }
+      return [];
     }
 
-    if (type === "approval.requested") {
-      const requestId =
-        typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-          ? payload.requestId.trim().slice(0, 128)
-          : `${turn.turnId}-approval`;
-      const title =
-        typeof payload.title === "string" && payload.title.trim().length > 0
-          ? payload.title.trim().slice(0, 240)
-          : "Approval required";
-      const kind =
-        payload.kind === "command" || payload.kind === "question" ? payload.kind : "tool";
-      return [
-        {
-          type: "turn.approval_requested",
-          sessionId,
-          turnId: turn.turnId,
-          requestId,
-          kind,
-          title,
-          ...(typeof payload.detail === "string" && payload.detail.trim().length > 0
-            ? { detail: payload.detail.trim().slice(0, 2000) }
-            : {}),
-          timestamp,
-        },
-      ];
-    }
-
-    if (type === "turn.completed" || type === "response.completed") {
-      const outputText =
-        typeof payload.outputText === "string"
-          ? payload.outputText
-          : typeof payload.text === "string"
-            ? payload.text
-            : turn.outputParts.join("");
+    if (type === "turn.completed") {
+      const outputText = turn.outputParts.join("");
       const usage = extractTurnTokenUsage(payload);
       return [
         {
@@ -173,22 +142,24 @@ export class CodexAdapter extends BaseCliProviderAdapter {
       ];
     }
 
-    if (type === "turn.failed" || type === "error") {
-      const message =
-        typeof payload.message === "string" && payload.message.trim().length > 0
-          ? payload.message.trim().slice(0, 1000)
-          : "Codex turn failed.";
-      const resetAt =
-        typeof payload.resetAt === "string" && payload.resetAt.trim().length > 0
-          ? payload.resetAt.trim()
-          : undefined;
+    // `error` also reports retries that later succeed, so only `turn.failed` or a non-zero exit
+    // ends the turn.
+    if (type === "error") {
+      if (typeof payload.message === "string") turn.lastError = payload.message.slice(0, 1000);
+      return [];
+    }
+
+    if (type === "turn.failed") {
+      const detail = asRecord(payload.error)?.message;
+      const message = typeof detail === "string" && detail.trim() ? detail.trim() : turn.lastError;
+      const resetAt = typeof payload.resetAt === "string" ? payload.resetAt : undefined;
       return [
         {
           type: "turn.failed",
           sessionId,
           turnId: turn.turnId,
-          code: typeof payload.code === "string" && payload.code ? payload.code : "PROVIDER_ERROR",
-          message,
+          code: resetAt ? "RATE_LIMITED" : "PROVIDER_ERROR",
+          message: message?.slice(0, 1000) || "Codex turn failed.",
           ...(resetAt ? { resetAt } : {}),
           timestamp,
         },
