@@ -133,6 +133,17 @@ describe("build job", () => {
     ]);
   });
 
+  it("retries rather than publish a site that arrived with files missing (P9-1b)", async () => {
+    for (const arrived of [["index.html"], []]) {
+      const build = await queue();
+      const incomplete = () => ({ ...site(...arrived), files: 3 }) as BuildResult;
+      await expect(runBuild(deps(incomplete), build.id)).rejects.toThrow(
+        `${arrived.length} of 3 files`,
+      );
+      expect((await repos.builds.get(build.id))?.status).not.toBe("ready");
+    }
+  });
+
   it("can't read another workspace's files", async () => {
     const build = await queue();
     const asset = { assetId: "a", key: "other/assets/secret.png", path: "public/s.png" };
