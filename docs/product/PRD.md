@@ -48,7 +48,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 
 **F7. Auto layout.** Every breakpoint's root and every frame uses auto layout: **Stack (flex)** with direction, gap, padding, align, distribute, wrap; or **Grid** with columns, rows, gaps, and per-child span. Children size as Fixed, Fill, or Fit. A child can opt out with "absolute position" inside its parent. Acceptance: output CSS uses flex/grid only; no absolute layouts unless the user chose absolute.
 
-**F8. Preview.** The Preview button opens a full-screen preview with a Desktop / Tablet / Mobile switcher (and "all side by side"), live links between pages.
+**F8. Preview.** The Preview button opens a full-screen preview with a Desktop / Tablet / Mobile switcher (and "all side by side"), live links between pages. `/p/<project>?preview=<page>` opens it directly, for people who can open the project.
 
 ### Panels
 **F9. Pages panel.** All pages of the project in one list (one project file holds all pages). Add, rename, reorder, duplicate, delete, set home page, nest under folders (→ nested routes), page settings (slug, title, description, OG image, noindex). Each page maps to a route file in the generated code.
@@ -85,7 +85,7 @@ Feature IDs are stable. Plan gating is defined in `docs/product/BILLING.md`; "Pr
 **F23. Code export (Pro).** Download the project as a ZIP. GitHub push and Vercel publish are also code delivery and follow the same gating (see `docs/product/BILLING.md` §2 for the recommended rule).
 
 ### Platform
-**F24. MCP server.** Remote MCP endpoint so external agents can read and edit projects with OAuth consent per workspace, metered per `docs/product/BILLING.md`. A connection reaches the projects picked at consent. One that may change the design can also create projects (`create_project`, within the plan's project limit) and reaches those too. Agents can't delete projects.
+**F24. MCP server.** Remote MCP endpoint so external agents can read and edit projects with OAuth consent per workspace, metered per `docs/product/BILLING.md`. A connection reaches the projects picked at consent. One that may change the design can also create projects (`create_project`, within the plan's project limit) and reaches those too. Agents can't delete projects. An agent can save SVG artwork it wrote as an image (`add_svg`) and hand the user a link that opens Preview as a clickable prototype (`get_preview_link`). ZeroCanvas generates no images itself.
 
 **F25. Billing.** Free and Pro plans (`docs/product/BILLING.md`), checkout, upgrade/downgrade, invoices, usage meters (weekly MCP calls, projects, storage, files) visible in settings.
 

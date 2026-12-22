@@ -44,7 +44,7 @@ export class AgentTools extends WorkerEntrypoint<Env> {
     claims: RoomClaims,
     name: string,
     input: unknown,
-    opts: { allowWrite: boolean; txId: string; projectName?: string },
+    opts: { allowWrite: boolean; txId: string; projectName?: string; projectUrl?: string },
   ): Promise<ToolCallResult> {
     const tool = toolByName(name);
     if (!tool) return fail(`There is no tool named "${name}".`);
@@ -53,8 +53,12 @@ export class AgentTools extends WorkerEntrypoint<Env> {
     const room = this.env.PROJECT_ROOM.getByName(claims.pid) as unknown as RoomRpc;
     const doc = await room.agentDocument(claims);
     const context = (await import("./tools-context.ts")).toolContext(this.env, claims)(doc);
-    // The name lives in D1, which the caller has already read; get_design_context shows it.
-    const named = opts.projectName === undefined ? {} : { projectName: opts.projectName };
+    // The name (in D1) and the app's address are the caller's to know: get_design_context shows
+    // the one, get_preview_link the other.
+    const named = {
+      ...(opts.projectName === undefined ? {} : { projectName: opts.projectName }),
+      ...(opts.projectUrl === undefined ? {} : { projectUrl: opts.projectUrl }),
+    };
     const out = await tool.run({ ...context, ...named, doc }, input);
     if (out.isError) return fail(out.text);
     let changes = 0;

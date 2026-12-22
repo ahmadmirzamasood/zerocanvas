@@ -77,6 +77,7 @@ describe("tool registry", () => {
         "update_page",
         "screenshot",
         "get_compile_diagnostics",
+        "get_preview_link",
       ].sort(),
     );
     for (const tool of TOOLS) {

@@ -3,7 +3,10 @@
  * app's upload handler (`receiveMcpUpload`, the code behind `/api/uploads/mcp/<token>`) takes
  * the bytes with the real D1 and ProjectRoom, and the client then finds the image in
  * `list_assets` and places it with `insert_nodes`. Files go to an in-memory R2 stand-in.
+ * P7-14's `add_svg` makes the same upload from the MCP worker, over HTTP to the stand-in app here.
  */
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createDb, type D1Binding, forWorkspace, uuidv7, workspacesRepo } from "@zerocanvas/db";
 import { insertTestUser } from "@zerocanvas/db/testing";
@@ -32,7 +35,26 @@ type Deps = Parameters<typeof receiveMcpUpload>[0];
 
 const SECRET = "integration-test-room-secret-0123456789abcdef";
 const MCP = "http://127.0.0.1:8789";
-const APP = "http://app.test";
+/** The app as the MCP worker reaches it: the upload route, answering as `route.ts` does. */
+const appServer = createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const token = (req.url ?? "").split("/api/uploads/mcp/")[1] ?? "";
+  const reply = (status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (appDown) return void reply(502, "bad gateway");
+  try {
+    reply(201, { asset: await receiveMcpUpload(deps, token, put(Buffer.concat(chunks))) });
+  } catch (e) {
+    const { code, message, status } = e as { code: string; message: string; status?: number };
+    reply(status ?? 500, { error: { code, message } });
+  }
+});
+let appDown = false;
+await new Promise<void>((done) => appServer.listen(0, "127.0.0.1", done));
+const APP = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
 const REDIRECT = "http://localhost:9999/callback";
 const MB = 1024 * 1024;
 
@@ -96,6 +118,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server.close();
+  await new Promise((done) => appServer.close(done));
 });
 
 const b64u = (bytes: Uint8Array) =>
@@ -233,7 +256,7 @@ async function roomDoc(): Promise<ProjectDocument> {
 async function prepare(fileName: string, bytes: number): Promise<{ token: string; text: string }> {
   const out = await call(writer, "prepare_image_upload", { projectId: ids.x, fileName, bytes });
   expect(out, out.text).toMatchObject({ isError: false });
-  const url = out.text.match(/http:\/\/app\.test\/api\/uploads\/mcp\/([A-Za-z0-9_.-]+)/);
+  const url = out.text.match(/\/api\/uploads\/mcp\/([A-Za-z0-9_.-]+)/);
   expect(url?.[1]).toBeTruthy();
   return { token: url?.[1] as string, text: out.text };
 }
@@ -368,5 +391,94 @@ describe("prepare_image_upload (P7-12)", () => {
     });
     expect(out.isError).toBe(true);
     expect(out.text).toContain("read-only");
+  });
+});
+
+describe("add_svg (P7-14)", () => {
+  // Connecting read-only above replaced this client's grant, and its token with it.
+  beforeAll(async () => {
+    writer = await connect(["read", "write"]);
+  });
+
+  const addSvg = (svg: string, name = "Logo mark", token = writer) =>
+    call(token, "add_svg", { projectId: ids.x, name, svg });
+  const count = async () => Object.keys((await roomDoc()).assets).length;
+
+  it("saves the agent's markup as a sanitized asset that insert_nodes can place", async () => {
+    const out = await addSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" onload="alert(1)"><script>alert(2)</script><path d="M0 0h24v12z" fill="#4f46e5"/></svg>',
+    );
+    expect(out, out.text).toMatchObject({ isError: false });
+    const id = /asset="([^"]+)"/.exec(out.text)?.[1] as string;
+    const asset = (await roomDoc()).assets[id];
+    expect(asset).toMatchObject({
+      name: "Logo mark.svg",
+      mime: "image/svg+xml",
+      width: 24,
+      height: 12,
+    });
+    const stored = new TextDecoder().decode(files.get(`ws/${ids.ws}/${asset?.key}`));
+    expect(stored).toContain("<path");
+    expect(stored).not.toMatch(/script|onload/i);
+    // The upload link behind it is the worker's own and never shown.
+    expect(out.text).not.toContain("/api/uploads/");
+
+    const placed = await call(writer, "insert_nodes", {
+      projectId: ids.x,
+      parentId: (await roomDoc()).pages[0]?.root,
+      jsx: `<Image id="mcp-logo" asset="${id}" alt="Logo" />`,
+    });
+    expect(placed, placed.text).toMatchObject({ isError: false });
+
+    const audit = await forWorkspace(db, ids.ws).audit.list();
+    const entry = audit.find((a) => JSON.stringify(a.meta).includes('"add_svg"'));
+    expect(entry).toMatchObject({ action: "mcp.write", targetId: ids.x });
+    // SECURITY: what the agent wrote isn't logged.
+    expect(JSON.stringify(entry?.meta)).not.toContain("<svg");
+  });
+
+  it("says why markup is refused, and adds nothing", async () => {
+    const before = await count();
+    for (const markup of [
+      "<div>hello</div>",
+      '<!DOCTYPE svg [<!ENTITY x "y">]><svg width="1" height="1">&x;</svg>',
+    ]) {
+      const out = await addSvg(markup);
+      expect(out.isError).toBe(true);
+      expect(out.text).toContain("Start with <svg");
+    }
+    // Past the tool's own check, the app's sanitizer has the last word.
+    const nested = await addSvg('<svg viewBox="0 0 1 1"><!ENTITY x "y"></svg>');
+    expect(nested.isError).toBe(true);
+    expect(nested.text).toContain("DOCTYPE or entities");
+    expect(await count()).toBe(before);
+  });
+
+  it("reports an unreachable app instead of failing the call", async () => {
+    appDown = true;
+    try {
+      const out = await addSvg('<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>');
+      expect(out).toMatchObject({ isError: true });
+      expect(out.text).toContain("Try again");
+    } finally {
+      appDown = false;
+    }
+  });
+
+  it("isn't offered to a read-only connection", async () => {
+    const reader = await connect(["read"]);
+    const out = await addSvg("<svg/>", "x", reader);
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain("read-only");
+  });
+});
+
+describe("get_preview_link (P7-14)", () => {
+  it("links to the project's Preview in the app, for read-only connections too", async () => {
+    const reader = await connect(["read"]);
+    const out = await call(reader, "get_preview_link", { projectId: ids.x });
+    expect(out, out.text).toMatchObject({ isError: false });
+    const page = (await roomDoc()).pages[0]?.id;
+    expect(out.text).toContain(`${APP}/p/${ids.x}?preview=${page}`);
   });
 });

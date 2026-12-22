@@ -259,4 +259,6 @@ export type CodeAccess = { copy: boolean; export: boolean; githubPush: boolean }
 export type PreviewHost = {
   /** The usercontent origin, e.g. `https://usercontent.zerocanvas.site`. */
   origin: string;
+  /** Opens Preview on this page when the editor loads: a link from an agent (P7-14). */
+  openAt?: string;
 };
