@@ -122,7 +122,9 @@ async function buildSite(deps: BuildDeps, build: Build) {
 
   let count = 0;
   let bytes = 0;
+  let received = 0;
   for await (const file of readTar(result.site)) {
+    received++;
     // Paths come out of the sandbox, so they are not trusted.
     if (!/^[^/\\][^\\]*$/.test(file.path) || file.path.split("/").includes("..")) continue;
     const key = `${prefix}/site/${file.path}`;
@@ -134,6 +136,10 @@ async function buildSite(deps: BuildDeps, build: Build) {
     count++;
     bytes += file.size;
   }
+  // The sandbox counts the site before archiving it. A gap is the sandbox's fault, not the
+  // project's, so this is retried like an unavailable sandbox instead of going live incomplete.
+  if (received !== result.files)
+    throw new Error(`The build sandbox returned ${received} of ${result.files} files`);
   if (!count) throw new BuildFailed("BUILD_FAILED");
   console.info("Site built", { buildId: build.id, ms: result.ms, files: count, bytes });
   return { files: count, bytes };

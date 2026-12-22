@@ -18,6 +18,8 @@ const harness = createTestHarness({
 type Result = {
   ok: boolean;
   code?: string;
+  /** Files the sandbox counted before archiving the site. */
+  counted?: number;
   ms: number;
   log: string;
   files: string[];
@@ -43,11 +45,14 @@ async function build(
     const site = Buffer.from(await res.arrayBuffer());
     const tar = (...args: string[]) =>
       execFileSync("tar", args, { input: site, encoding: "utf8", maxBuffer: 1 << 28 });
-    return {
-      ...JSON.parse(decodeURIComponent(res.headers.get("x-result") ?? "{}")),
-      files: site.length ? tar("-tf", "-").trim().split("\n") : [],
-      read: (path) => tar("-xOf", "-", `./${path}`),
-    };
+    const info = JSON.parse(decodeURIComponent(res.headers.get("x-result") ?? "{}"));
+    const files = site.length ? tar("-tf", "-").split("\n").filter(Boolean) : [];
+    // Now and then a finished site arrived without its fonts (P9-1b): was it the archive?
+    if (info.ok)
+      expect(files.length, `${site.length} byte archive with: ${files.join(" ")}`).toBe(
+        info.counted,
+      );
+    return { ...info, files, read: (path) => tar("-xOf", "-", `./${path}`) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -170,7 +175,9 @@ describe.runIf(process.env.ZEROCANVAS_CONTAINER_TESTS === "1")("build container"
         // Astro builds without a font it can't download, so the font files are checked too.
         const online = await build(fixture("fonts", framework), { framework });
         expect(online, online.log).toMatchObject({ ok: true });
-        expect(fonts(online).length, online.log).toBeGreaterThan(0);
+        expect(fonts(online).length, `${online.files.join("\n")}\n${online.log}`).toBeGreaterThan(
+          0,
+        );
 
         const offline = await build(fixture("fonts", framework), {
           framework,

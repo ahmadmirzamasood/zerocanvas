@@ -46,7 +46,12 @@ export default {
       ? sandbox.buildOffline(source, options)
       : sandbox.build(source, options));
     const { ok, ms, log } = result;
-    const info = { ok, ms, log: log.slice(-3000), code: ok ? undefined : result.code };
+    const info = {
+      ok,
+      ms,
+      log: log.slice(-3000),
+      ...(result.ok ? { counted: result.files } : { code: result.code }),
+    };
     return new Response(result.ok ? result.site : null, {
       headers: { "x-result": encodeURIComponent(JSON.stringify(info)) },
     });
