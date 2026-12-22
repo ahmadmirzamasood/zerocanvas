@@ -282,8 +282,8 @@ importers:
         specifier: workspace:*
         version: link:../ops
       loro-crdt:
-        specifier: 1.18.0
-        version: 1.18.0
+        specifier: 1.21.2
+        version: 1.21.2
     devDependencies:
       fast-check:
         specifier: 4.10.3
@@ -484,8 +484,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
       loro-crdt:
-        specifier: 1.18.0
-        version: 1.18.0
+        specifier: 1.21.2
+        version: 1.21.2
 
   packages/ui:
     dependencies:
@@ -610,8 +610,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/protocol
       loro-crdt:
-        specifier: 1.18.0
-        version: 1.18.0
+        specifier: 1.21.2
+        version: 1.21.2
     devDependencies:
       wrangler:
         specifier: 4.166.0
@@ -669,8 +669,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/protocol
       loro-crdt:
-        specifier: 1.18.0
-        version: 1.18.0
+        specifier: 1.21.2
+        version: 1.21.2
     devDependencies:
       '@zerocanvas/ops':
         specifier: workspace:*
@@ -4021,8 +4021,8 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
-  loro-crdt@1.18.0:
-    resolution: {integrity: sha512-e/96j7B6MUMVc+AilrY6c/Q4+0uNGhBIqhRosadqeEM1d9+IMpxYKy2mL22NIj6ILuZfP0fF5cYTkipxgbddHg==}
+  loro-crdt@1.21.2:
+    resolution: {integrity: sha512-krMK5pJP8g2pY8PmMr2xsELU5sifZcASoAuy51wKBv/rwRPX5lWQg92eV4hF+lX0eqnlv2h7sYVJHrTelY6oYA==}
 
   lru-cache@11.5.3:
     resolution: {integrity: sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==}
@@ -8085,7 +8085,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  loro-crdt@1.18.0: {}
+  loro-crdt@1.21.2: {}
 
   lru-cache@11.5.3: {}
 
