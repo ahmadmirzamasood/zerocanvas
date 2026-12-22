@@ -78,6 +78,11 @@ async function seed(userId: string, email: string): Promise<string> {
   await r.skills.createWithinLimit({ name: "S", description: "", body: "b", createdBy: userId }, 5);
   await r.integrations.put("github", { encryptedToken: "sealed" });
   await r.usage.increment("2026-12-07", "mcp_calls");
+  await r.projects.createWithinLimit(
+    { name: "By agent", framework: "astro", templateId: "blank", createdBy: userId },
+    10,
+    `grant-${userId}`,
+  );
   await r.audit.record({ actorUserId: userId, action: "x", targetType: "project", targetId: p.id });
   const build = await r.builds.create(
     { projectId: p.id, revisionId: rev?.id ?? "", createdBy: userId },
@@ -174,7 +179,7 @@ describe("account deletion (T12, D1)", () => {
   it("inventories what lives outside D1 and which subscriptions would renew", async () => {
     const inv = await accountRepo(t.db, "gone").inventory();
     expect(inv.workspaceIds).toEqual([gone]);
-    expect(inv.projectIds).toHaveLength(1);
+    expect(inv.projectIds).toHaveLength(2);
     expect(inv.tempLinkHosts).toEqual(["site-gone"]);
     expect(inv.renewing).toEqual([]);
   });

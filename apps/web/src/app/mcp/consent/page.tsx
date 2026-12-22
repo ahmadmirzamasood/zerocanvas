@@ -47,7 +47,7 @@ export default async function McpConsentPage({
         <h1 className="text-xl font-semibold">Connect {request.client}</h1>
         <p className="text-sm text-muted-foreground">
           {request.client} (returning to {request.redirectHost}) wants to use ZeroCanvas through
-          MCP. It will reach only the projects you pick.
+          MCP. It will reach only the projects you pick, and any it creates.
         </p>
       </header>
       {memberships.length > 1 ? (
@@ -103,7 +103,8 @@ export default async function McpConsentPage({
               the server advertises, and it advertises only the required `read`. */}
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="write" value="1" defaultChecked={wantsWrite} /> Change the
-            design. Every change is logged; it can never publish, push or delete projects.
+            design and create projects. Every change is logged; it can never publish, push or delete
+            projects.
           </label>
         </fieldset>
         <p className="text-xs text-muted-foreground">

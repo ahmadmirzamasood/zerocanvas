@@ -770,3 +770,131 @@ describe("MCP comment tools (P7-11)", () => {
     expect(after?.comments).toHaveLength(1);
   }, 60_000);
 });
+
+describe("MCP create_project (P7-13)", () => {
+  const list = async (user: string, ws: string) => {
+    const signed = await signMcpConnectionsRequest({ action: "list", sub: user, ws }, SECRET);
+    const res = await server.fetch(`${MCP}/connections`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${signed}` },
+    });
+    return ((await res.json()) as { connections: McpConnection[] }).connections;
+  };
+  const revoke = async (user: string, ws: string, grantId: string) => {
+    const signed = await signMcpConnectionsRequest(
+      { action: "revoke", sub: user, ws, grantId },
+      SECRET,
+    );
+    await server.fetch(`${MCP}/connections`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${signed}` },
+    });
+  };
+  const idIn = (text: string) => /\[([0-9a-f-]{36})\]/.exec(text)?.[1] as string;
+  let ws = "";
+  let first = "";
+  let client = "";
+
+  beforeAll(async () => {
+    await insertTestUser(env.DB as unknown as D1Binding, { id: "dave", email: "dave@example.com" });
+    ws = (await workspacesRepo(db).ensurePersonal({ userId: "dave", name: "Dave" })).id;
+    first = (
+      await forWorkspace(db, ws).projects.create({
+        name: "First",
+        framework: "nextjs",
+        templateId: "blank",
+        createdBy: "dave",
+      })
+    ).id;
+    client = await register();
+  });
+
+  it("refuses read-only connections and creates nothing", async () => {
+    const reader = await connect({ user: "dave", ws, projects: [first], scopes: ["read"] }, client);
+    const out = await call(reader, "create_project", { name: "Nope", framework: "astro" });
+    expect(out).toMatchObject({ isError: true });
+    expect(out.text).toContain("read-only");
+    expect(await forWorkspace(db, ws).projects.countActive()).toBe(1);
+  }, 60_000);
+
+  it("adds the new project to this grant only, at once, up to the plan's project limit", async () => {
+    const token = await connect(
+      { user: "dave", ws, projects: [first], scopes: ["read", "write"] },
+      client,
+    );
+    const hidden = await forWorkspace(db, ws).projects.create({
+      name: "Made in the app",
+      framework: "nextjs",
+      templateId: "blank",
+      createdBy: "dave",
+    });
+    const out = await call(token, "create_project", {
+      name: "Bakery site",
+      framework: "astro",
+      templateId: "landing",
+    });
+    expect(out, out.text).toMatchObject({ isError: false });
+    const created = idIn(out.text);
+    expect(await forWorkspace(db, ws).projects.get(created)).toMatchObject({
+      name: "Bakery site",
+      framework: "astro",
+      templateId: "landing",
+      createdBy: "dave",
+    });
+
+    // Usable with the same access token, for reads and writes; other projects stay out of reach.
+    expect((await call(token, "list_projects", {})).text).toContain(created);
+    const pages = await call(token, "get_project", { projectId: created });
+    expect(pages, pages.text).toMatchObject({ isError: false });
+    expect(pages.text).toContain("framework: astro");
+    const vars = await call(token, "upsert_variables", {
+      projectId: created,
+      variables: [{ id: "dough", name: "Dough", type: "color", value: "#eeddcc" }],
+    });
+    expect(vars, vars.text).toMatchObject({ isError: false });
+    expect(await call(token, "get_project", { projectId: hidden.id })).toMatchObject({
+      isError: true,
+    });
+
+    // Settings → Connections shows it, and the audit log has it.
+    const [connection] = await list("dave", ws);
+    expect(connection).toMatchObject({ projects: 2, projectIds: [first, created] });
+    expect((await forWorkspace(db, ws).audit.list()).map((a) => [a.action, a.targetId])).toEqual(
+      expect.arrayContaining([
+        ["project.create", created],
+        ["mcp.write", created],
+      ]),
+    );
+
+    // Free has 3 projects: the next one is refused and leaves nothing behind.
+    const over = await call(token, "create_project", { name: "Fourth", framework: "nextjs" });
+    expect(over).toMatchObject({ isError: true });
+    expect(over.text).toContain("3 projects");
+    expect(await forWorkspace(db, ws).projects.countActive()).toBe(3);
+    expect((await list("dave", ws))[0]?.projectIds).toEqual([first, created]);
+
+    // A bad name or framework is refused before anything is created.
+    for (const args of [
+      { name: "", framework: "nextjs" },
+      { name: "x", framework: "remix" },
+    ]) {
+      const { body } = await rpc(token, "tools/call", { name: "create_project", arguments: args });
+      const refused = body?.error ?? (body?.result as { isError?: boolean } | undefined)?.isError;
+      expect(refused).toBeTruthy();
+    }
+
+    // The access ends with the connection: a new one reaches only what it is granted.
+    await revoke("dave", ws, connection?.id as string);
+    const again = await connect(
+      { user: "dave", ws, projects: [first], scopes: ["read", "write"] },
+      client,
+    );
+    const lost = await call(again, "get_project", { projectId: created });
+    expect(lost).toMatchObject({ isError: true });
+    expect(lost.text).toContain("isn't shared");
+    const left = await env.DB.prepare("select count(*) as n from mcp_grant_projects").first<{
+      n: number;
+    }>();
+    expect(left?.n).toBe(0);
+  }, 60_000);
+});

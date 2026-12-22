@@ -386,6 +386,27 @@ export const subscriptions = sqliteTable("subscriptions", {
 });
 
 /**
+ * Projects an MCP connection created itself (P7-13), so they are part of what it may reach. The
+ * projects picked at consent stay in the OAuth grant's encrypted props, which can only change at a
+ * token refresh; this table applies at once. `grantId` is the OAuth provider's id (no foreign key:
+ * grants live in KV); revoking the connection deletes its rows.
+ */
+export const mcpGrantProjects = sqliteTable(
+  "mcp_grant_projects",
+  {
+    grantId: text("grant_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.grantId, t.projectId] })],
+);
+
+/**
  * Pro trials, once per account (BILLING §4). Keyed by a hash of the normalized email, so a
  * deleted and re-created account can't start another; no address is stored.
  */

@@ -2,16 +2,21 @@
  * The MCP server (PRD F24, ARCHITECTURE §9): the agent tools, each taking a `projectId`, plus
  * `list_projects`, the skill tools `list_skills` and `get_skill` (P7-8), `prepare_image_upload`
  * (P7-12), and the comment tools `reply_to_comment` and `set_comment_resolved` (P7-11, in
- * `comments.ts`). Every call is checked against the grant (workspace,
+ * `comments.ts`), and `create_project` (P7-13). Every call is checked against the grant (workspace,
  * projects, scopes) and the workspace's membership, metered, and — for write tools — audit-logged.
  * The tools themselves run in the agent worker (`AgentTools`), which commits writes to ProjectRoom.
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { TOOLS } from "@zerocanvas/agent-tools";
-import { limitFor, planForWorkspace } from "@zerocanvas/billing";
+import { limitFor, PLANS, planForWorkspace } from "@zerocanvas/billing";
 import { createDb, forWorkspace, workspacesRepo } from "@zerocanvas/db";
-import type { McpGrantProps, RoomClaims } from "@zerocanvas/protocol";
+import {
+  createProjectInput,
+  MCP_MAX_PROJECTS,
+  type McpGrantProps,
+  type RoomClaims,
+} from "@zerocanvas/protocol";
 import { z } from "zod";
 import {
   agentLabel,
@@ -59,6 +64,8 @@ export type McpContext = {
   };
   props: McpGrantProps;
   clientId: string;
+  /** The OAuth grant behind this call: projects it created are kept by it (P7-13). */
+  grantId: string | null;
   /** The name the client registered with, for marking what it writes (comments). */
   clientName?: () => Promise<string | null | undefined>;
 };
@@ -80,7 +87,16 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
   const db = createDb(ctx.env.DB as unknown as Parameters<typeof createDb>[0]);
   const { props } = ctx;
 
-  /** The grant still holds: the user is still a member and the project is one they granted. */
+  /** What this connection may reach: the projects picked at consent, then those it created. */
+  async function grantedIds(repos: ReturnType<typeof forWorkspace>): Promise<string[]> {
+    const own = ctx.grantId ? await repos.mcpGrants.projectIds(ctx.grantId) : [];
+    return [...new Set([...props.projectIds, ...own])];
+  }
+
+  /**
+   * The grant still holds: the user is still a member and the project is one they granted, or one
+   * this connection created.
+   */
   async function access(pid: string | null) {
     const membership = await workspacesRepo(db).membership(props.userId, props.workspaceId);
     if (!membership)
@@ -88,7 +104,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
     const repos = forWorkspace(db, props.workspaceId);
     const plan = planForWorkspace(membership.workspace);
     if (pid === null) return { ok: true as const, repos, plan, membership, project: null };
-    if (!props.projectIds.includes(pid))
+    if (!props.projectIds.includes(pid) && !(await grantedIds(repos)).includes(pid))
       return {
         ok: false as const,
         message: `Project ${pid} isn't shared with this connection. Use list_projects.`,
@@ -117,7 +133,7 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
       });
       if (!metered.ok) return error(metered.message);
       const rows = [];
-      for (const pid of props.projectIds) {
+      for (const pid of await grantedIds(a.repos)) {
         const p = await a.repos.projects.get(pid);
         if (p) rows.push(`[${p.id}] ${JSON.stringify(p.name)} ${p.framework}`);
       }
@@ -181,6 +197,65 @@ export function createZeroCanvasServer(ctx: McpContext): McpServer {
         out = getSkillText(skillId, a.userSkills, await a.repos.skills.get(out.needsUserRow));
       if (!out.ok) return error(out.message);
       return { content: [{ type: "text", text: out.text }] };
+    },
+  );
+
+  server.registerTool(
+    "create_project",
+    {
+      description:
+        "Create a new project in the connected workspace, for a site the user asked for. This connection can then read and change it. Ask the user which framework they want if they haven't said: it can't be changed later. Counts toward the plan's projects, and agents can't delete projects.",
+      inputSchema: createProjectInput.extend({
+        name: createProjectInput.shape.name.describe("Project name, 1-80 characters"),
+        framework: createProjectInput.shape.framework.describe("nextjs or astro; permanent"),
+        templateId: createProjectInput.shape.templateId.describe(
+          "Starter pages; blank (the default) is one empty page",
+        ),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args: z.infer<typeof createProjectInput>) => {
+      if (!props.scopes.includes("write") || !ctx.grantId)
+        return error(
+          "This connection is read-only. Reconnect and allow changes to create projects.",
+        );
+      const a = await meteredAccess("create_project");
+      if (!a.ok) return error(a.message);
+      if ((await grantedIds(a.repos)).length >= MCP_MAX_PROJECTS)
+        return error(
+          `This connection already reaches ${MCP_MAX_PROJECTS} projects, the most one connection can. Create the project in ZeroCanvas instead.`,
+        );
+      const max = limitFor(a.plan, "projects");
+      const project = await a.repos.projects.createWithinLimit(
+        { ...args, createdBy: props.userId },
+        max,
+        ctx.grantId,
+      );
+      if ("limitReached" in project)
+        return error(
+          `The ${PLANS[a.plan].name} plan includes ${max} projects and this workspace has them all. The user can delete one or upgrade in ZeroCanvas.`,
+        );
+      const audit = { actorUserId: props.userId, targetType: "project", targetId: project.id };
+      const client = ctx.clientId.slice(0, 200);
+      await a.repos.audit.record({
+        ...audit,
+        action: "project.create",
+        meta: { framework: project.framework, templateId: project.templateId, client },
+      });
+      await a.repos.audit.record({
+        ...audit,
+        action: "mcp.write",
+        meta: { tool: "create_project", client, ok: true, changes: 0 },
+      });
+      const url = new URL(`/p/${project.id}`, ctx.env.ZEROCANVAS_APP_URL);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Created [${project.id}] ${JSON.stringify(project.name)} ${project.framework}, template ${project.templateId}.\nOpen it: ${url}\nUse this id as projectId; start with get_design_context.`,
+          },
+        ],
+      };
     },
   );
 

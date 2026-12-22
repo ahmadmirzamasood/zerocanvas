@@ -7,6 +7,7 @@ import { billingRepo, trialUsed, webhookEventsRepo } from "./billing.ts";
 import { buildsRepo } from "./builds.ts";
 import { commentsRepo } from "./comments.ts";
 import { integrationsRepo } from "./integrations.ts";
+import { mcpGrantsRepo } from "./mcp-grants.ts";
 import { platformStatsRepo } from "./platform.ts";
 import {
   type ExpiredProject,
@@ -78,6 +79,7 @@ export function forWorkspace(db: Db, workspaceId: string) {
     tempLinks: tempLinksRepo(db, workspaceId),
     publishes: publishesRepo(db, workspaceId),
     billing: billingRepo(db, workspaceId),
+    mcpGrants: mcpGrantsRepo(db, workspaceId),
   };
 }
 
