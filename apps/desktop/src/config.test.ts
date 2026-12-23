@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   allowRuntimeInCsp,
@@ -29,6 +30,19 @@ describe("apps/desktop config and origin trust helpers", () => {
     expect(() =>
       parseDesktopAppConfig({ ZEROCANVAS_DESKTOP_APP_URL: "file:///etc/passwd" }),
     ).toThrow();
+  });
+
+  it("opens the hosted app and the bundled server once installed", () => {
+    const installed = parseDesktopAppConfig(
+      {},
+      [],
+      "/app/resources/app.asar/dist",
+      "/app/resources",
+    );
+    // The home page has no sign-in link; the dashboard sends signed-out users to sign in.
+    expect(new URL(installed.appUrl).pathname).toBe("/dashboard");
+    expect(installed.appOrigin).toMatch(/^https:/);
+    expect(installed.serverEntryPath).toBe(join("/app/resources", "desktop-server", "index.mjs"));
   });
 
   it("trusts only the exact configured app origin for IPC credential requests", () => {

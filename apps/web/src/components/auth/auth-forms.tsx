@@ -1,14 +1,15 @@
 "use client";
 
+import type { DesktopSignInProvider, DesktopSignInResult } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import { Input } from "@zerocanvas/ui/components/input";
 import { Label } from "@zerocanvas/ui/components/label";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { authClient, authErrorMessage } from "@/lib/auth-client";
 import { useTurnstile } from "./turnstile";
 
-type Provider = "google" | "github";
+type Provider = DesktopSignInProvider;
 const PROVIDER_LABEL: Record<Provider, string> = { google: "Google", github: "GitHub" };
 
 function field(form: FormData, name: string): string {
@@ -50,9 +51,65 @@ function useSubmit() {
   return { pending, error, run };
 }
 
+/** The desktop app's browser sign-in. Absent on the web and in app versions before P11-21. */
+function desktopBrowserSignIn() {
+  return (
+    window as Window & {
+      zerocanvasDesktop?: {
+        signInWithBrowser?: (provider: DesktopSignInProvider) => Promise<DesktopSignInResult>;
+      };
+    }
+  ).zerocanvasDesktop?.signInWithBrowser;
+}
+
 export function OAuthButtons({ providers, next }: { providers: Provider[]; next: string }) {
+  const router = useRouter();
   const { pending, error, run } = useSubmit();
+  const [inBrowser, setInBrowser] = useState(false);
+  const attempt = useRef(0);
   if (providers.length === 0) return null;
+
+  const signInInBrowser = async (
+    provider: Provider,
+    open: NonNullable<ReturnType<typeof desktopBrowserSignIn>>,
+  ) => {
+    const current = ++attempt.current;
+    setInBrowser(true);
+    const result = await open(provider).catch(() => null);
+    // Starting again replaces the earlier attempt, which then ends without a result.
+    if (current !== attempt.current) return;
+    setInBrowser(false);
+    await run(async () => {
+      if (!result) return "Sign-in wasn't finished in your browser. Try again.";
+      const { error } = await authClient.$fetch("/desktop/exchange", {
+        method: "POST",
+        body: result,
+      });
+      if (error) return authErrorMessage(error);
+      router.push(next);
+      router.refresh();
+      return null;
+    });
+  };
+
+  if (inBrowser)
+    return (
+      <div className="grid gap-2">
+        <p role="status" className="rounded-md border p-3 text-sm">
+          Finish signing in in your browser. ZeroCanvas continues here when you're done.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            attempt.current++;
+            setInBrowser(false);
+          }}
+        >
+          Start again
+        </Button>
+      </div>
+    );
   return (
     <div className="grid gap-2">
       {providers.map((provider) => (
@@ -61,16 +118,18 @@ export function OAuthButtons({ providers, next }: { providers: Provider[]; next:
           type="button"
           variant="outline"
           disabled={pending}
-          onClick={() =>
-            run(async () => {
+          onClick={() => {
+            const open = desktopBrowserSignIn();
+            if (open) return void signInInBrowser(provider, open);
+            void run(async () => {
               const { error } = await authClient.signIn.social({
                 provider,
                 callbackURL: next,
                 errorCallbackURL: "/sign-in?error=oauth",
               });
               return error ? authErrorMessage(error) : null;
-            })
-          }
+            });
+          }}
         >
           Continue with {PROVIDER_LABEL[provider]}
         </Button>

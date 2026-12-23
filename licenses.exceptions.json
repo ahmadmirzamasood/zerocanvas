@@ -50,6 +50,41 @@
       "name": "path-scurry",
       "license": "BlueOak-1.0.0",
       "reason": "APPROVED by owner 2026-11-24. Permissive Blue Oak license; transitive build tooling."
+    },
+    {
+      "name": "chownr",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Blue Oak license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "isexe",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Blue Oak license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "sax",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Blue Oak license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "tar",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Blue Oak license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "yallist",
+      "license": "BlueOak-1.0.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Blue Oak license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "argparse",
+      "license": "Python-2.0",
+      "reason": "APPROVED by owner 2026-12-24. Permissive Python license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
+    },
+    {
+      "name": "truncate-utf8-bytes",
+      "license": "WTFPL",
+      "reason": "APPROVED by owner 2026-12-24. Permissive WTFPL license; transitive via electron-builder, which builds the desktop installer. Build tooling only, never shipped in the app."
     }
   ]
 }

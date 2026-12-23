@@ -6,6 +6,7 @@ packages:
 # Only these dependencies may run install scripts (native binaries).
 allowBuilds:
   electron: true
+  electron-winstaller: false # Squirrel installers; we build NSIS
   esbuild: true
   workerd: true
 

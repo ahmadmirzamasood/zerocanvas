@@ -4,6 +4,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { captcha, genericOAuth, magicLink } from "better-auth/plugins";
+import { desktopSignIn } from "./desktop-sign-in.ts";
 import type { AuthEnv } from "./env.ts";
 import { mockOAuthConfig } from "./mock-oauth.ts";
 
@@ -40,6 +41,8 @@ export const AUTH_RATE_LIMITS = {
   "/request-password-reset": { window: 60, max: 5 },
   "/send-verification-email": { window: 60, max: 5 },
   "/sign-in/social": { window: 60, max: 20 },
+  "/desktop/authorize": { window: 60, max: 10 },
+  "/desktop/exchange": { window: 60, max: 10 },
 } as const;
 
 export function createAuth(options: CreateAuthOptions) {
@@ -74,6 +77,7 @@ export function createAuth(options: CreateAuthOptions) {
     ...(env.ZEROCANVAS_OAUTH_MOCK === "1"
       ? [genericOAuth({ config: mockOAuthConfig(env.BETTER_AUTH_URL) })]
       : []),
+    desktopSignIn(),
     // Must stay last: applies Set-Cookie from server actions.
     nextCookies(),
   ];
