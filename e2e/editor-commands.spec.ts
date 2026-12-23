@@ -59,3 +59,37 @@ test("command palette, shortcut sheet and keyboard commands", async ({ page, con
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 });
+
+// P11-14: the editor often re-renders while a key press is still being delivered (the canvas
+// listens for Alt too). The shortcut must still run when its commands change at that moment.
+test("a shortcut still works when the editor re-renders during the key press", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // Added before the app's own listeners, so it runs first: it changes the selection mid-press.
+  await page.addInitScript(() => {
+    window.addEventListener("keydown", (e) => {
+      if (e.code !== "Digit3") return;
+      const rows = document.querySelectorAll<HTMLButtonElement>(
+        '[role="tree"][aria-label="Desktop layers"] [role="treeitem"] button',
+      );
+      [...rows].find((b) => b.textContent?.startsWith("Features"))?.click();
+    });
+  });
+  await openNewProject(page, context, { name: "Keys", templateId: "landing" });
+  const row = page
+    .getByRole("tree", { name: "Desktop layers" })
+    .getByRole("treeitem", { name: /^Features/ })
+    .first();
+  await expect(row).toHaveAttribute("aria-selected", "false");
+
+  await page.keyboard.press("Alt+Digit3");
+  await expect(
+    page.getByRole("group", { name: "Breakpoints" }).getByRole("button", { name: /Mobile/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  // The re-render did happen during that press.
+  await expect(page.getByRole("treeitem", { name: /^Features/, selected: true })).not.toHaveCount(
+    0,
+  );
+});

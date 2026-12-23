@@ -20,7 +20,15 @@ import {
   DialogTitle,
 } from "@zerocanvas/ui/components/dialog";
 import { cn } from "@zerocanvas/ui/lib/utils";
-import { Fragment, type MouseEvent, type ReactElement, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Command,
   type CommandGroup,
@@ -43,12 +51,18 @@ function Keys({ shortcut }: { shortcut: string }) {
 /**
  * One keyboard listener for every command. Typing in fields is left alone. `suspended` turns
  * every shortcut off, even those that work in fields (inline text editing on the canvas).
+ *
+ * The listener is added once and reads the latest commands from a ref. Swapping it whenever the
+ * commands change loses keys: another window listener's state update can re-render the editor
+ * during a key press, and a listener added at that moment isn't called for that press (P11-14).
  */
 export function useCommandKeys(commands: readonly Command[], suspended = false) {
+  const latest = useRef({ commands, suspended });
+  latest.current = { commands, suspended };
   useEffect(() => {
-    if (suspended) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      const { commands, suspended } = latest.current;
+      if (suspended || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       const typing = Boolean(t?.closest("input, textarea, select, [contenteditable]"));
       // Menus and dialogs handle their own keys (Escape closes them).
@@ -61,7 +75,7 @@ export function useCommandKeys(commands: readonly Command[], suspended = false) 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commands, suspended]);
+  }, []);
 }
 
 export function CommandPalette(props: {
