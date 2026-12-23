@@ -6,15 +6,8 @@
  * desktop Settings → Usage. All parsing stays strictly local; no transcript content leaves the
  * user's machine.
  */
-import {
-  closeSync,
-  type Dirent,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  statSync,
-} from "node:fs";
+import { createReadStream, type Dirent } from "node:fs";
+import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import {
@@ -275,7 +268,17 @@ export type ScanTranscriptOptions = {
   workspacesDir?: string;
   /** Skips files last written before this time (epoch ms). */
   since?: number;
+  /** What earlier scans of this folder read; unchanged files are taken from here. */
+  cache?: TranscriptCache;
 };
+
+type TranscriptFile = { path: string; modified: number; size: number };
+
+/** A file's records as last read, or `null` for a session outside `workspacesDir`. */
+export type TranscriptCache = Map<
+  string,
+  { modified: number; size: number; records: TranscriptUsageRecord[] | null }
+>;
 
 /** Claude Code names a session's folder after its working directory, with `-` for each symbol. */
 function claudeFolderPrefix(workspacesDir: string): string {
@@ -283,18 +286,51 @@ function claudeFolderPrefix(workspacesDir: string): string {
 }
 
 /** The working directory a Codex session recorded at the start of its first line. */
-function codexSessionCwd(filePath: string): string | null {
-  const head = Buffer.alloc(16 * 1024);
-  const fd = openSync(filePath, "r");
+async function codexSessionCwd(filePath: string): Promise<string | null> {
+  const file = await open(filePath, "r");
   try {
-    const length = readSync(fd, head, 0, head.length, 0);
-    const match = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, length));
+    const head = Buffer.alloc(16 * 1024);
+    const { bytesRead } = await file.read(head, 0, head.length, 0);
+    const match = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, bytesRead));
     return match?.[1] ? (JSON.parse(match[1]) as string) : null;
   } catch {
     return null;
   } finally {
-    closeSync(fd);
+    await file.close();
   }
+}
+
+/** A file's lines, read in small pieces so the runtime can serve other work in between. */
+async function* linesOf(filePath: string): AsyncGenerator<string> {
+  let partial: string[] = [];
+  for await (const chunk of createReadStream(filePath, { encoding: "utf8" })) {
+    const [first = "", ...rest] = (chunk as string).split("\n");
+    partial.push(first);
+    for (const next of rest) {
+      yield partial.join("");
+      partial = [next];
+    }
+  }
+  yield partial.join("");
+}
+
+async function readTranscript(
+  filePath: string,
+  provider: AgentProvider,
+  options: ScanTranscriptOptions,
+): Promise<TranscriptUsageRecord[] | null> {
+  if (options.workspacesDir && provider === "codex") {
+    const cwd = await codexSessionCwd(filePath);
+    if (!cwd || !isInside(options.workspacesDir, cwd)) return null;
+  }
+  const records: TranscriptUsageRecord[] = [];
+  for await (const line of linesOf(filePath)) {
+    // Every usage field names its tokens; most lines are long and have none, so don't parse them.
+    if (!line.includes("okens")) continue;
+    const rec = parseTranscriptLine(provider, line, { instanceId: options.instanceId });
+    if (rec) records.push(rec);
+  }
+  return records;
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -306,25 +342,25 @@ function isInside(parent: string, child: string): boolean {
  * Recursively scans `.jsonl` transcript files under `rootDir`, newest first, with strict file,
  * depth, and byte bounds. Never throws if the directory is missing or unreadable.
  */
-export function scanTranscriptDirectory(
+export async function scanTranscriptDirectory(
   rootDir: string,
   provider: AgentProvider,
   options: ScanTranscriptOptions = {},
-): TranscriptUsageRecord[] {
+): Promise<TranscriptUsageRecord[]> {
   const maxFiles = options.maxFiles ?? 500;
   // A long session passes 4 MB easily; the files left out used to be the most used ones.
   const maxBytesPerFile = options.maxBytesPerFile ?? 64 * 1024 * 1024;
   const maxDepth = options.maxDepth ?? 4;
-  const { workspacesDir, since = 0 } = options;
+  const { workspacesDir, since = 0, cache } = options;
   const folderPrefix =
     workspacesDir && provider === "claudeAgent" ? claudeFolderPrefix(workspacesDir) : null;
 
-  const files: { path: string; modified: number }[] = [];
-  const walk = (dir: string, depth: number) => {
+  const files: TranscriptFile[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
     if (depth > maxDepth) return;
     let entries: Dirent[];
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -334,12 +370,12 @@ export function scanTranscriptDirectory(
       }
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        walk(full, depth + 1);
+        await walk(full, depth + 1);
       } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         try {
-          const st = statSync(full);
+          const st = await stat(full);
           if (st.size === 0 || st.size > maxBytesPerFile || st.mtimeMs < since) continue;
-          files.push({ path: full, modified: st.mtimeMs });
+          files.push({ path: full, modified: st.mtimeMs, size: st.size });
         } catch {
           // Removed since the folder was listed.
         }
@@ -347,24 +383,28 @@ export function scanTranscriptDirectory(
     }
   };
 
-  walk(rootDir, 0);
+  await walk(rootDir, 0);
   files.sort((a, b) => b.modified - a.modified);
+  if (cache) {
+    const listed = new Set(files.map((file) => file.path));
+    for (const path of cache.keys()) if (!listed.has(path)) cache.delete(path);
+  }
 
   const records: TranscriptUsageRecord[] = [];
   const seen = new Set<string>();
   let read = 0;
-  for (const file of files) {
+  for (const { path, modified, size } of files) {
     if (read >= maxFiles) break;
     try {
-      if (workspacesDir && provider === "codex") {
-        const cwd = codexSessionCwd(file.path);
-        if (!cwd || !isInside(workspacesDir, cwd)) continue;
-      }
+      const known = cache?.get(path);
+      const fromFile =
+        known && known.modified === modified && known.size === size
+          ? known.records
+          : await readTranscript(path, provider, options);
+      cache?.set(path, { modified, size, records: fromFile });
+      if (!fromFile) continue;
       read += 1;
-      const content = readFileSync(file.path, "utf8");
-      for (const line of content.split(/\r?\n/)) {
-        const rec = parseTranscriptLine(provider, line, { instanceId: options.instanceId });
-        if (!rec) continue;
+      for (const rec of fromFile) {
         // One response is written once per content block, and copied into resumed sessions.
         if (rec.responseId) {
           if (seen.has(rec.responseId)) continue;
@@ -471,25 +511,25 @@ export type TokenAnalyticsTrackerOptions = {
 const PERIOD_DAYS = 30;
 
 export class TokenAnalyticsTracker {
-  private readonly sources: TranscriptSource[];
+  private readonly sources: (TranscriptSource & { cache: TranscriptCache })[];
   private scannedRecords: TranscriptUsageRecord[] = [];
   private liveRecords: TranscriptUsageRecord[] = [];
   private hasScanned = false;
+  private scan: Promise<void> | null = null;
+  /** Something was asked for or recorded that the running scan may have missed. */
+  private rescan = false;
   private readonly workspacesDir: string | undefined;
 
   constructor(options: TokenAnalyticsTrackerOptions = {}) {
     this.workspacesDir = options.workspacesDir;
-    if (options.sources) {
-      this.sources = [...options.sources];
-    } else if (options.disableDefaultSources) {
-      this.sources = [];
-    } else {
-      const home = homedir();
-      this.sources = [
-        { provider: "claudeAgent", dir: join(home, ".claude", "projects") },
-        { provider: "codex", dir: join(home, ".codex", "sessions") },
-      ];
-    }
+    const home = homedir();
+    const defaults: TranscriptSource[] = options.disableDefaultSources
+      ? []
+      : [
+          { provider: "claudeAgent", dir: join(home, ".claude", "projects") },
+          { provider: "codex", dir: join(home, ".codex", "sessions") },
+        ];
+    this.sources = (options.sources ?? defaults).map((src) => ({ ...src, cache: new Map() }));
   }
 
   recordTurnUsage(input: {
@@ -510,28 +550,45 @@ export class TokenAnalyticsTracker {
       estimatedCostUsd: estimateTurnCostUsd(input.model, input.usage),
       timestamp: input.timestamp ?? new Date().toISOString(),
     });
+    this.rescan = true;
   }
 
-  refresh(): DesktopTokenAnalyticsSummary {
-    const since = periodStart();
-    this.scannedRecords = this.sources.flatMap((src) =>
-      scanTranscriptDirectory(src.dir, src.provider, {
-        instanceId: src.instanceId,
-        workspacesDir: this.workspacesDir,
-        since,
-      }),
-    );
+  /** Reads what changed on disk. Calls made during a scan share it. */
+  async refresh(): Promise<DesktopTokenAnalyticsSummary> {
+    this.rescan = true;
+    this.scan ??= this.scanSources().finally(() => {
+      this.scan = null;
+    });
+    await this.scan;
+    return this.summarize();
+  }
+
+  /** The totals so far; only the first call waits for a scan. */
+  async getSummary(): Promise<DesktopTokenAnalyticsSummary> {
+    return this.hasScanned ? this.summarize() : this.refresh();
+  }
+
+  private async scanSources(): Promise<void> {
+    // Again if a turn finished meanwhile, so it isn't counted from both places or from neither.
+    // Another pass only reads the files that changed.
+    while (this.rescan) {
+      this.rescan = false;
+      const since = periodStart();
+      const records: TranscriptUsageRecord[] = [];
+      for (const { dir, provider, instanceId, cache } of this.sources) {
+        const { workspacesDir } = this;
+        const options = { instanceId, workspacesDir, since, cache };
+        for (const rec of await scanTranscriptDirectory(dir, provider, options)) records.push(rec);
+      }
+      this.scannedRecords = records;
+    }
     // The agent has written these turns to the transcripts just read.
     const scanned = new Set(this.sources.map((src) => src.provider));
     this.liveRecords = this.liveRecords.filter((rec) => !scanned.has(rec.provider));
     this.hasScanned = true;
-    return this.getSummary();
   }
 
-  getSummary(): DesktopTokenAnalyticsSummary {
-    if (!this.hasScanned) {
-      return this.refresh();
-    }
+  private summarize(): DesktopTokenAnalyticsSummary {
     const since = periodStart();
     return aggregateTokenAnalytics(
       [...this.scannedRecords, ...this.liveRecords].filter(

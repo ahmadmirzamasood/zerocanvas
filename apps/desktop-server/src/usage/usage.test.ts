@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -253,7 +261,7 @@ console.log(JSON.stringify({
 });
 
 describe("local transcript token & cost analytics (P11-6)", () => {
-  it("parses Claude Code and Codex JSONL transcripts and estimates USD cost", () => {
+  it("parses Claude Code and Codex JSONL transcripts and estimates USD cost", async () => {
     const claudeDir = makeTempDir("zc-claude-transcripts-");
     const codexDir = makeTempDir("zc-codex-transcripts-");
     mkdirSync(join(claudeDir, "proj-a"), { recursive: true });
@@ -302,8 +310,8 @@ describe("local transcript token & cost analytics (P11-6)", () => {
     ].join("\n");
     writeFileSync(join(codexDir, "rollout-1.jsonl"), codexLines, "utf8");
 
-    const claudeRecords = scanTranscriptDirectory(claudeDir, "claudeAgent");
-    const codexRecords = scanTranscriptDirectory(codexDir, "codex");
+    const claudeRecords = await scanTranscriptDirectory(claudeDir, "claudeAgent");
+    const codexRecords = await scanTranscriptDirectory(codexDir, "codex");
     expect(claudeRecords).toHaveLength(2);
     expect(codexRecords).toHaveLength(1);
 
@@ -414,21 +422,21 @@ describe("ZeroCanvas-only usage estimate (P11-23)", () => {
     expect(record?.estimatedCostUsd).toBe(40);
   });
 
-  it("counts a message once although Claude Code writes a line for each of its blocks", () => {
+  it("counts a message once although Claude Code writes a line for each of its blocks", async () => {
     const tracker = setup([entry({ id: "m1" }), entry({ id: "m1" }), entry({ id: "m2" })]);
-    const { totals } = tracker.getSummary();
+    const { totals } = await tracker.getSummary();
     expect(totals.turnCount).toBe(2);
     expect(totals.outputTokens).toBe(2_000_000);
   });
 
-  it("leaves out the user's other Claude Code and Codex work", () => {
+  it("leaves out the user's other Claude Code and Codex work", async () => {
     const tracker = setup([entry({ id: "m1" })], [entry({ id: "other" })]);
-    expect(tracker.getSummary().totals.turnCount).toBe(1);
+    expect((await tracker.getSummary()).totals.turnCount).toBe(1);
   });
 
-  it("covers the last 30 days and says so", () => {
+  it("covers the last 30 days and says so", async () => {
     const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
-    const summary = setup([
+    const summary = await setup([
       entry({ id: "old", timestamp: old }),
       entry({ id: "new" }),
     ]).getSummary();
@@ -436,17 +444,17 @@ describe("ZeroCanvas-only usage estimate (P11-23)", () => {
     expect(summary.periodDays).toBe(30);
   });
 
-  it("doesn't count a turn from this run again once its transcript is read", () => {
+  it("doesn't count a turn from this run again once its transcript is read", async () => {
     const tracker = setup([entry({ id: "m1" })]);
     tracker.recordTurnUsage({
       provider: "claudeAgent",
       model: "claude-opus-5-5",
       usage: { inputTokens: 10, outputTokens: 1_000_000 },
     });
-    expect(tracker.refresh().totals.turnCount).toBe(1);
+    expect((await tracker.refresh()).totals.turnCount).toBe(1);
   });
 
-  it("finds ZeroCanvas sessions among Codex transcripts by their folder", () => {
+  it("finds ZeroCanvas sessions among Codex transcripts by their folder", async () => {
     const root = makeTempDir("zc-codex-scope-");
     const workspacesDir = join(root, "workspaces");
     const day = join(root, "sessions", "2026", "12", "24");
@@ -471,7 +479,69 @@ describe("ZeroCanvas-only usage estimate (P11-23)", () => {
       workspacesDir,
       sources: [{ provider: "codex", dir: join(root, "sessions") }],
     });
-    expect(tracker.getSummary().totals.turnCount).toBe(1);
+    expect((await tracker.getSummary()).totals.turnCount).toBe(1);
+  });
+
+  /** One session file in a ZeroCanvas folder, and a tracker that reads it. */
+  function sessionFile(content: string) {
+    const root = makeTempDir("zc-usage-scan-");
+    const workspacesDir = join(root, "workspaces");
+    const dir = join(root, "projects", join(workspacesDir, "p1").replace(/[^A-Za-z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "s.jsonl");
+    writeFileSync(file, content);
+    const tracker = new TokenAnalyticsTracker({
+      workspacesDir,
+      sources: [{ provider: "claudeAgent", dir: join(root, "projects") }],
+    });
+    return { file, tracker };
+  }
+  const usageOf = (output_tokens: number) => ({ input_tokens: 0, output_tokens });
+
+  it("lets the runtime do other work while it reads a long history", async () => {
+    const filler = `${JSON.stringify({ type: "user", text: "x".repeat(1000) })}\n`.repeat(8000);
+    const { tracker } = sessionFile(`${filler}${entry({ id: "m1" })}`);
+    let turns = 0;
+    let scanning = true;
+    const other = () => {
+      turns += 1;
+      if (scanning) setImmediate(other);
+    };
+    setImmediate(other);
+    const summary = await tracker.refresh();
+    scanning = false;
+    expect(summary.totals.turnCount).toBe(1);
+    expect(turns).toBeGreaterThan(10);
+  });
+
+  it("reads a transcript again only when it has changed", async () => {
+    const { file, tracker } = sessionFile(entry({ id: "m1", usage: usageOf(111) }));
+    const written = new Date(Math.floor(Date.now() / 1000) * 1000);
+    utimesSync(file, written, written);
+    expect((await tracker.refresh()).totals.outputTokens).toBe(111);
+
+    // Same size and time but other content: only a second read would notice.
+    writeFileSync(file, entry({ id: "m1", usage: usageOf(222) }));
+    utimesSync(file, written, written);
+    expect((await tracker.refresh()).totals.outputTokens).toBe(111);
+
+    appendFileSync(file, `\n${entry({ id: "m2", usage: usageOf(333) })}`);
+    expect((await tracker.refresh()).totals.outputTokens).toBe(555);
+  });
+
+  it("counts a turn that finishes during a scan once", async () => {
+    const { file, tracker } = sessionFile(entry({ id: "m1", usage: usageOf(1) }));
+    const first = tracker.refresh();
+    appendFileSync(file, `\n${entry({ id: "m2", usage: usageOf(2) })}`);
+    tracker.recordTurnUsage({
+      provider: "claudeAgent",
+      model: "claude-opus-5-5",
+      usage: { inputTokens: 0, outputTokens: 2 },
+    });
+    await first;
+    const { totals } = await tracker.getSummary();
+    expect(totals.turnCount).toBe(2);
+    expect(totals.outputTokens).toBe(3);
   });
 });
 

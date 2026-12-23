@@ -295,7 +295,7 @@ export async function createDesktopServer(
       instanceId: opts?.instanceId,
       force: opts?.force,
     });
-    const analytics = opts?.force ? tokenAnalytics.refresh() : tokenAnalytics.getSummary();
+    const analytics = await (opts?.force ? tokenAnalytics.refresh() : tokenAnalytics.getSummary());
     return {
       snapshots,
       analytics,
