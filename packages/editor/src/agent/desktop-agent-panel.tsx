@@ -4,21 +4,18 @@
  * In-editor local-agent composer mounted only when ZeroCanvas Desktop injects `host.desktopAgent`
  * (`docs/engineering/DESKTOP_AGENTS.md §1, §4.3, §6`). Hosted web mode never renders this panel.
  */
-import { type AgentProvider, PROVIDER_DISPLAY_NAMES } from "@zerocanvas/protocol";
+import { PROVIDER_DISPLAY_NAMES } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import { Link2Icon, RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import type { DesktopAgentHost } from "../host.ts";
+import { AgentApprovalPrompt } from "./agent-approval-prompt.tsx";
 import { AgentProgress } from "./agent-progress.tsx";
+import { agentStatusHint } from "./agent-status.ts";
 import { ComposerEffortBars } from "./composer-effort-bars.tsx";
 import { ComposerModelPicker } from "./composer-model-picker.tsx";
 import { capabilitiesForSelection, getSelectionEffort, setSelectionEffort } from "./effort-step.ts";
 import { UsageLimitCapsules, UsageLimitPauseDivider } from "./usage-limit-ui.tsx";
-
-const SIGN_IN_COMMANDS: Partial<Record<AgentProvider, string>> = {
-  claudeAgent: "claude auth login",
-  codex: "codex login",
-};
 
 export type DesktopAgentPanelProps = {
   desktop: DesktopAgentHost;
@@ -29,11 +26,9 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
   const capabilities = capabilitiesForSelection(desktop.selection, desktop.catalog);
   const activeEffort = getSelectionEffort(desktop.selection);
   const readyCount = desktop.providers.filter((p) => p.installed && p.authenticated).length;
-  const signedOut = desktop.providers.flatMap((p) => {
-    const command = SIGN_IN_COMMANDS[p.provider];
-    return p.installed && !p.authenticated && command
-      ? [{ name: PROVIDER_DISPLAY_NAMES[p.provider], command }]
-      : [];
+  const hints = desktop.providers.flatMap((p) => {
+    const hint = p.problem === "unsupported" || !p.installed ? null : agentStatusHint(p);
+    return hint ? [{ provider: p.provider, hint }] : [];
   });
   const running = Boolean(desktop.running);
   const mcpNeedsConnect = Boolean(desktop.mcpStatus && !desktop.mcpStatus.connected);
@@ -80,14 +75,13 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
 
         {readyCount === 0 && desktop.providers.length > 0 ? (
           <div className="grid gap-1 text-xs text-muted-foreground">
-            {signedOut.map(({ name, command }) => (
-              <p key={command}>
-                {name} is signed out. Run <code className="text-foreground">{command}</code> in a
-                terminal, then refresh.
+            {hints.map(({ provider, hint }) => (
+              <p key={provider}>
+                {PROVIDER_DISPLAY_NAMES[provider]}: {hint}
               </p>
             ))}
-            {signedOut.length === 0 ? (
-              <p>Install Claude Code or Codex and sign in, then refresh.</p>
+            {hints.length === 0 ? (
+              <p>Install Claude Code, Codex, Grok Build or Antigravity, then refresh.</p>
             ) : null}
           </div>
         ) : null}
@@ -127,6 +121,15 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
 
         {desktop.activity ? (
           <AgentProgress activity={desktop.activity} provider={desktop.selection.provider} />
+        ) : null}
+
+        {desktop.approval && desktop.onRespondApproval ? (
+          <AgentApprovalPrompt
+            key={desktop.approval.requestId}
+            approval={desktop.approval}
+            provider={desktop.selection.provider}
+            onRespond={desktop.onRespondApproval}
+          />
         ) : null}
 
         {desktop.outputText ? (

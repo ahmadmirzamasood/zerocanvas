@@ -6,7 +6,6 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type McpInjectionTransport, ZEROCANVAS_MCP_SERVER_NAME } from "@zerocanvas/protocol";
-import { type AcpMcpServerEntry, buildAcpMcpServers } from "../providers/acp-runtime.ts";
 import type { ExternalMcpServerDescriptor, McpServerInjection } from "../providers/types.ts";
 
 /**
@@ -74,13 +73,40 @@ export function projectInstructions(projectId: string): string {
   ].join(" ");
 }
 
+type ClaudeMcpServer =
+  | { type: "http"; url: string; headers?: Record<string, string> }
+  | {
+      type: "stdio";
+      command: string;
+      args: string[];
+      cwd?: string;
+      env?: Record<string, string>;
+    };
+
 /** Claude Code `--mcp-config` JSON: the project's MCP server plus the user's desktop connectors. */
 export function formatClaudeMcpConfig(
   injection: McpServerInjection,
-  extraMcpServers?: readonly ExternalMcpServerDescriptor[],
-): { mcpServers: Record<string, Omit<AcpMcpServerEntry, "name">> } {
-  const servers = buildAcpMcpServers(injection, extraMcpServers);
-  return { mcpServers: Object.fromEntries(servers.map(({ name, ...entry }) => [name, entry])) };
+  extraMcpServers: readonly ExternalMcpServerDescriptor[] = [],
+): { mcpServers: Record<string, ClaudeMcpServer> } {
+  const mcpServers: Record<string, ClaudeMcpServer> = {
+    [injection.name]:
+      injection.transport === "http"
+        ? {
+            type: "http",
+            url: injection.url,
+            headers: { Authorization: `Bearer ${injection.bearerToken}` },
+          }
+        : {
+            type: "stdio",
+            command: injection.command,
+            args: [...injection.args],
+            env: { ...injection.env },
+          },
+  };
+  for (const { name, transport, ...server } of extraMcpServers) {
+    mcpServers[name] = { type: transport, ...server } as ClaudeMcpServer;
+  }
+  return { mcpServers };
 }
 
 /**

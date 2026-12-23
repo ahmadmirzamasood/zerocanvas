@@ -16,7 +16,9 @@ import {
   type DesktopMcpConnectResponse,
   type DesktopMcpStatus,
   desktopMcpStatusSchema,
+  MCP_CLIENT_FOR_PROVIDER,
   type McpScope,
+  PROVIDER_DISPLAY_NAMES,
 } from "@zerocanvas/protocol";
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -182,9 +184,14 @@ export function clientNameForProvider(
   explicit?: AllowedMcpClient,
 ): AllowedMcpClient {
   if (explicit) return explicit;
-  if (provider === "codex") return "Codex";
-  if (provider === "grok") return "Grok Build";
-  return "Claude Code";
+  if (!provider) return "Claude Code";
+  const name = MCP_CLIENT_FOR_PROVIDER[provider];
+  if (!name) {
+    throw new Error(
+      `${PROVIDER_DISPLAY_NAMES[provider]} can't connect to ZeroCanvas projects yet.`,
+    );
+  }
+  return name;
 }
 
 export class ZeroCanvasMcpManager {

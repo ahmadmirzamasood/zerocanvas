@@ -615,7 +615,7 @@ describe("MCP server (T9)", () => {
       authUrl.searchParams.set(k, v);
     const res = await server.fetch(authUrl.toString(), { redirect: "manual" });
     expect(res.status).toBe(403);
-    expect(await res.text()).toContain("Only Claude Code, Grok Build and Codex");
+    expect(await res.text()).toContain("Only Claude Code, Grok Build, Codex and Antigravity");
   }, 30_000);
 });
 

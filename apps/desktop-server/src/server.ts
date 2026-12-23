@@ -16,6 +16,7 @@ import {
   DESKTOP_MAX_WS_MESSAGE_BYTES,
   DESKTOP_WS_PROTOCOL,
   type DesktopHealthResponse,
+  type DesktopProvidersSnapshot,
   type DesktopUsageResponse,
   type DesktopWsServerMessage,
   desktopMcpConnectorUpsertRequestSchema,
@@ -23,12 +24,18 @@ import {
   desktopMcpDisconnectRequestSchema,
   desktopUsageRefreshRequestSchema,
   desktopWsClientMessageSchema,
+  MCP_CLIENT_FOR_PROVIDER,
   type McpInjectionTransport,
+  PROVIDER_DISPLAY_NAMES,
   providerInstanceIdSchema,
 } from "@zerocanvas/protocol";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import {
   type AuthConfig,
+  type AuthResult,
+  constantTimeEqual,
+  extractBearerToken,
+  generateLaunchToken,
   parseAllowedOrigins,
   verifyCorsPreflight,
   verifyHttpRequest,
@@ -229,20 +236,36 @@ export async function createDesktopServer(
     return dir;
   };
 
+  /** Keys for agents that use the MCP proxy. Each opens one project's proxy route, nothing else. */
+  const proxyTokens = new Map<string, string>();
+  const proxyTokenFor = (projectId: string): string => {
+    const token = proxyTokens.get(projectId) ?? generateLaunchToken();
+    proxyTokens.set(projectId, token);
+    return token;
+  };
+  const isProxyRequest = (req: IncomingMessage, pathname: string): boolean => {
+    if (req.headers.origin !== undefined || !pathname.startsWith("/mcp/proxy/")) return false;
+    const expected = proxyTokens.get(pathname.slice("/mcp/proxy/".length));
+    const presented = extractBearerToken(req.headers.authorization);
+    return Boolean(expected && presented && constantTimeEqual(expected, presented));
+  };
+
   const resolveInjection = async (
     projectId: string,
     transport: McpInjectionTransport,
+    adapter: ProviderAdapter,
   ): Promise<McpServerInjection | null> => {
     const active = await mcpManager.getValidAccessToken(projectId);
     if (!active) return null;
-    const useProxy = mcpInjectionMode === "proxy";
+    // ACP agents keep the credentials they start with, and the project token expires within hours.
+    const useProxy = mcpInjectionMode === "proxy" || !adapter.updateMcpInjection;
     return buildZeroCanvasMcpInjection({
       transport,
       projectId,
       targetUrl: useProxy
         ? `${boundHttpUrl}/mcp/proxy/${encodeURIComponent(projectId)}`
         : `${active.mcpUrl}/mcp`,
-      bearerToken: useProxy ? options.token : active.accessToken,
+      bearerToken: useProxy ? proxyTokenFor(projectId) : active.accessToken,
     });
   };
 
@@ -252,12 +275,12 @@ export async function createDesktopServer(
     input: SendTurnInput,
   ): Promise<{ turnId: string }> => {
     const session = adapter.inspectSession(input.sessionId);
-    if (session?.projectId && session.mcpTransport && adapter.updateMcpInjection) {
-      const injection = await resolveInjection(session.projectId, session.mcpTransport);
+    if (session?.projectId && session.mcpTransport) {
+      const injection = await resolveInjection(session.projectId, session.mcpTransport, adapter);
       if (!injection) {
         throw new Error("ZeroCanvas access for this project ended. Connect again to continue.");
       }
-      adapter.updateMcpInjection(input.sessionId, injection);
+      adapter.updateMcpInjection?.(input.sessionId, injection);
     }
     return adapter.sendTurn(input);
   };
@@ -405,19 +428,23 @@ export async function createDesktopServer(
 
           if (msg.type === "session.start") {
             const adapter = registry.getAdapter(msg.selection.provider);
-            if (!adapter) {
+            if (!adapter || !MCP_CLIENT_FOR_PROVIDER[msg.selection.provider]) {
               sendWs(ws, {
                 type: "error",
                 id: msg.id,
                 code: "PROVIDER_UNSUPPORTED",
-                message: `No runtime adapter registered for provider "${msg.selection.provider}".`,
+                message: `${PROVIDER_DISPLAY_NAMES[msg.selection.provider]} can't be used in ZeroCanvas yet.`,
               });
               return;
             }
 
             let mcpInjection: McpServerInjection | undefined;
             if (msg.projectId) {
-              const injection = await resolveInjection(msg.projectId, msg.mcpTransport ?? "http");
+              const injection = await resolveInjection(
+                msg.projectId,
+                msg.mcpTransport ?? "http",
+                adapter,
+              );
               if (!injection) {
                 sendWs(ws, {
                   type: "error",
@@ -500,6 +527,22 @@ export async function createDesktopServer(
             }
             recoveryReactor.recordUserStop(msg.sessionId, msg.turnId);
             await adapter.interruptTurn(msg.sessionId, msg.turnId);
+            sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
+            return;
+          }
+
+          if (msg.type === "session.respond_approval") {
+            const adapter = registry.findAdapterForSession(msg.sessionId);
+            if (!adapter?.respondToApproval) {
+              sendWs(ws, {
+                type: "error",
+                id: msg.id,
+                code: "SESSION_NOT_FOUND",
+                message: `Session "${msg.sessionId}" was not found.`,
+              });
+              return;
+            }
+            await adapter.respondToApproval(msg);
             sendWs(ws, { type: "session.ack", id: msg.id, sessionId: msg.sessionId });
             return;
           }
@@ -625,7 +668,9 @@ export async function createDesktopServer(
       return;
     }
 
-    const auth = verifyHttpRequest(req, authConfig);
+    const auth: AuthResult = isProxyRequest(req, pathname)
+      ? { ok: true, origin: null }
+      : verifyHttpRequest(req, authConfig);
     if (!auth.ok) {
       sendJson(res, auth.status, { error: { code: auth.code, message: auth.message } }, null);
       return;
@@ -1024,6 +1069,13 @@ export async function createDesktopServer(
       return;
     }
 
+    if (pathname.startsWith("/mcp/proxy/") && req.method !== "POST") {
+      // MCP clients probe with GET for a server stream; 405 is how a server says it has none.
+      res.writeHead(405, { allow: "POST" });
+      res.end();
+      return;
+    }
+
     if (req.method === "POST" && pathname.startsWith("/mcp/proxy/")) {
       const projectId = decodeURIComponent(pathname.slice("/mcp/proxy/".length));
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
@@ -1164,9 +1216,10 @@ export async function createDesktopServer(
   };
 
   if (options.autoDetectOnStart) {
-    void registry.refreshAll().then((snapshot) => {
+    const publish = (snapshot: DesktopProvidersSnapshot) => {
       if (!closed) broadcastWs({ type: "providers.snapshot", snapshot });
-    });
+    };
+    void registry.refreshAll({ onQuickChecks: publish }).then(publish);
   }
 
   return {

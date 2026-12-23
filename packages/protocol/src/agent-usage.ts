@@ -19,6 +19,8 @@ export const providerDetectionStatusSchema = z.strictObject({
   binaryPath: z.string().trim().min(1).max(512).optional(),
   accountLabel: z.string().trim().min(1).max(200).optional(),
   error: z.string().trim().min(1).max(500).optional(),
+  /** Why an installed agent can't be used: sign in, fix the install, or not supported yet. */
+  problem: z.enum(["signed-out", "unavailable", "unsupported"]).optional(),
 });
 export type ProviderDetectionStatus = z.infer<typeof providerDetectionStatusSchema>;
 

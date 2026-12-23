@@ -15,6 +15,7 @@ import { Input } from "@zerocanvas/ui/components/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@zerocanvas/ui/components/popover";
 import { BrainIcon, CheckIcon, ChevronDownIcon, StarIcon, ZapIcon } from "lucide-react";
 import { useMemo, useState } from "react";
+import { agentStatusHint, agentStatusLabel } from "./agent-status.ts";
 import {
   capabilitiesForSelection,
   contextWindowOptionsFor,
@@ -40,23 +41,13 @@ export type ComposerModelPickerProps = {
   disabled?: boolean;
 };
 
-function statusBadge(status: ProviderDetectionStatus): { label: string; className: string } {
-  if (status.installed && status.authenticated) {
-    return {
-      label: "Ready",
-      className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-    };
+function statusBadgeClass(status: ProviderDetectionStatus): string {
+  if (!status.installed || status.problem === "unsupported" || status.provider === "cursor") {
+    return "bg-muted text-muted-foreground";
   }
-  if (status.installed) {
-    return {
-      label: "Sign in",
-      className: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-    };
-  }
-  return {
-    label: "Not installed",
-    className: "bg-muted text-muted-foreground",
-  };
+  return status.authenticated
+    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+    : "bg-amber-500/15 text-amber-700 dark:text-amber-300";
 }
 
 export function ComposerModelPicker({
@@ -187,7 +178,7 @@ export function ComposerModelPicker({
 
           {grouped.map(({ status, providerName, models }) => {
             if (models.length === 0) return null;
-            const badge = statusBadge(status);
+            const hint = agentStatusHint(status);
             return (
               <fieldset
                 key={status.provider}
@@ -197,11 +188,14 @@ export function ComposerModelPicker({
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <span className="text-[11px] font-semibold text-foreground">{providerName}</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadgeClass(status)}`}
                   >
-                    {badge.label}
+                    {agentStatusLabel(status)}
                   </span>
                 </div>
+                {hint ? (
+                  <p className="px-2 pb-1 text-[11px] text-muted-foreground">{hint}</p>
+                ) : null}
                 {models.map((entry) => {
                   const key = modelKey(status.provider, entry.slug);
                   const selected =

@@ -2,6 +2,7 @@
  * `ProviderAdapter` contract for local agent CLIs (P11-4, `DESKTOP_AGENTS.md §3.2`).
  */
 import type {
+  AgentApprovalDecision,
   AgentModelSelection,
   AgentProvider,
   McpInjectionTransport,
@@ -79,8 +80,7 @@ export type SteerTurnInput = {
 export type ApprovalResponseInput = {
   sessionId: string;
   requestId: string;
-  decision: "approve" | "deny";
-  answer?: string;
+  decision: AgentApprovalDecision;
 };
 
 export type ProviderEventListener = (event: ProviderRuntimeEvent) => void | Promise<void>;

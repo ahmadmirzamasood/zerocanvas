@@ -26,11 +26,23 @@ export const PROVIDER_DISPLAY_NAMES: Readonly<Record<AgentProvider, string>> = {
   cursor: "Cursor",
   devin: "Devin",
   antigravity: "Antigravity",
-  grok: "Grok",
+  grok: "Grok Build",
   droid: "Droid",
   opencode: "OpenCode",
   pi: "Pi",
   omp: "Oh My Pi",
+};
+
+/** What the user runs in a terminal to sign in. The last three open the agent, which then asks. */
+export const PROVIDER_SIGN_IN_COMMANDS: Readonly<Partial<Record<AgentProvider, string>>> = {
+  claudeAgent: "claude auth login",
+  codex: "codex login",
+  cursor: "cursor-agent login",
+  grok: "grok login",
+  opencode: "opencode auth login",
+  devin: "devin",
+  antigravity: "agy",
+  droid: "droid",
 };
 
 export const CODEX_REASONING_EFFORT_OPTIONS = ["low", "medium", "high", "xhigh"] as const;
@@ -331,6 +343,18 @@ const baseCapabilities = (overrides: Partial<ModelCapabilities> = {}): ModelCapa
   ...overrides,
 });
 
+/** Stands for "whatever the agent itself is set to use"; never sent to the agent as a model id. */
+export function acpDefaultModelSlug(provider: AgentProvider): string {
+  return `${provider}-default`;
+}
+
+/** Real model and effort lists come from the installed agent, so none are guessed here. */
+const acpDefaultModel = (provider: AgentProvider): ModelCatalogEntry => ({
+  slug: acpDefaultModelSlug(provider),
+  label: "Default",
+  capabilities: baseCapabilities({ reasoningEffortLevels: [] }),
+});
+
 /** Static fallback catalog; desktop runtime discovery merges live CLI models on top. */
 export const DEFAULT_MODEL_CATALOG: Readonly<Record<AgentProvider, readonly ModelCatalogEntry[]>> =
   {
@@ -381,26 +405,12 @@ export const DEFAULT_MODEL_CATALOG: Readonly<Record<AgentProvider, readonly Mode
         }),
       },
     ],
-    cursor: [{ slug: "cursor-auto", label: "Auto", capabilities: baseCapabilities() }],
-    devin: [{ slug: "devin-default", label: "Devin", capabilities: baseCapabilities() }],
-    antigravity: [
-      { slug: "gemini-4-neon", label: "Gemini 4 Neon", capabilities: baseCapabilities() },
-    ],
-    grok: [
-      {
-        slug: "grok-4.6",
-        label: "Grok 4.6",
-        capabilities: baseCapabilities(),
-      },
-    ],
-    droid: [{ slug: "droid-default", label: "Droid", capabilities: baseCapabilities() }],
-    opencode: [
-      {
-        slug: "opencode-default",
-        label: "OpenCode",
-        capabilities: baseCapabilities({ reasoningEffortLevels: [] }),
-      },
-    ],
+    cursor: [acpDefaultModel("cursor")],
+    devin: [acpDefaultModel("devin")],
+    antigravity: [acpDefaultModel("antigravity")],
+    grok: [acpDefaultModel("grok")],
+    droid: [acpDefaultModel("droid")],
+    opencode: [acpDefaultModel("opencode")],
     pi: [
       {
         slug: "pi-default",

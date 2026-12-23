@@ -30,6 +30,7 @@ export {
 } from "./agent/usage-limit-ui.tsx";
 export { DesignEditor, type DesignEditorProps } from "./editor.tsx";
 export type {
+  AgentApproval,
   AssetHost,
   AssetUsage,
   CodeAccess,

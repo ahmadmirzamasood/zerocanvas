@@ -1,660 +1,471 @@
 /**
- * Shared Agent Client Protocol (ACP) session runtime for ACP-compatible local CLIs
- * (`cursor`, `devin`, `antigravity`, `grok`, `droid`, `opencode`)
- * (P11-8, `docs/engineering/DESKTOP_AGENTS.md §3.3`).
- *
- * Handles subprocess spawning, NDJSON JSON-RPC 2.0 framing, bounded request/startup timeouts,
- * turn streaming, cancellation, approval responses, and owned process-tree cleanup.
+ * One conversation with an ACP agent (`cursor`, `devin`, `antigravity`, `grok`, `droid`, `opencode`):
+ * session setup, turns, approvals and cancellation, translated into `ProviderRuntimeEvent`s
+ * (P11-8, P11-12, `docs/engineering/DESKTOP_AGENTS.md §3.3`).
  */
-import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type {
-  AcpProvider,
-  AgentModelSelection,
-  ProviderRuntimeEvent,
-  TurnTokenUsage,
+import {
+  type AgentApprovalDecision,
+  type AgentModelSelection,
+  acpDefaultModelSlug,
+  PROVIDER_DISPLAY_NAMES,
+  PROVIDER_SIGN_IN_COMMANDS,
+  type ProviderRuntimeEvent,
 } from "@zerocanvas/protocol";
-import { buildSpawnTarget } from "./probe.ts";
-import { terminateProcessTree } from "./process-tree.ts";
+import { buildZeroCanvasMcpInjection, projectInstructions } from "../mcp/injection.ts";
+import {
+  type AcpConfigOptions,
+  type AcpSelectOption,
+  parseConfigOptions,
+} from "./acp-config-options.ts";
+import {
+  ACP_AUTH_REQUIRED,
+  AcpConnection,
+  type AcpLaunch,
+  AcpRpcError,
+  asRecord,
+  asRecords,
+  asText,
+  initializeAcpAgent,
+  type JsonObject,
+} from "./acp-connection.ts";
+import { resolveBinary } from "./probe.ts";
 import type { ExternalMcpServerDescriptor, McpServerInjection } from "./types.ts";
 
-const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
+const DEFAULT_STARTUP_TIMEOUT_MS = 20_000;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+const DEFAULT_CANCEL_GRACE_MS = 10_000;
 
-export type AcpMcpServerEntry =
-  | {
-      name: string;
-      type: "http";
-      url: string;
-      headers?: Record<string, string>;
-    }
-  | {
-      name: string;
-      type: "stdio";
-      command: string;
-      args: string[];
-      cwd?: string;
-      env?: Record<string, string>;
-    };
-
-export type AcpRuntimeStartOptions = {
-  provider: AcpProvider;
+export type AcpRuntimeOptions = AcpLaunch & {
   sessionId: string;
-  binaryPath: string;
-  args: readonly string[];
-  cwd: string;
-  env?: NodeJS.ProcessEnv;
-  selection: AgentModelSelection;
   mcpInjection?: McpServerInjection;
   extraMcpServers?: readonly ExternalMcpServerDescriptor[];
   startupTimeoutMs?: number;
   rpcTimeoutMs?: number;
+  cancelGraceMs?: number;
   onEvent: (event: ProviderRuntimeEvent) => void;
 };
 
-type PendingRpc = {
-  resolve: (value: unknown) => void;
-  reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
+type NameValue = { name: string; value: string };
 
-type ActiveAcpTurn = {
-  turnId: string;
-  interrupted: boolean;
-  terminalEmitted: boolean;
-  outputParts: string[];
-};
+type AcpMcpServer =
+  | { type: "http"; name: string; url: string; headers: NameValue[] }
+  | { name: string; command: string; args: string[]; env: NameValue[] };
 
+const toList = (values: Readonly<Record<string, string>> = {}): NameValue[] =>
+  Object.entries(values).map(([name, value]) => ({ name, value }));
+
+/** ACP requires every agent to support stdio servers, but HTTP ones only if it says so. */
 export function buildAcpMcpServers(
-  mcpInjection?: McpServerInjection,
-  extraMcpServers?: readonly ExternalMcpServerDescriptor[],
-): AcpMcpServerEntry[] {
-  const servers: AcpMcpServerEntry[] = [];
-  if (mcpInjection) {
-    if (mcpInjection.transport === "http") {
-      servers.push({
-        name: mcpInjection.name,
-        type: "http",
-        url: mcpInjection.url,
-        headers: { Authorization: `Bearer ${mcpInjection.bearerToken}` },
-      });
-    } else {
-      servers.push({
-        name: mcpInjection.name,
-        type: "stdio",
-        command: mcpInjection.command,
-        args: [...mcpInjection.args],
-        env: { ...mcpInjection.env },
-      });
-    }
+  httpSupported: boolean,
+  injection?: McpServerInjection,
+  extraMcpServers: readonly ExternalMcpServerDescriptor[] = [],
+): AcpMcpServer[] {
+  const servers: AcpMcpServer[] = [];
+  if (injection) {
+    const server =
+      injection.transport === "http" && !httpSupported
+        ? buildZeroCanvasMcpInjection({
+            transport: "stdio",
+            projectId: injection.projectId,
+            targetUrl: injection.url,
+            bearerToken: injection.bearerToken,
+          })
+        : injection;
+    servers.push(
+      server.transport === "http"
+        ? {
+            type: "http",
+            name: server.name,
+            url: server.url,
+            headers: toList({ Authorization: `Bearer ${server.bearerToken}` }),
+          }
+        : {
+            name: server.name,
+            command: server.command,
+            args: [...server.args],
+            env: toList(server.env),
+          },
+    );
   }
-  if (extraMcpServers) {
-    for (const extra of extraMcpServers) {
-      if (extra.transport === "http") {
-        servers.push({
-          name: extra.name,
-          type: "http",
-          url: extra.url,
-          ...(extra.headers ? { headers: { ...extra.headers } } : {}),
-        });
-      } else {
-        servers.push({
-          name: extra.name,
-          type: "stdio",
-          command: extra.command,
-          args: [...extra.args],
-          ...(extra.cwd ? { cwd: extra.cwd } : {}),
-          ...(extra.env ? { env: { ...extra.env } } : {}),
-        });
-      }
+  for (const extra of extraMcpServers) {
+    if (extra.transport === "stdio") {
+      const resolved = resolveBinary([extra.command]);
+      servers.push({
+        name: extra.name,
+        command: resolved.ok ? resolved.path : extra.command,
+        args: [...extra.args],
+        env: toList(extra.env),
+      });
+    } else if (httpSupported) {
+      servers.push({
+        type: "http",
+        name: extra.name,
+        url: extra.url,
+        headers: toList(extra.headers),
+      });
     }
   }
   return servers;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+function requestedEffort(selection: AgentModelSelection): string | undefined {
+  switch (selection.provider) {
+    case "opencode":
+      return selection.options?.variant;
+    case "cursor":
+    case "devin":
+    case "antigravity":
+    case "grok":
+    case "droid":
+      return selection.options?.reasoningEffort;
+    default:
+      return undefined;
+  }
 }
 
-function extractUsage(raw: unknown): TurnTokenUsage | undefined {
-  const obj = asRecord(raw);
-  if (!obj) return undefined;
-  const inputTokens =
-    typeof obj.inputTokens === "number"
-      ? obj.inputTokens
-      : typeof obj.input_tokens === "number"
-        ? obj.input_tokens
-        : undefined;
-  const outputTokens =
-    typeof obj.outputTokens === "number"
-      ? obj.outputTokens
-      : typeof obj.output_tokens === "number"
-        ? obj.output_tokens
-        : undefined;
-  if (inputTokens === undefined || outputTokens === undefined) return undefined;
-  const usage: TurnTokenUsage = {
-    inputTokens: Math.max(0, Math.round(inputTokens)),
-    outputTokens: Math.max(0, Math.round(outputTokens)),
-  };
-  if (typeof obj.cacheReadTokens === "number") {
-    usage.cacheReadTokens = Math.max(0, Math.round(obj.cacheReadTokens));
-  }
-  if (typeof obj.cacheWriteTokens === "number") {
-    usage.cacheWriteTokens = Math.max(0, Math.round(obj.cacheWriteTokens));
-  }
-  const rawCost =
-    typeof obj.estimatedCostUsd === "number"
-      ? obj.estimatedCostUsd
-      : typeof obj.costUsd === "number"
-        ? obj.costUsd
-        : undefined;
-  if (rawCost !== undefined && rawCost >= 0) {
-    usage.estimatedCostUsd = rawCost;
-  }
-  return usage;
-}
+type PendingApproval = { rpcId: string | number; options: JsonObject[] };
 
-function parseIsoDate(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
-}
+type ActiveTurn = {
+  turnId: string;
+  interrupted: boolean;
+  output: string;
+  /** Set when text belongs to a new message, which starts on its own line. */
+  startsNewMessage: boolean;
+  messageId?: string;
+  /** Tool calls are named once and then referred to by id. */
+  tools: Map<string, { name: string; status?: "started" | "completed" | "failed" }>;
+  cancelTimer?: ReturnType<typeof setTimeout>;
+};
+
+type TurnEnd =
+  | { type: "turn.completed"; outputText: string }
+  | { type: "turn.interrupted" }
+  | { type: "turn.failed"; code: string; message: string; resetAt?: string };
 
 export class AcpSessionRuntime {
-  readonly sessionId: string;
-  readonly provider: AcpProvider;
-  private readonly options: AcpRuntimeStartOptions;
+  private readonly options: AcpRuntimeOptions;
   private readonly rpcTimeoutMs: number;
-  private child: ChildProcess | null = null;
-  private remoteSessionId: string | null = null;
-  private nextRpcId = 1;
-  private readonly pending = new Map<number, PendingRpc>();
-  private readonly pendingApprovals = new Map<string, string | number>();
-  private activeTurn: ActiveAcpTurn | null = null;
-  private stdoutBuffer = "";
-  private stopped = false;
+  private connection: AcpConnection | null = null;
+  private remoteSessionId = "";
+  private config: AcpConfigOptions = {};
+  /** The agent's own settings when the session opened, which "Default" goes back to. */
+  private defaults: AcpConfigOptions = {};
+  private pendingInstructions: string | null = null;
+  private readonly approvals = new Map<string, PendingApproval>();
+  private turn: ActiveTurn | null = null;
 
-  constructor(options: AcpRuntimeStartOptions) {
+  constructor(options: AcpRuntimeOptions) {
     this.options = options;
-    this.sessionId = options.sessionId;
-    this.provider = options.provider;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
   }
 
-  get pid(): number | undefined {
-    return this.child?.pid;
+  get isRunning(): boolean {
+    return this.connection !== null && !this.connection.isClosed;
   }
 
-  get currentTurnId(): string | undefined {
-    return this.activeTurn?.turnId;
-  }
-
-  get isStopped(): boolean {
-    return this.stopped;
-  }
-
-  async start(): Promise<{ remoteSessionId: string }> {
-    const env = this.options.env ?? process.env;
-    const target = buildSpawnTarget(
-      this.options.binaryPath,
-      this.options.args,
-      process.platform,
-      env,
-    );
-    const child = spawn(target.command, target.args, {
-      cwd: this.options.cwd,
-      env,
-      shell: false,
-      windowsHide: true,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
+  async start(): Promise<void> {
+    const { options } = this;
+    const timeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+    const connection = new AcpConnection(options, {
+      onRequest: (id, method, params) => this.handleRequest(id, method, params),
+      onNotification: (method, params) => {
+        if (method === "session/update") this.handleUpdate(asRecord(params?.update));
+      },
+      onExit: (reason) =>
+        this.endTurn({ type: "turn.failed", code: "ACP_PROCESS_EXITED", message: reason }),
     });
-    this.child = child;
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      this.stdoutBuffer += chunk.toString("utf8");
-      let nl = this.stdoutBuffer.indexOf("\n");
-      while (nl !== -1) {
-        const line = this.stdoutBuffer.slice(0, nl).trim();
-        this.stdoutBuffer = this.stdoutBuffer.slice(nl + 1);
-        if (line.length > 0) {
-          this.handleLine(line);
-        }
-        nl = this.stdoutBuffer.indexOf("\n");
-      }
-    });
-
-    child.once("error", (err) => {
-      this.failAllPending(new Error(`ACP process error: ${err.message}`));
-      this.handleUnexpectedExit(`ACP process error: ${err.message}`);
-    });
-
-    child.once("exit", (code, signal) => {
-      const reason = `ACP process exited (code=${code ?? "null"}, signal=${signal ?? "null"}).`;
-      this.failAllPending(new Error(reason));
-      this.handleUnexpectedExit(reason);
-    });
-
-    const startupTimeoutMs = this.options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+    this.connection = connection;
     try {
-      await this.sendRequest(
-        "initialize",
+      const agent = await initializeAcpAgent(connection, options, timeoutMs);
+      const instructions = options.mcpInjection
+        ? projectInstructions(options.mcpInjection.projectId)
+        : null;
+      const session = await connection.request(
+        "session/new",
         {
-          protocolVersion: 1,
-          clientInfo: { name: "zerocanvas-desktop", version: "1.0.0" },
+          cwd: options.cwd,
+          mcpServers: buildAcpMcpServers(
+            agent.httpMcp,
+            options.mcpInjection,
+            options.extraMcpServers,
+          ),
+          ...(instructions && agent.systemPrompt
+            ? {
+                systemPrompt: { mode: "append", content: [{ type: "text", text: instructions }] },
+              }
+            : {}),
         },
-        startupTimeoutMs,
+        timeoutMs,
       );
-
-      const mcpServers = buildAcpMcpServers(
-        this.options.mcpInjection,
-        this.options.extraMcpServers,
-      );
-      const sessionRes = asRecord(
-        await this.sendRequest(
-          "session/new",
-          {
-            cwd: this.options.cwd,
-            model: this.options.selection.model,
-            options: this.options.selection.options ?? {},
-            mcpServers,
-          },
-          startupTimeoutMs,
-        ),
-      );
-
-      const remoteId =
-        typeof sessionRes?.sessionId === "string" && sessionRes.sessionId.length > 0
-          ? sessionRes.sessionId
-          : this.sessionId;
-      this.remoteSessionId = remoteId;
-      return { remoteSessionId: remoteId };
+      const remoteSessionId = asText(asRecord(session)?.sessionId);
+      if (!remoteSessionId) throw new Error("The agent did not open a session.");
+      this.remoteSessionId = remoteSessionId;
+      this.pendingInstructions = agent.systemPrompt ? null : instructions;
+      this.config = parseConfigOptions(session);
+      this.defaults = this.config;
     } catch (err) {
       await this.stop();
+      throw new Error(this.describeError(err).message);
+    }
+  }
+
+  async sendTurn(prompt: string, selection: AgentModelSelection): Promise<{ turnId: string }> {
+    const { connection } = this;
+    if (!connection || connection.isClosed) throw new Error("The agent is not running.");
+    if (this.turn) throw new Error("The agent is still working on the previous message.");
+
+    const turn: ActiveTurn = {
+      turnId: randomUUID(),
+      interrupted: false,
+      output: "",
+      startsNewMessage: false,
+      tools: new Map(),
+    };
+    this.turn = turn;
+    try {
+      await this.applySelection(connection, selection);
+    } catch (err) {
+      this.turn = null;
       throw err;
     }
-  }
-
-  async sendTurn(prompt: string, selection?: AgentModelSelection): Promise<{ turnId: string }> {
-    if (this.stopped || !this.child || !this.remoteSessionId) {
-      throw new Error(`ACP session "${this.sessionId}" is not running.`);
-    }
-    if (this.activeTurn) {
-      throw new Error(`ACP session "${this.sessionId}" already has an active turn.`);
-    }
-
-    const activeModel = selection?.model ?? this.options.selection.model;
-    const providerOptions = selection?.options ?? this.options.selection.options ?? {};
-
-    const turnId = randomUUID();
-    const turn: ActiveAcpTurn = {
-      turnId,
-      interrupted: false,
-      terminalEmitted: false,
-      outputParts: [],
-    };
-    this.activeTurn = turn;
-
-    this.options.onEvent({
+    this.emit({
       type: "turn.started",
-      sessionId: this.sessionId,
-      turnId,
-      provider: this.provider,
-      model: activeModel,
-      timestamp: new Date().toISOString(),
+      turnId: turn.turnId,
+      provider: this.options.provider,
+      model: selection.model,
     });
 
-    void this.sendRequest("session/prompt", {
-      sessionId: this.remoteSessionId,
-      turnId,
-      model: activeModel,
-      options: providerOptions,
-      prompt: [{ type: "text", text: prompt }],
-    })
-      .then((result) => {
-        if (turn.terminalEmitted) return;
-        turn.terminalEmitted = true;
-        if (this.activeTurn === turn) {
-          this.activeTurn = null;
-        }
-        const obj = asRecord(result);
-        if (turn.interrupted || obj?.stopReason === "cancelled") {
-          this.options.onEvent({
-            type: "turn.interrupted",
-            sessionId: this.sessionId,
-            turnId,
-            timestamp: new Date().toISOString(),
-          });
-          return;
-        }
-        const outputText =
-          typeof obj?.outputText === "string"
-            ? obj.outputText
-            : typeof obj?.text === "string"
-              ? obj.text
-              : turn.outputParts.join("");
-        const usage = extractUsage(obj?.usage);
-        this.options.onEvent({
-          type: "turn.completed",
-          sessionId: this.sessionId,
-          turnId,
-          outputText,
-          ...(usage ? { usage } : {}),
-          timestamp: new Date().toISOString(),
-        });
-      })
-      .catch((err: unknown) => {
-        if (turn.terminalEmitted) return;
-        turn.terminalEmitted = true;
-        if (this.activeTurn === turn) {
-          this.activeTurn = null;
-        }
-        if (turn.interrupted) {
-          this.options.onEvent({
-            type: "turn.interrupted",
-            sessionId: this.sessionId,
-            turnId,
-            timestamp: new Date().toISOString(),
-          });
-          return;
-        }
-        const rpcErr = err as Error & { code?: string; resetAt?: string };
-        this.options.onEvent({
-          type: "turn.failed",
-          sessionId: this.sessionId,
-          turnId,
-          code: rpcErr.code ?? "ACP_ERROR",
-          message: (rpcErr.message || "ACP prompt failed.").slice(0, 1000),
-          ...(rpcErr.resetAt ? { resetAt: rpcErr.resetAt } : {}),
-          timestamp: new Date().toISOString(),
-        });
-      });
-
-    return { turnId };
+    const text = this.pendingInstructions ? [this.pendingInstructions, prompt] : [prompt];
+    this.pendingInstructions = null;
+    // No timeout: this request stays open until the agent has finished the whole turn.
+    connection
+      .request(
+        "session/prompt",
+        {
+          sessionId: this.remoteSessionId,
+          prompt: text.map((part) => ({ type: "text", text: part })),
+        },
+        null,
+      )
+      .then(
+        (result) => {
+          if (this.turn !== turn) return;
+          const stopReason = asRecord(result)?.stopReason;
+          if (stopReason === "cancelled") this.endTurn({ type: "turn.interrupted" });
+          else if (stopReason === "refusal") {
+            this.endTurn({
+              type: "turn.failed",
+              code: "REFUSED",
+              message: "The agent declined this request. Try rephrasing it.",
+            });
+          } else this.endTurn({ type: "turn.completed", outputText: turn.output });
+        },
+        (err: unknown) => {
+          if (this.turn === turn) this.endTurn({ type: "turn.failed", ...this.describeError(err) });
+        },
+      );
+    return { turnId: turn.turnId };
   }
 
-  async interruptTurn(turnId?: string): Promise<void> {
-    const turn = this.activeTurn;
-    if (!turn) return;
-    if (turnId && turn.turnId !== turnId) return;
+  interruptTurn(turnId?: string): void {
+    const { turn, connection } = this;
+    if (!turn || turn.interrupted || (turnId && turn.turnId !== turnId)) return;
     turn.interrupted = true;
-    if (this.remoteSessionId) {
-      this.sendNotification("session/cancel", {
-        sessionId: this.remoteSessionId,
-        turnId: turn.turnId,
-      });
-    }
+    connection?.notify("session/cancel", { sessionId: this.remoteSessionId });
+    this.cancelApprovals();
+    turn.cancelTimer = setTimeout(() => {
+      // The agent ignored the cancellation; closing it is the only way left to stop its work.
+      if (this.turn === turn) void this.stop();
+    }, this.options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS);
+    turn.cancelTimer.unref();
   }
 
-  async respondToApproval(
-    requestId: string,
-    decision: "approve" | "deny",
-    answer?: string,
-  ): Promise<void> {
-    const rpcId = this.pendingApprovals.get(requestId);
-    if (rpcId === undefined) return;
-    this.pendingApprovals.delete(requestId);
-    this.writeJson({
-      jsonrpc: "2.0",
-      id: rpcId,
-      result: {
-        outcome: decision === "approve" ? "approved" : "denied",
-        ...(answer !== undefined ? { answer } : {}),
-      },
+  respondToApproval(requestId: string, decision: AgentApprovalDecision): void {
+    const approval = this.approvals.get(requestId);
+    if (!approval) return;
+    this.approvals.delete(requestId);
+    const kinds = {
+      approve: ["allow_once"],
+      "approve-always": ["allow_always", "allow_once"],
+      deny: ["reject_once", "reject_always"],
+    }[decision];
+    const optionId = kinds
+      .map((kind) => approval.options.find((option) => option.kind === kind)?.optionId)
+      .find((id) => typeof id === "string");
+    this.connection?.respond(approval.rpcId, {
+      outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" },
     });
   }
 
   async stop(): Promise<void> {
-    if (this.stopped) return;
-    this.stopped = true;
-    const child = this.child;
-    this.child = null;
-    this.remoteSessionId = null;
-    this.pendingApprovals.clear();
-    this.failAllPending(new Error("ACP session stopped."));
+    const { connection } = this;
+    if (!connection) return;
+    this.connection = null;
+    this.approvals.clear();
+    this.endTurn({ type: "turn.interrupted" });
+    await connection.close();
+  }
 
-    if (this.activeTurn && !this.activeTurn.terminalEmitted) {
-      const turn = this.activeTurn;
-      turn.interrupted = true;
-      turn.terminalEmitted = true;
-      this.activeTurn = null;
-      this.options.onEvent({
-        type: "turn.interrupted",
-        sessionId: this.sessionId,
-        turnId: turn.turnId,
-        timestamp: new Date().toISOString(),
-      });
+  /** Changes only what differs, and only to values the agent listed. */
+  private async applySelection(
+    connection: AcpConnection,
+    selection: AgentModelSelection,
+  ): Promise<void> {
+    const set = async (option: AcpSelectOption | undefined, value: string | undefined) => {
+      if (!option || !value || option.current === value) return;
+      const result = await connection.request(
+        "session/set_config_option",
+        { sessionId: this.remoteSessionId, configId: option.id, value },
+        this.rpcTimeoutMs,
+      );
+      this.config = parseConfigOptions(result);
+    };
+
+    const { provider } = this.options;
+    const isDefault = selection.model === acpDefaultModelSlug(provider);
+    const model = isDefault ? this.defaults.model?.current : selection.model;
+    if (!isDefault && !this.config.model?.values.some((v) => v.value === model)) {
+      throw new Error(
+        `${PROVIDER_DISPLAY_NAMES[provider]} no longer offers the model "${selection.model}". Refresh the agents and pick another one.`,
+      );
     }
-
-    if (child) {
-      const terminated = terminateProcessTree(child);
-      child.stdin?.end();
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      await terminated;
+    await set(this.config.model, model);
+    const effort = requestedEffort(selection);
+    if (this.config.effort?.values.some((v) => v.value === effort)) {
+      await set(this.config.effort, effort);
     }
   }
 
-  private handleLine(line: string): void {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      return;
-    }
-    const msg = asRecord(parsed);
-    if (!msg) return;
-
-    // Response to one of our outgoing JSON-RPC requests.
-    if (typeof msg.id === "number" && !("method" in msg)) {
-      const pending = this.pending.get(msg.id);
-      if (!pending) return;
-      this.pending.delete(msg.id);
-      clearTimeout(pending.timer);
-      if (msg.error !== undefined) {
-        const errObj = asRecord(msg.error);
-        const dataObj = asRecord(errObj?.data);
-        const error = new Error(
-          typeof errObj?.message === "string" ? errObj.message : "ACP RPC error.",
-        ) as Error & { code?: string; resetAt?: string };
-        error.code =
-          typeof dataObj?.code === "string"
-            ? dataObj.code
-            : typeof errObj?.code === "number"
-              ? `ACP_${errObj.code}`
-              : "ACP_ERROR";
-        const resetAt = parseIsoDate(dataObj?.resetAt ?? errObj?.resetAt);
-        if (resetAt) error.resetAt = resetAt;
-        pending.reject(error);
-      } else {
-        pending.resolve(msg.result);
-      }
-      return;
-    }
-
-    // Incoming JSON-RPC request from the ACP agent (e.g., permission/approval request).
-    if (
-      typeof msg.method === "string" &&
-      (typeof msg.id === "number" || typeof msg.id === "string")
-    ) {
-      this.handleAgentRequest(msg.id, msg.method, asRecord(msg.params));
-      return;
-    }
-
-    // Incoming JSON-RPC notification (e.g., `session/update`).
-    if (typeof msg.method === "string") {
-      this.handleNotification(msg.method, asRecord(msg.params));
-    }
-  }
-
-  private handleAgentRequest(
+  private handleRequest(
     rpcId: string | number,
     method: string,
-    params: Record<string, unknown> | null,
-  ): void {
-    if (method === "session/request_permission" && this.activeTurn) {
-      const requestId = randomUUID();
-      this.pendingApprovals.set(requestId, rpcId);
-      const kindRaw = params?.kind;
-      const kind =
-        kindRaw === "command" || kindRaw === "question" || kindRaw === "tool" ? kindRaw : "tool";
-      const title =
-        typeof params?.title === "string" && params.title.trim().length > 0
-          ? params.title.trim().slice(0, 240)
-          : "Permission requested";
-      const detail =
-        typeof params?.detail === "string" && params.detail.trim().length > 0
-          ? params.detail.trim().slice(0, 2000)
-          : undefined;
-      this.options.onEvent({
-        type: "turn.approval_requested",
-        sessionId: this.sessionId,
-        turnId: this.activeTurn.turnId,
-        requestId,
-        kind,
-        title,
-        ...(detail ? { detail } : {}),
-        timestamp: new Date().toISOString(),
-      });
-      return;
+    params: JsonObject | null,
+  ): boolean {
+    if (method !== "session/request_permission") return false;
+    const { turn } = this;
+    if (!turn || turn.interrupted) {
+      this.connection?.respond(rpcId, { outcome: { outcome: "cancelled" } });
+      return true;
     }
-
-    this.writeJson({
-      jsonrpc: "2.0",
-      id: rpcId,
-      error: { code: -32601, message: `Unsupported ACP client method: ${method}` },
+    const call = asRecord(params?.toolCall);
+    const options = asRecords(params?.options);
+    const input = asRecord(call?.rawInput);
+    const command = asText(input?.command);
+    const detail = command ?? (input ? JSON.stringify(input, null, 2) : undefined);
+    const title =
+      asText(call?.title) ?? turn.tools.get(String(call?.toolCallId))?.name ?? "Use a tool";
+    const requestId = randomUUID();
+    this.approvals.set(requestId, { rpcId, options });
+    this.emit({
+      type: "turn.approval_requested",
+      turnId: turn.turnId,
+      requestId,
+      kind: call?.kind === "execute" ? "command" : "tool",
+      title: title.slice(0, 240),
+      // Say so when text is cut: the user is deciding on it.
+      ...(detail
+        ? { detail: detail.length > 2000 ? `${detail.slice(0, 1980)}… (shortened)` : detail }
+        : {}),
+      canAlwaysAllow: options.some((option) => option.kind === "allow_always"),
     });
+    return true;
   }
 
-  private handleNotification(method: string, params: Record<string, unknown> | null): void {
-    if (method !== "session/update" || !params || !this.activeTurn) return;
-    const turn = this.activeTurn;
-    const update = asRecord(params.update) ?? params;
-    const updateType =
-      typeof update.sessionUpdate === "string" ? update.sessionUpdate : update.type;
-    const now = new Date().toISOString();
+  private handleUpdate(update: JsonObject | null): void {
+    if (Array.isArray(update?.configOptions)) this.config = parseConfigOptions(update);
+    const { turn } = this;
+    if (!turn || !update) return;
 
-    if (updateType === "agent_message_chunk" || updateType === "assistant_delta") {
-      const content = asRecord(update.content);
-      const text =
-        typeof content?.text === "string"
-          ? content.text
-          : typeof update.text === "string"
-            ? update.text
-            : "";
-      if (text.length > 0) {
-        turn.outputParts.push(text);
-        this.options.onEvent({
-          type: "turn.delta",
-          sessionId: this.sessionId,
-          turnId: turn.turnId,
-          text,
-          channel: "assistant",
-          timestamp: now,
-        });
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk":
+      case "agent_thought_chunk": {
+        const raw = asRecord(update.content)?.text;
+        if (typeof raw !== "string" || raw.length === 0) return;
+        if (update.sessionUpdate === "agent_thought_chunk") {
+          this.emit({ type: "turn.delta", turnId: turn.turnId, text: raw, channel: "thinking" });
+          return;
+        }
+        const messageId = asText(update.messageId);
+        const isNew = messageId ? messageId !== turn.messageId : turn.startsNewMessage;
+        const text = isNew && turn.output.length > 0 ? `\n\n${raw}` : raw;
+        turn.messageId = messageId;
+        turn.startsNewMessage = false;
+        turn.output += text;
+        this.emit({ type: "turn.delta", turnId: turn.turnId, text, channel: "assistant" });
+        return;
       }
-      return;
-    }
-
-    if (updateType === "agent_thought_chunk" || updateType === "thinking_delta") {
-      const content = asRecord(update.content);
-      const text =
-        typeof content?.text === "string"
-          ? content.text
-          : typeof update.text === "string"
-            ? update.text
-            : "";
-      if (text.length > 0) {
-        this.options.onEvent({
-          type: "turn.delta",
-          sessionId: this.sessionId,
-          turnId: turn.turnId,
-          text,
-          channel: "thinking",
-          timestamp: now,
-        });
+      case "tool_call":
+      case "tool_call_update": {
+        turn.startsNewMessage = true;
+        const id = String(update.toolCallId);
+        const tool = turn.tools.get(id) ?? {
+          name: (asText(update.name) ?? asText(update.title) ?? "tool").slice(0, 128),
+        };
+        turn.tools.set(id, tool);
+        const status =
+          update.status === "completed" || update.status === "failed" ? update.status : "started";
+        const report = (next: "started" | "completed" | "failed") => {
+          tool.status = next;
+          this.emit({
+            type: "turn.tool",
+            turnId: turn.turnId,
+            toolName: tool.name,
+            status: next,
+          });
+        };
+        if (!tool.status) report("started");
+        if (status !== "started" && tool.status === "started") report(status);
       }
-      return;
-    }
-
-    if (updateType === "tool_call" || updateType === "tool_call_update") {
-      const toolName =
-        typeof update.title === "string" && update.title.trim().length > 0
-          ? update.title.trim().slice(0, 128)
-          : typeof update.toolName === "string" && update.toolName.trim().length > 0
-            ? update.toolName.trim().slice(0, 128)
-            : "tool";
-      const statusRaw = update.status;
-      const status = statusRaw === "completed" || statusRaw === "failed" ? statusRaw : "started";
-      const summary =
-        typeof update.summary === "string" && update.summary.trim().length > 0
-          ? update.summary.trim().slice(0, 500)
-          : undefined;
-      this.options.onEvent({
-        type: "turn.tool",
-        sessionId: this.sessionId,
-        turnId: turn.turnId,
-        toolName,
-        status,
-        ...(summary ? { summary } : {}),
-        timestamp: now,
-      });
     }
   }
 
-  private handleUnexpectedExit(reason: string): void {
-    if (this.stopped) return;
-    if (this.activeTurn && !this.activeTurn.terminalEmitted) {
-      const turn = this.activeTurn;
-      turn.terminalEmitted = true;
-      this.activeTurn = null;
-      this.options.onEvent({
-        type: turn.interrupted ? "turn.interrupted" : "turn.failed",
-        sessionId: this.sessionId,
-        turnId: turn.turnId,
-        ...(turn.interrupted ? {} : { code: "ACP_PROCESS_EXITED", message: reason.slice(0, 1000) }),
-        timestamp: new Date().toISOString(),
-      } as ProviderRuntimeEvent);
+  private describeError(err: unknown): { code: string; message: string; resetAt?: string } {
+    const message = err instanceof Error ? err.message : "The agent reported an error.";
+    if (!(err instanceof AcpRpcError)) return { code: "ACP_ERROR", message };
+    if (err.code === ACP_AUTH_REQUIRED) {
+      const { provider } = this.options;
+      return {
+        code: "AUTH_REQUIRED",
+        message: `${PROVIDER_DISPLAY_NAMES[provider]} is signed out. Run "${PROVIDER_SIGN_IN_COMMANDS[provider]}" in a terminal to sign in, then try again.`,
+      };
     }
+    const resetAt = Date.parse(asText(err.data?.resetAt) ?? "");
+    return {
+      code: asText(err.data?.code) ?? `ACP_${err.code}`,
+      message,
+      ...(Number.isFinite(resetAt) ? { resetAt: new Date(resetAt).toISOString() } : {}),
+    };
   }
 
-  private sendRequest(
-    method: string,
-    params: unknown,
-    timeoutMs = this.rpcTimeoutMs,
-  ): Promise<unknown> {
-    if (!this.child?.stdin || this.child.stdin.destroyed) {
-      return Promise.reject(new Error(`ACP process stdin is not writable for "${method}".`));
+  private cancelApprovals(): void {
+    for (const { rpcId } of this.approvals.values()) {
+      this.connection?.respond(rpcId, { outcome: { outcome: "cancelled" } });
     }
-    const id = this.nextRpcId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`ACP request "${method}" timed out after ${timeoutMs} ms.`));
-      }, timeoutMs);
-      timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
-      this.writeJson({ jsonrpc: "2.0", id, method, params });
-    });
+    this.approvals.clear();
   }
 
-  private sendNotification(method: string, params: unknown): void {
-    if (!this.child?.stdin || this.child.stdin.destroyed) return;
-    this.writeJson({ jsonrpc: "2.0", method, params });
+  /** Reports the end of the turn once; whatever arrives after Stop counts as stopped. */
+  private endTurn(end: TurnEnd): void {
+    const { turn } = this;
+    if (!turn) return;
+    this.cancelApprovals();
+    this.turn = null;
+    clearTimeout(turn.cancelTimer);
+    const { turnId } = turn;
+    if (turn.interrupted) this.emit({ type: "turn.interrupted", turnId });
+    else if (end.type === "turn.failed") {
+      this.emit({ ...end, turnId, message: end.message.slice(0, 1000) });
+    } else this.emit({ ...end, turnId });
   }
 
-  private writeJson(payload: Record<string, unknown>): void {
-    if (!this.child?.stdin || this.child.stdin.destroyed) return;
-    this.child.stdin.write(`${JSON.stringify(payload)}\n`, "utf8");
-  }
-
-  private failAllPending(err: Error): void {
-    for (const [id, pending] of this.pending.entries()) {
-      clearTimeout(pending.timer);
-      pending.reject(err);
-      this.pending.delete(id);
-    }
+  private emit(event: DistributiveOmit<ProviderRuntimeEvent, "sessionId" | "timestamp">): void {
+    this.options.onEvent({
+      ...event,
+      sessionId: this.options.sessionId,
+      timestamp: new Date().toISOString(),
+    } as ProviderRuntimeEvent);
   }
 }
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
