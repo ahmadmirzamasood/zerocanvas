@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { DesktopAgentHost } from "../host.ts";
 import { AgentsPanel } from "../panels.tsx";
+import { AgentProgress } from "./agent-progress.tsx";
 import { ComposerEffortBars } from "./composer-effort-bars.tsx";
 import { ComposerModelPicker } from "./composer-model-picker.tsx";
 import { UsageLimitCapsules, UsageLimitPauseDivider } from "./usage-limit-ui.tsx";
@@ -148,6 +149,33 @@ describe("AgentsPanel desktop bridge gating", () => {
     expect(html).toContain('data-testid="usage-limit-capsules"');
     expect(html).toContain('data-testid="usage-limit-pause-divider"');
     expect(html).not.toContain("Use your own agent");
+  });
+
+  it("shows each step and the elapsed time while the agent works", () => {
+    const html = renderToStaticMarkup(
+      <AgentProgress
+        provider="claudeAgent"
+        nowMs={43_000}
+        activity={{
+          startedAtMs: 1_000,
+          phase: "working",
+          steps: [
+            { id: 0, toolName: "get_design_context", status: "completed" },
+            { id: 1, toolName: "find_nodes", status: "completed" },
+            { id: 2, toolName: "get_node", status: "completed" },
+            { id: 3, toolName: "add_svg", status: "failed" },
+            { id: 4, toolName: "insert_nodes", status: "completed" },
+            { id: 5, toolName: "update_node", status: "running" },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("Claude is working");
+    expect(html).toContain("42s");
+    expect(html).toContain("1 earlier step");
+    expect(html).not.toContain("Read design context");
+    expect(html).toContain("Add svg (failed)");
+    expect(html).toContain("Update layer");
   });
 
   it("says how to get an agent ready when none is", () => {

@@ -9,6 +9,7 @@ import { Button } from "@zerocanvas/ui/components/button";
 import { Link2Icon, RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import type { DesktopAgentHost } from "../host.ts";
+import { AgentProgress } from "./agent-progress.tsx";
 import { ComposerEffortBars } from "./composer-effort-bars.tsx";
 import { ComposerModelPicker } from "./composer-model-picker.tsx";
 import { capabilitiesForSelection, getSelectionEffort, setSelectionEffort } from "./effort-step.ts";
@@ -122,6 +123,10 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
           <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
             {desktop.mcpError}
           </p>
+        ) : null}
+
+        {desktop.activity ? (
+          <AgentProgress activity={desktop.activity} provider={desktop.selection.provider} />
         ) : null}
 
         {desktop.outputText ? (

@@ -94,9 +94,15 @@ if (prompt.includes("SLEEP_FOREVER")) {
   const effort = effortIdx >= 0 ? args[effortIdx + 1] : "none";
   const resumeIdx = args.indexOf("--resume");
   const resumed = resumeIdx >= 0 ? " resumed=" + args[resumeIdx + 1] : "";
+  const start = (content_block) => emit({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block }, session_id: "claude-native-1", parent_tool_use_id: null });
+  start({ type: "thinking", thinking: "" });
+  start({ type: "text", text: "" });
+  text("Looking.");
+  start({ type: "tool_use", id: "toolu_1", name: "mcp__zerocanvas__insert_nodes", input: {} });
   emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "mcp__zerocanvas__insert_nodes", input: {} }] }, parent_tool_use_id: null });
   emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] }, parent_tool_use_id: null });
   const reply = "effort=" + effort + " prompt=" + prompt + resumed;
+  start({ type: "text", text: "" });
   text(reply);
   emit({ type: "result", subtype: "success", is_error: false, result: reply, session_id: "claude-native-1" });
 }
@@ -256,6 +262,17 @@ describe("ProviderRegistry & Claude Code / Codex adapters (fake CLI integration)
     expect(c1.type === "turn.completed" && c1.outputText).toBe(
       "effort=none prompt=ultrathink: Design hero",
     );
+    // Progress: thinking shows at once, a tool call shows when Claude starts writing it (once, not
+    // again with the full message), and separate messages don't run together.
+    const firstTurn = events.filter((ev) => "turnId" in ev && ev.turnId === t1.turnId);
+    expect(firstTurn.find((ev) => ev.type === "turn.delta")).toMatchObject({ channel: "thinking" });
+    expect(
+      firstTurn.flatMap((ev) => (ev.type === "turn.tool" ? [`${ev.toolName} ${ev.status}`] : [])),
+    ).toEqual(["insert_nodes started", "insert_nodes completed"]);
+    const streamed = firstTurn.flatMap((ev) =>
+      ev.type === "turn.delta" && ev.channel !== "thinking" ? [ev.text] : [],
+    );
+    expect(streamed.join("")).toMatch(/^Looking\.\n\neffort=/);
     expect(events.some((ev) => ev.type === "turn.tool" && ev.toolName === "insert_nodes")).toBe(
       true,
     );
