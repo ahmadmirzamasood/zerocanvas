@@ -1,0 +1,29 @@
+# Windows installer (P11-20). Build with `pnpm --filter @zerocanvas/desktop dist:win`.
+appId: app.zerocanvas.desktop
+productName: ZeroCanvas
+copyright: Copyright © 2026 ZeroCanvas
+# The install folder is named after the package; "@zerocanvas/desktop" would give a broken-looking one.
+extraMetadata:
+  name: ZeroCanvas
+directories:
+  output: release
+  buildResources: build
+# Everything is bundled into dist, so no node_modules ship.
+files:
+  - dist/**
+  - package.json
+  - "!node_modules"
+# Outside the archive: the runtime runs as a separate Node process, and agents start the MCP proxy.
+extraResources:
+  - from: ../desktop-server/dist
+    to: desktop-server
+npmRebuild: false
+electronLanguages: [en-US]
+win:
+  icon: build/icon.png
+  target: nsis
+nsis:
+  # Installs for the current user only, so it never asks for administrator rights.
+  oneClick: true
+  perMachine: false
+  artifactName: ZeroCanvas-Setup-${version}.${ext}

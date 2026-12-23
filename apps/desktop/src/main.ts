@@ -8,11 +8,14 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DESKTOP_IPC_BROWSER_SIGN_IN,
   DESKTOP_IPC_GET_RUNTIME_CONFIG,
   desktopHealthResponseSchema,
+  desktopSignInProviderSchema,
   redactLogs,
 } from "@zerocanvas/protocol";
-import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { signInWithBrowser } from "./browser-sign-in.ts";
 import {
   allowRuntimeInCsp,
   isSafeExternalUrl,
@@ -24,11 +27,20 @@ import { type DesktopRuntimeHandle, launchDesktopRuntime } from "./runtime-super
 redactLogs();
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
-const config = parseDesktopAppConfig(process.env, process.argv, currentDir);
+const config = parseDesktopAppConfig(
+  process.env,
+  process.argv,
+  currentDir,
+  app.isPackaged ? process.resourcesPath : undefined,
+);
+// Two copies would run two runtimes over the same saved project access.
+const firstInstance = config.smokeCheck || app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
 
 let runtime: DesktopRuntimeHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+let browserSignIn: AbortController | null = null;
 
 async function runSmokeCheck(handle: DesktopRuntimeHandle): Promise<void> {
   const { httpUrl, token, appOrigin } = handle.info;
@@ -114,6 +126,34 @@ function allowRuntimeConnections(handle: DesktopRuntimeHandle): void {
   });
 }
 
+/** Opens the app in the window; if it can't be reached, offers to try again instead of closing. */
+async function openApp(win: BrowserWindow): Promise<void> {
+  for (;;) {
+    try {
+      await win.loadURL(config.appUrl);
+      return;
+    } catch (error) {
+      if (win.isDestroyed()) return;
+      // A redirect (to the sign-in page, for example) aborts the first load but isn't a failure.
+      if (String(error).includes("ERR_ABORTED")) return;
+      console.error("ZeroCanvas Desktop couldn't load the app:", error);
+      const { response } = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: "ZeroCanvas",
+        message: "ZeroCanvas can't be reached",
+        detail: "Check your internet connection, then try again.",
+        buttons: ["Try again", "Quit"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 1) {
+        app.quit();
+        return;
+      }
+    }
+  }
+}
+
 async function shutdownRuntime(): Promise<void> {
   const active = runtime;
   runtime = null;
@@ -141,12 +181,21 @@ app.on("window-all-closed", () => {
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0 && runtime && !config.smokeCheck) {
     mainWindow = createMainWindow();
-    void mainWindow.loadURL(config.appUrl);
+    void openApp(mainWindow);
   }
 });
 
+function focusMainWindow(): void {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
+app.on("second-instance", focusMainWindow);
+
 // Electron fires `ready` after the main module finishes evaluating; never top-level-await it.
 void app.whenReady().then(async () => {
+  if (!firstInstance) return;
   try {
     runtime = await launchDesktopRuntime({
       serverEntryPath: config.serverEntryPath,
@@ -165,6 +214,23 @@ void app.whenReady().then(async () => {
       return runtime.info;
     });
 
+    ipcMain.handle(DESKTOP_IPC_BROWSER_SIGN_IN, async (event, rawProvider: unknown) => {
+      if (!isTrustedSenderOrigin(event.senderFrame?.url, config.appOrigin)) {
+        throw new Error("Untrusted origin cannot start a sign-in.");
+      }
+      const provider = desktopSignInProviderSchema.parse(rawProvider);
+      browserSignIn?.abort();
+      browserSignIn = new AbortController();
+      const result = await signInWithBrowser({
+        appOrigin: config.appOrigin,
+        provider,
+        openExternal: (url) => shell.openExternal(url),
+        signal: browserSignIn.signal,
+      });
+      focusMainWindow();
+      return result;
+    });
+
     if (config.smokeCheck) {
       await runSmokeCheck(runtime);
       process.stdout.write(`desktop-smoke-ok ${runtime.info.httpUrl}\n`);
@@ -172,10 +238,16 @@ void app.whenReady().then(async () => {
       app.exit(0);
     } else {
       mainWindow = createMainWindow();
-      await mainWindow.loadURL(config.appUrl);
+      await openApp(mainWindow);
     }
   } catch (error) {
     console.error("ZeroCanvas Desktop failed to start:", error);
+    if (!config.smokeCheck) {
+      dialog.showErrorBox(
+        "ZeroCanvas couldn't start",
+        "Close it and open it again. If that doesn't help, reinstall ZeroCanvas.",
+      );
+    }
     await shutdownRuntime();
     app.exit(1);
   }

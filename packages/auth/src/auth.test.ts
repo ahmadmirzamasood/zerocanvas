@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { authUsersRepo } from "@zerocanvas/db";
 import { createTestDb, type TestDb } from "@zerocanvas/db/testing";
 import type { EmailMessage } from "@zerocanvas/emails";
@@ -78,6 +79,54 @@ const lastLink = (to: string) => {
   const m = [...outbox].reverse().find((x) => x.to === to);
   return m?.text.match(/https?:\/\/\S+/)?.[0] ?? "";
 };
+
+describe("desktop app sign-in", () => {
+  const VERIFIER = "v".repeat(43);
+  const challenge = createHash("sha256").update(VERIFIER).digest("base64url");
+  const profile = { sub: "desk", email: "desk@example.com", name: "Desk", emailVerified: true };
+
+  async function browserCode() {
+    const browser = client();
+    await browser.oauth("google", profile);
+    const res = await browser.request("/desktop/authorize", { body: { challenge } });
+    expect(res.status).toBe(200);
+    return { browser, code: ((await res.json()) as { code: string }).code };
+  }
+
+  it("gives the app its own session, once per code", async () => {
+    const { browser, code } = await browserCode();
+    const app = client();
+    const ok = await app.request("/desktop/exchange", { body: { code, verifier: VERIFIER } });
+    expect(ok.status).toBe(200);
+    expect((await app.session())?.user.email).toBe(profile.email);
+
+    const again = client();
+    const reused = await again.request("/desktop/exchange", { body: { code, verifier: VERIFIER } });
+    expect(reused.status).toBe(400);
+    expect(await again.session()).toBeNull();
+
+    await browser.request("/sign-out", { body: {} });
+    expect(await browser.session()).toBeNull();
+    expect((await app.session())?.user.email).toBe(profile.email);
+  });
+
+  it("refuses a code without the app's verifier, and uses the code up", async () => {
+    const { code } = await browserCode();
+    const thief = client();
+    const body = { code, verifier: "w".repeat(43) };
+    expect((await thief.request("/desktop/exchange", { body })).status).toBe(400);
+    expect(await thief.session()).toBeNull();
+    const late = await client().request("/desktop/exchange", {
+      body: { code, verifier: VERIFIER },
+    });
+    expect(late.status).toBe(400);
+  });
+
+  it("gives codes only to signed-in browsers", async () => {
+    const res = await client().request("/desktop/authorize", { body: { challenge } });
+    expect(res.status).toBe(401);
+  });
+});
 
 describe("email and password", () => {
   it("requires verification before sign-in, then verifies through the emailed link", async () => {

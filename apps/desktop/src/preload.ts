@@ -7,15 +7,20 @@
  */
 import {
   DESKTOP_BRIDGE_VERSION,
+  DESKTOP_IPC_BROWSER_SIGN_IN,
   DESKTOP_IPC_GET_RUNTIME_CONFIG,
   type DesktopBridgeInfo,
+  type DesktopSignInProvider,
+  type DesktopSignInResult,
   desktopBridgeInfoSchema,
+  desktopSignInResultSchema,
 } from "@zerocanvas/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 
 export type ZeroCanvasDesktopBridge = {
   readonly version: typeof DESKTOP_BRIDGE_VERSION;
   getRuntimeConfig: () => Promise<DesktopBridgeInfo>;
+  signInWithBrowser: (provider: DesktopSignInProvider) => Promise<DesktopSignInResult>;
 };
 
 const bridge: ZeroCanvasDesktopBridge = Object.freeze({
@@ -23,6 +28,10 @@ const bridge: ZeroCanvasDesktopBridge = Object.freeze({
   getRuntimeConfig: async (): Promise<DesktopBridgeInfo> => {
     const raw: unknown = await ipcRenderer.invoke(DESKTOP_IPC_GET_RUNTIME_CONFIG);
     return desktopBridgeInfoSchema.parse(raw);
+  },
+  signInWithBrowser: async (provider) => {
+    const raw: unknown = await ipcRenderer.invoke(DESKTOP_IPC_BROWSER_SIGN_IN, provider);
+    return desktopSignInResultSchema.parse(raw);
   },
 });
 

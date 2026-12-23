@@ -56,6 +56,20 @@ When ZeroCanvas runs in a standard browser without the desktop bridge, the web e
 - **Local Runtime Daemon (`apps/desktop-server`)**: Node process owning provider subprocesses, CLI probes, SQLite/local state (sessions, thread transcripts, discovery cache, recovery state), live usage polling, and MCP transport bridging.
 - **ZeroCanvas Cloud (`apps/web`, `workers/mcp`, `workers/agent`, `workers/realtime`)**: Remains authoritative for projects, documents, assets, OAuth grants, plan limits, and weekly MCP metering (`METRICS.mcpCalls`).
 
+### Packaging (Windows)
+- `pnpm --filter @zerocanvas/desktop dist:win` writes `apps/desktop/release/ZeroCanvas-Setup-<version>.exe`. It installs for the current user, without administrator rights. The version comes from `apps/desktop/package.json`.
+- An installed app opens `INSTALLED_DESKTOP_APP_URL` (`apps/desktop/src/config.ts`), which is staging until production is live. `ZEROCANVAS_DESKTOP_APP_URL` overrides it.
+- The runtime is in `resources/desktop-server`, outside the app archive, and runs on Electron's Node. No separate Node install is needed.
+- The installer isn't signed, so Windows warns about an unknown publisher. There are no automatic updates yet.
+
+### Signing in
+Google and GitHub sign-in never runs inside the app window (RFC 8252):
+1. The app page calls `signInWithBrowser` on the preload bridge. The shell creates a verifier, a state and a `127.0.0.1` listener, then opens `/desktop-sign-in` in the browser with the verifier's SHA-256 challenge.
+2. The user signs in there and confirms the account. `POST /api/auth/desktop/authorize` returns a one-time code that lasts 2 minutes; only its hash is stored. The page passes it to the listener with the state.
+3. The app page sends the code and verifier to `POST /api/auth/desktop/exchange` and gets its own session. Signing out of the browser doesn't sign out the app.
+
+App versions without `signInWithBrowser` keep signing in inside the window.
+
 ---
 
 ## 3. Local Provider Detection & Adapter Registry
