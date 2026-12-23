@@ -8,6 +8,7 @@ import {
   childrenOf,
   type Issue,
   type Node,
+  nodeOverrideSchema,
   nodeSchema,
   type ProjectDocument,
   propsSchema,
@@ -103,7 +104,11 @@ export function applyTransaction(
   return { ok: true, doc: result.doc, inverse: inverses.reverse().flat(), ops: parsedOps };
 }
 
-/** Applies one parsed op to `doc` in place and returns the ops that undo it. */
+/**
+ * Applies one parsed op to `doc` in place and returns the ops that undo it. Values the op schema
+ * leaves as `unknown` are parsed here and put back on `op`, because the caller writes the
+ * returned ops to the Loro doc: it must get the converted value (lowercase colors) too.
+ */
 function applyOp(doc: ProjectDocument, op: Op): Op[] {
   switch (op.op) {
     case "insertNodes": {
@@ -145,6 +150,7 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       target.style[op.breakpoint] ??= {};
       const props = target.style[op.breakpoint] as Record<string, unknown>;
       const before = props[op.key];
+      op.value = value.data;
       props[op.key] = value.data;
       return [
         before === undefined
@@ -196,6 +202,11 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       if (target.type !== "instance")
         return fail("INVALID_OP", `"${op.nodeId}" is not an instance`);
       const map = target.overrides[op.kind] as Record<string, unknown>;
+      if (op.kind === "nodes" && op.value !== undefined) {
+        // An invalid override is reported by the document check, with its full path.
+        const parsed = nodeOverrideSchema.safeParse(op.value);
+        if (parsed.success) op.value = parsed.data;
+      }
       const had = Object.hasOwn(map, op.key);
       const before = map[op.key];
       // No `value` removes the override (a `null` value is meaningful: "no image").
