@@ -3,10 +3,12 @@
  * (P11-4, `DESKTOP_AGENTS.md §3–§4`).
  */
 import {
+  ACP_PROVIDERS,
   AGENT_PROVIDERS,
   type AgentProvider,
   type DesktopProvidersSnapshot,
   desktopProvidersSnapshotSchema,
+  MCP_CLIENT_FOR_PROVIDER,
   type ProviderAdapterCapabilities,
   type ProviderDetectionStatus,
   type ProviderRuntimeEvent,
@@ -28,6 +30,9 @@ export type ProviderRegistryOptions = {
   cacheFilePath?: string;
   cacheTtlMs?: number;
 };
+
+const isAcpProvider = (provider: AgentProvider | undefined): boolean =>
+  ACP_PROVIDERS.some((p) => p === provider);
 
 function fingerprintOf(status: ProviderDetectionStatus): string {
   return `${status.binaryPath ?? "none"}:${status.version ?? "unknown"}`;
@@ -109,25 +114,35 @@ export class ProviderRegistry {
    * Runs non-interactive binary and auth probes across all registered providers in parallel,
    * and updates the local runtime model discovery cache for installed & authenticated adapters.
    */
-  async refreshAll(options: { forceDiscovery?: boolean } = {}): Promise<DesktopProvidersSnapshot> {
-    const results = await Promise.all(
-      AGENT_PROVIDERS.map(async (provider) => {
-        const cfg = this.configFor(provider);
-        const adapter = this.adapters.get(provider);
-        const status = adapter
+  async refreshAll(
+    options: {
+      forceDiscovery?: boolean;
+      /** Called before the ACP agents are done: each has to be started, which takes seconds. */
+      onQuickChecks?: (snapshot: DesktopProvidersSnapshot) => void;
+    } = {},
+  ): Promise<DesktopProvidersSnapshot> {
+    const checks = AGENT_PROVIDERS.map(async (provider) => {
+      const cfg = this.configFor(provider);
+      const adapter = this.adapters.get(provider);
+      const status =
+        adapter && MCP_CLIENT_FOR_PROVIDER[provider] // others are found, not started
           ? await adapter.probe(cfg)
           : await probeProvider(provider, {
               customBinaryPath: cfg.binaryPath,
               env: cfg.env,
               timeoutMs: cfg.probeTimeoutMs,
             });
-        return { provider, adapter, cfg, status };
-      }),
-    );
+      this.statuses.set(provider, status);
+      return { provider, adapter, cfg, status };
+    });
+    if (options.onQuickChecks) {
+      await Promise.all(checks.filter((_, i) => !isAcpProvider(AGENT_PROVIDERS[i])));
+      options.onQuickChecks(this.getSnapshot());
+    }
+    const results = await Promise.all(checks);
 
     const nextFingerprints: Partial<Record<AgentProvider, string>> = {};
     for (const { provider, status } of results) {
-      this.statuses.set(provider, status);
       if (status.installed) {
         nextFingerprints[provider] = fingerprintOf(status);
       }

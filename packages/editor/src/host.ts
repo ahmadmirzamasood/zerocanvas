@@ -5,6 +5,7 @@
 import type { Asset, IconSvg, ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
 import type {
+  AgentApprovalDecision,
   AgentModelSelection,
   AgentProvider,
   CommentAnchor,
@@ -163,6 +164,13 @@ export type EditorHost = {
   desktopAgent?: DesktopAgentHost;
 };
 
+export type AgentApproval = {
+  requestId: string;
+  title: string;
+  detail?: string;
+  canAlwaysAllow: boolean;
+};
+
 /** Desktop local-agent orchestration bridge (P11-2). */
 export type DesktopAgentHost = {
   providers: readonly ProviderDetectionStatus[];
@@ -179,6 +187,9 @@ export type DesktopAgentHost = {
   running?: boolean;
   /** What the agent is doing in the current turn; null between turns. */
   activity?: AgentActivity | null;
+  /** Something the agent may only do if the user allows it; the turn waits for the answer. */
+  approval?: AgentApproval | null;
+  onRespondApproval?: (requestId: string, decision: AgentApprovalDecision) => void;
   /** Project-scoped ZeroCanvas MCP connection status on Desktop (P11-5). */
   mcpStatus?: DesktopMcpStatus | null;
   /** The approval page is open in the browser and the user has not answered yet. */

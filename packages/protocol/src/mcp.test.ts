@@ -125,8 +125,9 @@ describe("MCP upload tokens (P7-12)", () => {
 });
 
 describe("MCP client allowlist", () => {
-  it("allows only Claude Code, Grok Build and Codex", () => {
-    expect(ALLOWED_MCP_CLIENTS).toEqual(["Claude Code", "Grok Build", "Codex"]);
+  it("allows only Claude Code, Grok Build, Codex and Antigravity", () => {
+    expect(ALLOWED_MCP_CLIENTS).toEqual(["Claude Code", "Grok Build", "Codex", "Antigravity"]);
+    expect(isAllowedMcpClient("Antigravity")).toBe(true);
     expect(isAllowedMcpClient("Claude Code")).toBe(true);
     expect(isAllowedMcpClient("Grok Build")).toBe(true);
     expect(isAllowedMcpClient("Codex")).toBe(true);

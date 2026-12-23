@@ -197,7 +197,33 @@ describe("AgentsPanel desktop bridge gating", () => {
         }}
       />,
     );
-    expect(missing).toContain("Install Claude Code or Codex");
+    expect(missing).toContain("Install Claude Code, Codex, Grok Build or Antigravity");
+  });
+
+  it("shows what the agent asks permission for, with the answers it accepts", () => {
+    const render = (canAlwaysAllow: boolean) =>
+      renderToStaticMarkup(
+        <AgentsPanel
+          desktopAgent={{
+            providers: PROVIDERS,
+            selection: { provider: "antigravity", model: "antigravity-default" },
+            onSelectionChange: () => {},
+            onSendPrompt: () => {},
+            approval: {
+              requestId: "r1",
+              title: "Run build",
+              detail: "npm run build",
+              canAlwaysAllow,
+            },
+            onRespondApproval: () => {},
+          }}
+        />,
+      );
+    const html = render(true);
+    expect(html).toContain("Antigravity asks for permission");
+    expect(html).toContain("npm run build");
+    expect(html).toContain("Always allow");
+    expect(render(false)).not.toContain("Always allow");
   });
 
   it("renders project MCP connect prompt and connected status in DesktopAgentPanel", () => {

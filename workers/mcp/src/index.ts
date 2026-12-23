@@ -60,7 +60,7 @@ async function authorize(request: Request, env: McpEnv): Promise<Response> {
     return page(
       403,
       "Client not supported",
-      "Only Claude Code, Grok Build and Codex can connect to ZeroCanvas.",
+      "Only Claude Code, Grok Build, Codex and Antigravity can connect to ZeroCanvas.",
     );
   }
   const tx = await oauth.beginConsent(authRequest);

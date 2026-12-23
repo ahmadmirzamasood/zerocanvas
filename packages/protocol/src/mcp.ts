@@ -7,11 +7,23 @@
  * by a label so neither can pass as the other or as a room token, and valid for 10 minutes.
  */
 import { z } from "zod";
+import type { AgentProvider } from "./agent-models.ts";
 
 export const MCP_SCOPES = ["read", "write"] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
-export const ALLOWED_MCP_CLIENTS = ["Claude Code", "Grok Build", "Codex"] as const;
+export const ALLOWED_MCP_CLIENTS = ["Claude Code", "Grok Build", "Codex", "Antigravity"] as const;
 export type AllowedMcpClient = (typeof ALLOWED_MCP_CLIENTS)[number];
+
+/**
+ * The name each local agent connects under. An agent that isn't listed can't connect; it must never
+ * borrow another one's name, because users approve access by that name.
+ */
+export const MCP_CLIENT_FOR_PROVIDER: Readonly<Partial<Record<AgentProvider, AllowedMcpClient>>> = {
+  claudeAgent: "Claude Code",
+  codex: "Codex",
+  grok: "Grok Build",
+  antigravity: "Antigravity",
+};
 
 /** Returns true when an OAuth client name matches one of the supported MCP clients. */
 export function isAllowedMcpClient(clientName: string): boolean {

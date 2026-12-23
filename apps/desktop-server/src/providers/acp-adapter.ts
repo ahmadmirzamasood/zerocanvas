@@ -1,22 +1,24 @@
 /**
  * Shared ACP `ProviderAdapter` implementation for ACP-compatible local CLIs:
  * `cursor`, `devin`, `antigravity`, `grok`, `droid`, `opencode`
- * (P11-8, `docs/engineering/DESKTOP_AGENTS.md §3.3`).
+ * (P11-8, P11-12, `docs/engineering/DESKTOP_AGENTS.md §3.3`).
  */
 import { randomUUID } from "node:crypto";
 import {
   ACP_PROVIDERS,
   type AcpProvider,
+  type AgentModelSelection,
   type ModelCatalogEntry,
   type ProviderAdapterCapabilities,
   type ProviderDetectionStatus,
   type ProviderRuntimeEvent,
   type ProviderSessionSummary,
 } from "@zerocanvas/protocol";
+import { checkAcpAgent } from "./acp-check.ts";
+import type { AcpLaunch } from "./acp-connection.ts";
 import { AcpSessionRuntime } from "./acp-runtime.ts";
-import { parseDiscoveredModelsJson } from "./cli-adapter-base.ts";
 import { BoundedEventQueue } from "./ingress-queue.ts";
-import { execCommand, PROVIDER_BINARY_NAMES, probeProvider, resolveBinary } from "./probe.ts";
+import { PROVIDER_BINARY_NAMES, probeProvider, resolveBinary } from "./probe.ts";
 import type {
   ApprovalResponseInput,
   ProviderAdapter,
@@ -26,28 +28,39 @@ import type {
   StartSessionInput,
 } from "./types.ts";
 
-/** Default CLI arguments used to launch each ACP-compatible agent in ACP stdio mode. */
-export const ACP_PROVIDER_LAUNCH_ARGS: Readonly<Record<AcpProvider, readonly string[]>> = {
-  cursor: ["acp"],
-  devin: ["acp"],
-  antigravity: ["acp"],
-  grok: ["acp"],
-  droid: ["acp"],
-  opencode: ["acp"],
+/** How each agent is started in ACP mode, as published in the ACP registry. */
+const ACP_LAUNCH: Readonly<
+  Record<AcpProvider, { args: readonly string[]; env?: Readonly<Record<string, string>> }>
+> = {
+  cursor: { args: ["acp"] },
+  devin: { args: ["acp"] },
+  antigravity: { args: ["acp", "--process-per-session"] },
+  grok: { args: ["agent", "stdio"] },
+  droid: {
+    args: ["exec", "--output-format", "acp-daemon"],
+    env: { DROID_DISABLE_AUTO_UPDATE: "true", FACTORY_DROID_AUTO_UPDATE_ENABLED: "false" },
+  },
+  opencode: { args: ["acp"] },
 };
+
+const DEFAULT_CHECK_TIMEOUT_MS = 15_000;
 
 export type AcpProviderAdapterOptions = {
   provider: AcpProvider;
   defaultConfig?: ProviderConfigOverride;
-  acpArgs?: readonly string[];
   startupTimeoutMs?: number;
   rpcTimeoutMs?: number;
+  /** Wait after Stop before the agent is closed. */
+  cancelGraceMs?: number;
+  /** Limit for each step of the sign-in check. */
+  checkTimeoutMs?: number;
   maxQueueSize?: number;
 };
 
 type AcpSessionEntry = {
   summary: ProviderSessionSummary;
   runtime: AcpSessionRuntime;
+  selection: AgentModelSelection;
 };
 
 export class AcpProviderAdapter implements ProviderAdapter {
@@ -62,9 +75,11 @@ export class AcpProviderAdapter implements ProviderAdapter {
   };
 
   private readonly defaultConfig?: ProviderConfigOverride;
-  private readonly acpArgs: readonly string[];
   private readonly startupTimeoutMs?: number;
   private readonly rpcTimeoutMs?: number;
+  private readonly cancelGraceMs?: number;
+  private readonly checkTimeoutMs: number;
+  private offeredModels: readonly ModelCatalogEntry[] = [];
   private readonly sessions = new Map<string, AcpSessionEntry>();
   private readonly listeners = new Set<ProviderEventListener>();
   private readonly eventQueue: BoundedEventQueue;
@@ -72,9 +87,10 @@ export class AcpProviderAdapter implements ProviderAdapter {
   constructor(options: AcpProviderAdapterOptions) {
     this.provider = options.provider;
     this.defaultConfig = options.defaultConfig;
-    this.acpArgs = options.acpArgs ?? ACP_PROVIDER_LAUNCH_ARGS[options.provider];
     this.startupTimeoutMs = options.startupTimeoutMs;
     this.rpcTimeoutMs = options.rpcTimeoutMs;
+    this.cancelGraceMs = options.cancelGraceMs;
+    this.checkTimeoutMs = options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
     this.eventQueue = new BoundedEventQueue({
       maxSize: options.maxQueueSize ?? 256,
       onEvent: async (event) => {
@@ -99,37 +115,45 @@ export class AcpProviderAdapter implements ProviderAdapter {
 
   async probe(config?: ProviderConfigOverride): Promise<ProviderDetectionStatus> {
     const merged = this.mergeConfig(config);
-    return probeProvider(this.provider, {
+    const status = await probeProvider(this.provider, {
       customBinaryPath: merged.binaryPath,
       env: merged.env,
       timeoutMs: merged.probeTimeoutMs,
     });
+    this.offeredModels = [];
+    if (!status.installed || !status.binaryPath) return status;
+
+    const { error: _error, problem: _problem, ...installed } = status;
+    const check = await checkAcpAgent(
+      this.launch(status.binaryPath, merged.env),
+      this.checkTimeoutMs,
+    );
+    if (check.state === "ready") {
+      this.offeredModels = check.models;
+      return { ...installed, authenticated: true };
+    }
+    return {
+      ...installed,
+      problem: check.state,
+      error:
+        check.state === "signed-out"
+          ? "CLI is installed but not signed in."
+          : check.error.slice(0, 500),
+    };
   }
 
-  async discoverModels(config?: ProviderConfigOverride): Promise<readonly ModelCatalogEntry[]> {
-    const merged = this.mergeConfig(config);
-    const resolved = resolveBinary(PROVIDER_BINARY_NAMES[this.provider], {
-      customBinaryPath: merged.binaryPath,
-      env: merged.env,
-    });
-    if (!resolved.ok) return [];
-    const result = await execCommand(resolved.path, ["models", "--json"], {
-      env: merged.env,
-      timeoutMs: merged.probeTimeoutMs,
-    });
-    if (result.timedOut || result.spawnError || result.exitCode !== 0) {
-      return [];
-    }
-    return parseDiscoveredModelsJson(result.stdout);
+  /** The sign-in check already asked the agent for its models. */
+  async discoverModels(): Promise<readonly ModelCatalogEntry[]> {
+    return this.offeredModels;
+  }
+
+  private launch(binaryPath: string, env: NodeJS.ProcessEnv = process.env): Omit<AcpLaunch, "cwd"> {
+    const { args, env: extraEnv } = ACP_LAUNCH[this.provider];
+    return { provider: this.provider, binaryPath, args, env: { ...env, ...extraEnv } };
   }
 
   async startSession(input: StartSessionInput): Promise<ProviderSessionSummary> {
-    if (input.selection.provider !== this.provider) {
-      throw new Error(
-        `Selection provider "${input.selection.provider}" does not match adapter "${this.provider}".`,
-      );
-    }
-
+    this.assertOwnSelection(input.selection);
     const merged = this.mergeConfig({ binaryPath: input.binaryPath, env: input.env });
     const resolved = resolveBinary(PROVIDER_BINARY_NAMES[this.provider], {
       customBinaryPath: merged.binaryPath,
@@ -147,7 +171,7 @@ export class AcpProviderAdapter implements ProviderAdapter {
       provider: this.provider,
       cwd: input.cwd,
       model: input.selection.model,
-      status: "starting",
+      status: "idle",
       ...(projectId ? { projectId } : {}),
       ...(input.mcpInjection
         ? { mcpInjected: true, mcpTransport: input.mcpInjection.transport }
@@ -155,19 +179,15 @@ export class AcpProviderAdapter implements ProviderAdapter {
       createdAt: now,
       updatedAt: now,
     };
-
     const runtime = new AcpSessionRuntime({
-      provider: this.provider,
+      ...this.launch(resolved.path, merged.env),
       sessionId,
-      binaryPath: resolved.path,
-      args: this.acpArgs,
       cwd: input.cwd,
-      env: merged.env,
-      selection: input.selection,
       mcpInjection: input.mcpInjection,
       extraMcpServers: input.extraMcpServers,
       startupTimeoutMs: this.startupTimeoutMs,
       rpcTimeoutMs: this.rpcTimeoutMs,
+      cancelGraceMs: this.cancelGraceMs,
       onEvent: (event) => {
         this.syncSummaryFromEvent(summary, event);
         this.emit(event);
@@ -175,9 +195,8 @@ export class AcpProviderAdapter implements ProviderAdapter {
     });
 
     await runtime.start();
-    summary.status = "idle";
     summary.updatedAt = new Date().toISOString();
-    this.sessions.set(sessionId, { summary, runtime });
+    this.sessions.set(sessionId, { summary, runtime, selection: input.selection });
 
     this.emit({
       type: "session.started",
@@ -208,26 +227,36 @@ export class AcpProviderAdapter implements ProviderAdapter {
       throw new Error(`Session "${input.sessionId}" is already stopped.`);
     }
     if (input.selection) {
-      if (input.selection.provider !== this.provider) {
-        throw new Error(
-          `Selection provider "${input.selection.provider}" does not match adapter "${this.provider}".`,
-        );
-      }
-      entry.summary.model = input.selection.model;
+      this.assertOwnSelection(input.selection);
+      entry.selection = input.selection;
     }
-    return entry.runtime.sendTurn(input.prompt, input.selection);
+    // The agent crashed or had to be closed; carry on in a new process, without its memory.
+    if (!entry.runtime.isRunning) {
+      await entry.runtime.start();
+      if (this.inspectSession(input.sessionId)?.status === "stopped") {
+        await entry.runtime.stop();
+        throw new Error(`Session "${input.sessionId}" is already stopped.`);
+      }
+    }
+    return entry.runtime.sendTurn(input.prompt, entry.selection);
+  }
+
+  private assertOwnSelection(selection: AgentModelSelection): void {
+    if (selection.provider !== this.provider) {
+      throw new Error(
+        `Selection provider "${selection.provider}" does not match adapter "${this.provider}".`,
+      );
+    }
   }
 
   async interruptTurn(sessionId: string, turnId?: string): Promise<void> {
     const entry = this.sessions.get(sessionId);
-    if (!entry) return;
-    await entry.runtime.interruptTurn(turnId);
+    entry?.runtime.interruptTurn(turnId);
   }
 
   async respondToApproval(input: ApprovalResponseInput): Promise<void> {
     const entry = this.sessions.get(input.sessionId);
-    if (!entry) return;
-    await entry.runtime.respondToApproval(input.requestId, input.decision, input.answer);
+    entry?.runtime.respondToApproval(input.requestId, input.decision);
   }
 
   async stopSession(sessionId: string): Promise<void> {

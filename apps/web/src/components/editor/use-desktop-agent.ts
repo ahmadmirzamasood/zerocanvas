@@ -5,8 +5,14 @@
  * Electron (`window.zerocanvasDesktop`, P11-3/P11-5). Returns `undefined` in hosted web mode so
  * the editor's Agents panel stays unchanged on the web.
  */
-import { type AgentActivity, type DesktopAgentHost, nextAgentActivity } from "@zerocanvas/editor";
 import {
+  type AgentActivity,
+  type AgentApproval,
+  type DesktopAgentHost,
+  nextAgentActivity,
+} from "@zerocanvas/editor";
+import {
+  type AgentApprovalDecision,
   type AgentModelSelection,
   DEFAULT_MODEL_CATALOG,
   DESKTOP_WS_PROTOCOL,
@@ -39,6 +45,14 @@ const DEFAULT_SELECTION: AgentModelSelection = {
   options: { effort: "high" },
 };
 
+/** Requests from an earlier turn can no longer be answered. */
+const TURN_BOUNDARIES: ReadonlySet<string> = new Set([
+  "turn.started",
+  "turn.completed",
+  "turn.failed",
+  "turn.interrupted",
+]);
+
 export function useDesktopAgentHost(
   projectId: string,
   mcpUrl: string | null,
@@ -57,6 +71,7 @@ export function useDesktopAgentHost(
   const [awaitingAccess, setAwaitingAccess] = useState(false);
   const [running, setRunning] = useState(false);
   const [activity, setActivity] = useState<AgentActivity | null>(null);
+  const [approvals, setApprovals] = useState<readonly AgentApproval[]>([]);
   const [outputText, setOutputText] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -236,6 +251,12 @@ export function useDesktopAgentHost(
         const ev = msg.event;
         const now = Date.now();
         setActivity((prev) => nextAgentActivity(prev, ev, now));
+        if (ev.type === "turn.approval_requested") {
+          const { requestId, title, detail, canAlwaysAllow = false } = ev;
+          setApprovals((prev) => [...prev, { requestId, title, detail, canAlwaysAllow }]);
+        } else if (TURN_BOUNDARIES.has(ev.type)) {
+          setApprovals([]);
+        }
         if (ev.type === "turn.started") {
           setRunning(true);
           setOutputText("");
@@ -258,6 +279,7 @@ export function useDesktopAgentHost(
 
       if (msg.type === "error") {
         setActivity(null);
+        setApprovals([]);
         pendingPromptRef.current = null;
         setRunning(false);
         setMcpError(msg.message);
@@ -272,6 +294,7 @@ export function useDesktopAgentHost(
       accessPromptRef.current = null;
       setAwaitingAccess(false);
       setActivity(null);
+      setApprovals([]);
       setUsageLimitRecovery(null);
       wsRef.current = null;
       ws.close();
@@ -382,6 +405,24 @@ export function useDesktopAgentHost(
     [nextId],
   );
 
+  const onRespondApproval = useCallback(
+    (requestId: string, decision: AgentApprovalDecision) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
+      ws.send(
+        JSON.stringify({
+          type: "session.respond_approval",
+          id: nextId("approval"),
+          sessionId: sessionIdRef.current,
+          requestId,
+          decision,
+        }),
+      );
+      setApprovals((prev) => prev.filter((a) => a.requestId !== requestId));
+    },
+    [nextId],
+  );
+
   const onStopTurn = useCallback(() => {
     if (accessPromptRef.current) {
       accessPromptRef.current = null;
@@ -427,6 +468,8 @@ export function useDesktopAgentHost(
       onCancelRecovery,
       running,
       activity,
+      approval: approvals[0] ?? null,
+      onRespondApproval,
       mcpStatus,
       awaitingAccess,
       onConnectMcp,
@@ -448,6 +491,8 @@ export function useDesktopAgentHost(
     onCancelRecovery,
     running,
     activity,
+    approvals,
+    onRespondApproval,
     mcpStatus,
     awaitingAccess,
     onConnectMcp,

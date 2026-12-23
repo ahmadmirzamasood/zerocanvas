@@ -1,292 +1,314 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { ACP_PROVIDERS, type ProviderRuntimeEvent } from "@zerocanvas/protocol";
+import { rmSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import {
+  ACP_PROVIDERS,
+  type AcpProvider,
+  type AgentModelSelection,
+  acpDefaultModelSlug,
+  agentModelSelectionSchema,
+  type ProviderRuntimeEvent,
+} from "@zerocanvas/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AcpProviderAdapter } from "./acp-adapter.ts";
+import { AcpProviderAdapter, type AcpProviderAdapterOptions } from "./acp-adapter.ts";
+import { createFakeAcpCli, type FakeAcpOptions } from "./fake-acp-cli.fixture.ts";
 import { ProviderRegistry } from "./registry.ts";
+import type { McpServerInjection } from "./types.ts";
 
-const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void> | void> = [];
 
-function createFakeAcpCli(): string {
-  const dir = mkdtempSync(join(tmpdir(), "zc-fake-acp-"));
-  tempDirs.push(dir);
-  const scriptPath = join(dir, "fake-acp.mjs");
-  const script = `
-import { createInterface } from "node:readline";
-
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-let activePromptId = null;
-let cancelTimer = null;
-let sessionMcpServers = [];
-
-function send(obj) {
-  process.stdout.write(JSON.stringify(obj) + "\\n");
-}
-
-rl.on("line", (line) => {
-  if (!line.trim()) return;
-  const msg = JSON.parse(line);
-
-  if (msg.method === "initialize") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, serverInfo: { name: "fake-acp" } } });
-    return;
-  }
-
-  if (msg.method === "session/new") {
-    sessionMcpServers = msg.params?.mcpServers ?? [];
-    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-remote-1" } });
-    return;
-  }
-
-  if (msg.method === "session/cancel") {
-    if (cancelTimer) {
-      clearTimeout(cancelTimer);
-      cancelTimer = null;
-    }
-    if (activePromptId !== null) {
-      const id = activePromptId;
-      activePromptId = null;
-      send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
-    }
-    return;
-  }
-
-  if (msg.method === "session/prompt") {
-    const promptText = msg.params?.prompt?.[0]?.text ?? "";
-    if (promptText.includes("RATE_LIMIT")) {
-      send({
-        jsonrpc: "2.0",
-        id: msg.id,
-        error: {
-          code: -32029,
-          message: "Rate limit exceeded",
-          data: { code: "RATE_LIMIT", resetAt: "2026-12-13T01:00:00.000Z" },
-        },
-      });
-      return;
-    }
-    if (promptText.includes("SLOW_CANCEL")) {
-      activePromptId = msg.id;
-      send({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "Working..." } } },
-      });
-      cancelTimer = setTimeout(() => {
-        if (activePromptId === msg.id) {
-          activePromptId = null;
-          send({ jsonrpc: "2.0", id: msg.id, result: { outputText: "Done late" } });
-        }
-      }, 5000);
-      return;
-    }
-    if (promptText.includes("NEED_APPROVAL")) {
-      activePromptId = msg.id;
-      send({
-        jsonrpc: "2.0",
-        id: "perm-1",
-        method: "session/request_permission",
-        params: { kind: "tool", title: "Run build", detail: "npm run build" },
-      });
-      return;
-    }
-
-    send({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: { update: { sessionUpdate: "agent_thought_chunk", content: { text: "Thinking..." } } },
-    });
-    send({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: { update: { sessionUpdate: "tool_call", title: "zerocanvas.insert_nodes", status: "completed", summary: "Inserted hero" } },
-    });
-    const names = sessionMcpServers.map((s) => s.name).join(",");
-    send({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "Hello from ACP (" + names + ")" } } },
-    });
-    send({
-      jsonrpc: "2.0",
-      id: msg.id,
-      result: {
-        outputText: "Hello from ACP (" + names + ")",
-        usage: { inputTokens: 120, outputTokens: 45, costUsd: 0.002 },
-      },
-    });
-    return;
-  }
-
-  // Response to our permission request
-  if (msg.id === "perm-1" && activePromptId !== null) {
-    const id = activePromptId;
-    activePromptId = null;
-    const outcome = msg.result?.outcome ?? "denied";
-    send({ jsonrpc: "2.0", id, result: { outputText: "Permission " + outcome } });
-  }
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()?.();
 });
-`;
-  writeFileSync(scriptPath, script, "utf8");
 
-  if (process.platform === "win32") {
-    const cmdPath = join(dir, "fake-acp.cmd");
-    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, "utf8");
-    return cmdPath;
-  }
-  const shPath = join(dir, "fake-acp.sh");
-  writeFileSync(shPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, "utf8");
-  chmodSync(shPath, 0o755);
-  return shPath;
-}
+const INJECTION: McpServerInjection = {
+  name: "zerocanvas",
+  transport: "http",
+  url: "http://127.0.0.1:8789/mcp",
+  bearerToken: "test-token",
+  projectId: "proj-1",
+};
 
-function waitForEvent(
-  events: ProviderRuntimeEvent[],
-  predicate: (event: ProviderRuntimeEvent) => boolean,
-  timeoutMs = 5_000,
-): Promise<ProviderRuntimeEvent> {
-  const existing = events.find(predicate);
-  if (existing) return Promise.resolve(existing);
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const timer = setInterval(() => {
-      const found = events.find(predicate);
-      if (found) {
-        clearInterval(timer);
-        resolve(found);
-      } else if (Date.now() - start > timeoutMs) {
-        clearInterval(timer);
-        reject(new Error("Timed out waiting for ACP event."));
-      }
-    }, 20);
+function setup(
+  fake: FakeAcpOptions = {},
+  provider: AcpProvider = "cursor",
+  options: Partial<AcpProviderAdapterOptions> = {},
+) {
+  const cli = createFakeAcpCli(fake);
+  const adapter = new AcpProviderAdapter({
+    provider,
+    defaultConfig: { binaryPath: cli.binaryPath, env: cli.env },
+    ...options,
   });
+  const events: ProviderRuntimeEvent[] = [];
+  adapter.subscribe((event) => {
+    events.push(event);
+  });
+  cleanups.push(async () => {
+    await adapter.stopAll();
+    rmSync(cli.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const pick = (model = acpDefaultModelSlug(provider), reasoningEffort?: string) =>
+    agentModelSelectionSchema.parse({
+      provider,
+      model,
+      ...(reasoningEffort ? { options: { reasoningEffort } } : {}),
+    });
+  const start = (mcpInjection: McpServerInjection | undefined = INJECTION) =>
+    adapter.startSession({ cwd: cli.dir, selection: pick(), mcpInjection });
+  /** Sends a turn and resolves with the event that ended it. */
+  const run = async (sessionId: string, prompt: string, selection?: AgentModelSelection) => {
+    const { turnId } = await adapter.sendTurn({ sessionId, prompt, selection });
+    return ended(turnId);
+  };
+  const waitFor = async (match: (e: ProviderRuntimeEvent) => boolean) => {
+    const deadline = Date.now() + 8_000;
+    for (;;) {
+      const found = events.find(match);
+      if (found) return found;
+      if (Date.now() > deadline) throw new Error("Timed out waiting for an ACP event.");
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+  const ended = (turnId: string) =>
+    waitFor(
+      (e) =>
+        (e.type === "turn.completed" ||
+          e.type === "turn.failed" ||
+          e.type === "turn.interrupted") &&
+        e.turnId === turnId,
+    );
+  const sent = (method: string) => cli.messages().filter((m) => m.method === method);
+  return { cli, adapter, events, pick, start, run, waitFor, ended, sent };
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-describe("AcpProviderAdapter & shared ACP family", () => {
-  it("registers all 6 ACP providers in ProviderRegistry by default", () => {
+describe("ACP agent detection", () => {
+  it("has an adapter for all 6 ACP agents", () => {
     const registry = new ProviderRegistry();
     for (const provider of ACP_PROVIDERS) {
-      const adapter = registry.getAdapter(provider);
-      expect(adapter).not.toBeNull();
-      expect(adapter?.provider).toBe(provider);
-      expect(adapter?.capabilities.supportsModelSwitch).toBe(true);
+      expect(registry.getAdapter(provider)?.provider).toBe(provider);
     }
   });
 
-  it("streams turns, MCP servers, approvals, rate-limit resetAt, and cancellation over AcpSessionRuntime", async () => {
-    const binaryPath = createFakeAcpCli();
-    const adapter = new AcpProviderAdapter({
-      provider: "cursor",
-      defaultConfig: { binaryPath },
+  it("reports a signed-in agent as ready and lists the models it offers", async () => {
+    const { adapter, sent } = setup();
+    const status = await adapter.probe();
+    expect(status).toMatchObject({ installed: true, authenticated: true, version: "1.2.3" });
+    expect(status.problem).toBeUndefined();
+
+    const models = await adapter.discoverModels();
+    expect(models.map((m) => [m.slug, m.label])).toEqual([
+      ["cursor-default", "Default (Auto)"],
+      ["auto", "Auto"],
+      ["big-1", "Big 1"],
+    ]);
+    const levels = models[0]?.capabilities.reasoningEffortLevels ?? [];
+    expect(levels.map((l) => l.value)).toEqual(["low", "medium", "high"]);
+    expect(levels.find((l) => l.isDefault)?.value).toBe("medium");
+    // One handshake serves both, and its session doesn't stay in the agent's history.
+    expect(sent("session/new")).toHaveLength(1);
+    expect(sent("session/delete")).toHaveLength(1);
+  });
+
+  it.each(["refuses", "status-signed-out"] as const)(
+    "reports a signed-out agent (%s)",
+    async (auth) => {
+      const status = await setup({ auth }).adapter.probe();
+      expect(status).toMatchObject({
+        installed: true,
+        authenticated: false,
+        problem: "signed-out",
+      });
+    },
+  );
+
+  it("does not call an agent without ACP support signed out", async () => {
+    const status = await setup({ noAcp: true }).adapter.probe();
+    expect(status).toMatchObject({ installed: true, authenticated: false, problem: "unavailable" });
+  });
+
+  it("does not mistake a code editor's launcher for the agent", async () => {
+    const { adapter, sent } = setup({
+      version: "1.107.0\n0123456789abcdef0123456789abcdef01234567\nx64",
     });
-    const events: ProviderRuntimeEvent[] = [];
-    adapter.subscribe((event) => {
-      events.push(event);
+    expect(await adapter.probe()).toMatchObject({ installed: false, authenticated: false });
+    expect(sent("initialize")).toHaveLength(0);
+  });
+
+  it("starts each agent with its own command", async () => {
+    const expected: Record<AcpProvider, string[]> = {
+      cursor: ["acp"],
+      devin: ["acp"],
+      antigravity: ["acp", "--process-per-session"],
+      grok: ["agent", "stdio"],
+      droid: ["exec", "--output-format", "acp-daemon"],
+      opencode: ["acp"],
+    };
+    await Promise.all(
+      ACP_PROVIDERS.map(async (provider) => {
+        const { adapter, cli } = setup({}, provider);
+        expect((await adapter.probe()).authenticated).toBe(true);
+        const launch = cli.messages().find((m) => m.argv);
+        expect(launch?.argv).toEqual(expected[provider]);
+        expect(launch?.env?.DROID_DISABLE_AUTO_UPDATE).toBe(provider === "droid" ? "true" : "");
+      }),
+    );
+  });
+
+  it("uses Grok's saved sign-in, and never starts another agent's sign-in", async () => {
+    const grok = setup({ authMethods: ["cached_token"] }, "grok");
+    expect((await grok.adapter.probe()).authenticated).toBe(true);
+    expect(grok.sent("authenticate")[0]?.params?.methodId).toBe("cached_token");
+
+    const cursor = setup({ authMethods: ["browser_login"] }, "cursor");
+    expect((await cursor.adapter.probe()).problem).toBe("signed-out");
+    expect(cursor.sent("authenticate")).toHaveLength(0);
+  });
+});
+
+describe("ACP agent sessions", () => {
+  it("streams a turn: messages apart, each tool step once", async () => {
+    const { start, run, events } = setup({ httpMcp: true });
+    const { sessionId } = await start();
+    expect(await run(sessionId, "Build a hero")).toMatchObject({
+      type: "turn.completed",
+      outputText: "Reading the page.\n\nDone é.",
     });
+    const steps = events.flatMap((e) => (e.type === "turn.tool" ? [[e.toolName, e.status]] : []));
+    expect(steps).toEqual([
+      ["get_design_context", "started"],
+      ["get_design_context", "completed"],
+    ]);
+    expect(events.some((e) => e.type === "turn.delta" && e.channel === "thinking")).toBe(true);
+  });
 
-    try {
-      const session = await adapter.startSession({
-        cwd: process.cwd(),
-        selection: { provider: "cursor", model: "cursor-composer" },
-        projectId: "proj-1",
-        mcpInjection: {
-          name: "zerocanvas",
-          transport: "http",
-          url: "http://127.0.0.1:8789/mcp",
-          bearerToken: "test-token",
-          projectId: "proj-1",
-        },
-        extraMcpServers: [
-          { name: "figma", transport: "http", url: "https://mcp.figma.example/mcp" },
-        ],
-      });
+  it("does not cut off a turn that outlasts the request timeout", async () => {
+    const { start, run } = setup({}, "cursor", { rpcTimeoutMs: 300 });
+    const { sessionId } = await start();
+    expect((await run(sessionId, "SLOW")).type).toBe("turn.completed");
+  });
 
-      expect(session.status).toBe("idle");
-      expect(session.mcpInjected).toBe(true);
+  it("passes the project's tools over HTTP, or through the stdio proxy when HTTP is unsupported", async () => {
+    const http = setup({ httpMcp: true });
+    await http.start();
+    expect(http.sent("session/new")[0]?.params?.mcpServers).toEqual([
+      {
+        type: "http",
+        name: "zerocanvas",
+        url: "http://127.0.0.1:8789/mcp",
+        headers: [{ name: "Authorization", value: "Bearer test-token" }],
+      },
+    ]);
 
-      // 1. Standard turn with thinking, tool call, assistant delta, and usage.
-      const { turnId } = await adapter.sendTurn({
-        sessionId: session.sessionId,
-        prompt: "Build hero section",
-      });
-      const completed = await waitForEvent(
-        events,
-        (e) => e.type === "turn.completed" && e.turnId === turnId,
-      );
-      expect(completed.type).toBe("turn.completed");
-      if (completed.type === "turn.completed") {
-        expect(completed.outputText).toBe("Hello from ACP (zerocanvas,figma)");
-        expect(completed.usage?.inputTokens).toBe(120);
-        expect(completed.usage?.outputTokens).toBe(45);
-      }
-      expect(
-        events.some((e) => e.type === "turn.tool" && e.toolName === "zerocanvas.insert_nodes"),
-      ).toBe(true);
-      expect(events.some((e) => e.type === "turn.delta" && e.channel === "thinking")).toBe(true);
+    const stdio = setup({ httpMcp: false });
+    await stdio.start();
+    const servers = stdio.sent("session/new")[0]?.params?.mcpServers as Array<{
+      name: string;
+      command: string;
+      env: unknown;
+    }>;
+    expect(servers).toHaveLength(1);
+    expect(servers[0]?.name).toBe("zerocanvas");
+    expect(isAbsolute(servers[0]?.command ?? "")).toBe(true);
+    expect(servers[0]?.env).toContainEqual({
+      name: "ZEROCANVAS_MCP_BEARER_TOKEN",
+      value: "test-token",
+    });
+  });
 
-      // 2. Approval request + response round-trip.
-      const approvalTurn = await adapter.sendTurn({
-        sessionId: session.sessionId,
-        prompt: "NEED_APPROVAL",
-      });
-      const approvalReq = await waitForEvent(
-        events,
-        (e) => e.type === "turn.approval_requested" && e.turnId === approvalTurn.turnId,
-      );
-      if (approvalReq.type === "turn.approval_requested") {
-        await adapter.respondToApproval({
-          sessionId: session.sessionId,
-          requestId: approvalReq.requestId,
-          decision: "approve",
-        });
-      }
-      const approvalDone = await waitForEvent(
-        events,
-        (e) => e.type === "turn.completed" && e.turnId === approvalTurn.turnId,
-      );
-      if (approvalDone.type === "turn.completed") {
-        expect(approvalDone.outputText).toBe("Permission approved");
-      }
+  it("tells the agent which project is open, once", async () => {
+    const native = setup({ systemPrompt: true });
+    const a = await native.start();
+    await native.run(a.sessionId, "Hello");
+    expect(JSON.stringify(native.sent("session/new")[0]?.params?.systemPrompt)).toContain("proj-1");
+    expect(JSON.stringify(native.sent("session/prompt")[0]?.params?.prompt)).not.toContain(
+      "proj-1",
+    );
 
-      // 3. Rate-limit error with resetAt.
-      const rlTurn = await adapter.sendTurn({
-        sessionId: session.sessionId,
-        prompt: "RATE_LIMIT",
-      });
-      const failed = await waitForEvent(
-        events,
-        (e) => e.type === "turn.failed" && e.turnId === rlTurn.turnId,
-      );
-      if (failed.type === "turn.failed") {
-        expect(failed.code).toBe("RATE_LIMIT");
-        expect(failed.resetAt).toBe("2026-12-13T01:00:00.000Z");
-      }
+    const fallback = setup();
+    const b = await fallback.start();
+    await fallback.run(b.sessionId, "Hello");
+    await fallback.run(b.sessionId, "Again");
+    const prompts = fallback.sent("session/prompt").map((m) => JSON.stringify(m.params?.prompt));
+    expect(prompts[0]).toContain("proj-1");
+    expect(prompts[1]).not.toContain("proj-1");
+  });
 
-      // 4. Cancellation via session/cancel.
-      const cancelTurn = await adapter.sendTurn({
-        sessionId: session.sessionId,
-        prompt: "SLOW_CANCEL",
-      });
-      await waitForEvent(events, (e) => e.type === "turn.delta" && e.turnId === cancelTurn.turnId);
-      await adapter.interruptTurn(session.sessionId, cancelTurn.turnId);
-      const interrupted = await waitForEvent(
-        events,
-        (e) => e.type === "turn.interrupted" && e.turnId === cancelTurn.turnId,
-      );
-      expect(interrupted.type).toBe("turn.interrupted");
+  it("sets only models and efforts the agent offers, and can return to its default", async () => {
+    const { start, run, pick, sent, adapter } = setup();
+    const { sessionId } = await start();
+    await run(sessionId, "One");
+    expect(sent("session/set_config_option")).toHaveLength(0);
+    await run(sessionId, "Two", pick("big-1", "high"));
+    await run(sessionId, "Three", pick("big-1", "warp"));
+    await run(sessionId, "Four", pick());
+    expect(sent("session/set_config_option").map((m) => m.params?.value)).toEqual([
+      "big-1",
+      "high",
+      "auto",
+    ]);
+    await expect(
+      adapter.sendTurn({ sessionId, prompt: "Five", selection: pick("gone-1") }),
+    ).rejects.toThrow(/gone-1/);
+  });
 
-      await adapter.stopSession(session.sessionId);
-      expect(adapter.inspectSession(session.sessionId)?.status).toBe("stopped");
-    } finally {
-      await adapter.stopAll();
-    }
+  it.each([
+    ["approve", "yes-1"],
+    ["approve-always", "yes-all"],
+    ["deny", "no-1"],
+  ] as const)("asks the user before a gated action and answers %s", async (decision, optionId) => {
+    const { start, adapter, waitFor, ended } = setup();
+    const { sessionId } = await start();
+    const { turnId } = await adapter.sendTurn({ sessionId, prompt: "APPROVAL" });
+    const asked = await waitFor((e) => e.type === "turn.approval_requested");
+    expect(asked).toMatchObject({
+      kind: "command",
+      title: "Run build",
+      detail: "npm run build",
+      canAlwaysAllow: true,
+    });
+    if (asked.type !== "turn.approval_requested") return;
+    await adapter.respondToApproval({ sessionId, requestId: asked.requestId, decision });
+    expect(await ended(turnId)).toMatchObject({ outputText: `Permission ${optionId}` });
+  });
+
+  it("answers open approvals with cancelled when the user stops", async () => {
+    const { start, adapter, waitFor, ended } = setup();
+    const { sessionId } = await start();
+    const { turnId } = await adapter.sendTurn({ sessionId, prompt: "APPROVAL" });
+    await waitFor((e) => e.type === "turn.approval_requested");
+    await adapter.interruptTurn(sessionId, turnId);
+    expect((await ended(turnId)).type).toBe("turn.interrupted");
+  });
+
+  it("ends the turn when an agent ignores Stop, and works again afterwards", async () => {
+    const { start, adapter, run, waitFor, ended } = setup({}, "cursor", { cancelGraceMs: 200 });
+    const { sessionId } = await start();
+    const { turnId } = await adapter.sendTurn({ sessionId, prompt: "IGNORE_CANCEL" });
+    await waitFor((e) => e.type === "turn.delta");
+    await adapter.interruptTurn(sessionId, turnId);
+    expect((await ended(turnId)).type).toBe("turn.interrupted");
+    expect((await run(sessionId, "Hello")).type).toBe("turn.completed");
+  });
+
+  it("restarts after a crash", async () => {
+    const { start, run } = setup();
+    const { sessionId } = await start();
+    expect(await run(sessionId, "CRASH")).toMatchObject({ code: "ACP_PROCESS_EXITED" });
+    expect((await run(sessionId, "Hello")).type).toBe("turn.completed");
+  });
+
+  it("explains sign-in, refusal and rate-limit failures", async () => {
+    const { start, run } = setup();
+    const { sessionId } = await start();
+    const signedOut = await run(sessionId, "SIGNED_OUT");
+    expect(signedOut).toMatchObject({ type: "turn.failed", code: "AUTH_REQUIRED" });
+    expect(JSON.stringify(signedOut)).toContain("cursor-agent login");
+    expect(await run(sessionId, "REFUSE")).toMatchObject({ type: "turn.failed", code: "REFUSED" });
+    expect(await run(sessionId, "RATE_LIMIT")).toMatchObject({
+      type: "turn.failed",
+      code: "RATE_LIMIT",
+      resetAt: "2026-12-13T01:00:00.000Z",
+    });
   });
 });

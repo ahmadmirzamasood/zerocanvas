@@ -18,7 +18,9 @@ describe("ZeroCanvasMcpManager", () => {
     expect(clientNameForProvider("claudeAgent")).toBe("Claude Code");
     expect(clientNameForProvider("codex")).toBe("Codex");
     expect(clientNameForProvider("grok")).toBe("Grok Build");
-    expect(clientNameForProvider("cursor")).toBe("Claude Code");
+    expect(clientNameForProvider("antigravity")).toBe("Antigravity");
+    // An agent the server doesn't list is refused, not passed off as another one.
+    expect(() => clientNameForProvider("cursor")).toThrow(/Cursor/);
     expect(clientNameForProvider("claudeAgent", "Codex")).toBe("Codex");
   });
 

@@ -77,6 +77,13 @@ All providers sit behind a single `ProviderAdapter` interface inside `apps/deskt
 ### 3.3 Provider Families
 - **Native adapters**: Dedicated adapters for providers whose native runtime exposes unique session, thinking, or reset-credit semantics (`claudeAgent`, `codex`, `pi`, `omp`).
 - **Shared ACP runtime**: Providers speaking the Agent Client Protocol (`cursor`, `devin`, `antigravity`, `grok`, `droid`, `opencode`) share a common `AcpSessionRuntime` layer for spawning, framing, cancellation, and event normalization.
+  - **Supported agents**: an agent can be used only if `MCP_CLIENT_FOR_PROVIDER` (`packages/protocol/src/mcp.ts`) gives it a name on the MCP server's allowlist: Claude Code, Codex, Grok Build and Antigravity. Others are detected but never started, and must not connect under another agent's name. Cursor points to Grok Build. Devin, Droid and OpenCode have a working adapter but no server access; Pi and Oh My Pi have neither.
+  - **Protocol**: ACP v1. `acp-connection.ts` is the JSON-RPC connection and handshake, `acp-check.ts` the sign-in check, `acp-config-options.ts` the model and effort lists, `acp-runtime.ts` a conversation. Launch commands follow the ACP registry.
+  - **Sign-in check**: the agent is started and asked for an empty session in a temporary folder. "Authentication required" means signed out; any other failure means it can't start. The session is deleted if the agent supports that; otherwise it stays in the agent's history.
+  - **Models**: only what the agent lists in `configOptions` is offered or sent. "Default" keeps the agent's own setting. Effort levels are known only for the agent's current model.
+  - **MCP credentials**: ACP agents keep the MCP servers they start with, so they get a random key for `/mcp/proxy/<projectId>` instead of the project token, which expires. The key opens only that route. Agents without HTTP MCP support use the stdio proxy; third-party HTTP connectors are left out for them.
+  - **Permissions**: ACP requests don't reliably say which MCP server a tool belongs to, so nothing is approved automatically. The panel shows the request with Allow, Always allow (if offered) and Deny.
+  - **Recovery**: an agent that ignores Stop for 10 s is closed. After that, or after a crash, the next message starts it again without its earlier conversation.
 
 ---
 
@@ -123,7 +130,7 @@ When the user starts or resumes an agent thread inside ZeroCanvas Desktop for pr
 1. The desktop app ensures an OAuth 2.1 connection exists against `workers/mcp` (scoped to the active workspace and project `P`, with `read` and `write` scopes) or guides the user through the standard `/mcp/consent` sign-in once. The first message in an unconnected project opens that page and is sent by itself once access is approved. The page never opens without a user action.
 2. When `apps/desktop-server` spawns the local agent session, it injects a project-scoped MCP server entry (reserved name `zerocanvas`) pointing either directly to `ZEROCANVAS_MCP_URL/mcp` with the short-lived bearer token or through a local authenticated stdio proxy in `apps/desktop-server` (for CLIs that only support stdio MCP).
 3. All tool calls (`list_skills`, `get_skill`, design reads/writes, `screenshot`) execute in `workers/agent` (`AgentTools`) and commit atomic transactions to `ProjectRoom` so the live canvas, Code View, and undo history update in real time.
-4. The injected `zerocanvas` tools are pre-approved, because the CLIs run non-interactively. They are limited to one project and can't publish, bill or delete projects. Every other tool keeps the user's own CLI permissions. The project token is renewed before each turn.
+4. For Claude Code and Codex the injected `zerocanvas` tools are pre-approved, because those CLIs run non-interactively (ACP agents ask in the panel, §3.3). They are limited to one project and can't publish, bill or delete projects. Every other tool keeps the user's own CLI permissions. The project token is renewed before each turn.
 5. Agents run in a private folder per project (`~/.zerocanvas/desktop/workspaces/<projectId>`), and the runtime's own bearer token is removed from their environment. Each session is told which project is open and to edit it through the MCP tools, not files (`projectInstructions`).
 
 ### 5.2 Outbound Local & Remote MCP Connectors (Desktop-Only)

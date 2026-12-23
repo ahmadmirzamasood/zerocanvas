@@ -18,9 +18,10 @@ import {
 export const PROVIDER_BINARY_NAMES: Readonly<Record<AgentProvider, readonly string[]>> = {
   claudeAgent: ["claude"],
   codex: ["codex"],
-  cursor: ["cursor-agent", "cursor"],
+  // `cursor` and `antigravity` are the editors' launchers and would open a window.
+  cursor: ["cursor-agent"],
   devin: ["devin"],
-  antigravity: ["antigravity"],
+  antigravity: ["agy"],
   grok: ["grok"],
   droid: ["droid"],
   opencode: ["opencode"],
@@ -295,6 +296,11 @@ export function sanitizeAccountLabel(raw: unknown): string | undefined {
   return trimmed;
 }
 
+/** VS Code-based editors print a version, a commit and an architecture, each on its own line. */
+function isEditorVersionOutput(output: string): boolean {
+  return /^\d+\.\d+\.\d+[^\r\n]*\r?\n[0-9a-f]{40}\r?\n/.test(output);
+}
+
 type AuthProbeOutcome = {
   authenticated: boolean;
   accountLabel?: string;
@@ -360,12 +366,15 @@ function parseAuthOutput(result: ExecCommandResult): AuthProbeOutcome {
   return { authenticated: false, error: "Unable to determine CLI sign-in status." };
 }
 
+const SIGN_IN_CHECKED: ReadonlySet<AgentProvider> = new Set(["claudeAgent", "codex"]);
+
 export type ProbeProviderOptions = {
   customBinaryPath?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
 };
 
+/** Reports `unsupported` for ACP agents: only their adapter, which speaks ACP, can check sign-in. */
 export async function probeProvider(
   provider: AgentProvider,
   options: ProbeProviderOptions = {},
@@ -389,6 +398,14 @@ export async function probeProvider(
     env: options.env,
     timeoutMs: options.timeoutMs,
   });
+  if (isEditorVersionOutput(versionResult.stdout)) {
+    return providerDetectionStatusSchema.parse({
+      provider,
+      installed: false,
+      authenticated: false,
+      error: "Found the code editor, not its command-line agent.",
+    });
+  }
   const version = extractVersion(`${versionResult.stdout}\n${versionResult.stderr}`);
 
   let authOutcome: AuthProbeOutcome;
@@ -407,7 +424,7 @@ export async function probeProvider(
   } else {
     authOutcome = {
       authenticated: false,
-      error: "Provider adapter is not enabled yet.",
+      error: "This agent is not supported yet.",
     };
   }
 
@@ -419,5 +436,8 @@ export async function probeProvider(
     binaryPath,
     ...(authOutcome.accountLabel ? { accountLabel: authOutcome.accountLabel } : {}),
     ...(authOutcome.error ? { error: authOutcome.error } : {}),
+    ...(authOutcome.authenticated
+      ? {}
+      : { problem: SIGN_IN_CHECKED.has(provider) ? "signed-out" : "unsupported" }),
   });
 }

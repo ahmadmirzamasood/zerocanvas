@@ -117,6 +117,10 @@ export type DesktopHealthResponse = z.infer<typeof desktopHealthResponseSchema>;
 
 const isoTimestamp = z.iso.datetime({ offset: true });
 const nonEmptyId = z.string().trim().min(1).max(128);
+
+/** The user's answer when a local agent asks before doing something. */
+export const agentApprovalDecisionSchema = z.enum(["approve", "approve-always", "deny"]);
+export type AgentApprovalDecision = z.infer<typeof agentApprovalDecisionSchema>;
 const projectIdSchema = z
   .string()
   .trim()
@@ -356,6 +360,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     title: z.string().trim().min(1).max(240),
     detail: z.string().trim().min(1).max(2000).optional(),
     options: z.array(z.string().trim().min(1).max(128)).max(16).optional(),
+    canAlwaysAllow: z.boolean().optional(),
     timestamp: isoTimestamp,
   }),
   z.strictObject({
@@ -441,6 +446,13 @@ export const desktopWsClientMessageSchema = z.discriminatedUnion("type", [
     id: nonEmptyId,
     sessionId: nonEmptyId,
     turnId: nonEmptyId.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("session.respond_approval"),
+    id: nonEmptyId,
+    sessionId: nonEmptyId,
+    requestId: nonEmptyId,
+    decision: agentApprovalDecisionSchema,
   }),
   z.strictObject({
     type: z.literal("session.stop"),
