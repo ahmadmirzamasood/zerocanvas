@@ -57,3 +57,36 @@ test("right-click menus on the canvas and in the layers panel", async ({ page, c
   await page.getByRole("menuitem", { name: /Keyboard shortcuts/ }).click();
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
 });
+
+// P11-19: a closed menu used to stay on the page while it faded out. A right-click on that spot
+// landed on the old menu and was lost, which made the test above fail in CI. Slowing down any
+// closing animation makes that certain.
+test("right-click works where a menu has just closed", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Quick menus", templateId: "landing" });
+  await expect(page.getByTestId("zoom-level")).not.toHaveText("100%");
+  await expect(sections(page)).toHaveCount(3);
+  await page.addStyleTag({
+    content:
+      '[data-slot^="context-menu"][data-state="closed"] { animation-duration: 3s !important; }',
+  });
+
+  // This menu opens from the layers panel and reaches over the canvas beside the frame.
+  await page
+    .getByRole("tree", { name: "Desktop layers" })
+    .getByRole("button", { name: /^Features/ })
+    .first()
+    .click({ button: "right" });
+  const openMenu = page.locator('[role="menu"][data-state="open"]');
+  const frame = await page.locator('[data-frame="desktop"]').boundingBox();
+  const menu = await openMenu.boundingBox();
+  if (!frame || !menu) throw new Error("no box");
+  const spot = { x: frame.x - 40, y: menu.y + menu.height / 2 };
+  expect(spot.x).toBeGreaterThan(menu.x);
+  expect(spot.x).toBeLessThan(menu.x + menu.width);
+  await openMenu.getByRole("menuitem", { name: /Delete selection/ }).click();
+  await expect(sections(page)).toHaveCount(2);
+
+  await page.mouse.click(spot.x, spot.y, { button: "right" });
+  await expect(openMenu).toHaveAttribute("aria-label", "Canvas actions", { timeout: 5_000 });
+});
