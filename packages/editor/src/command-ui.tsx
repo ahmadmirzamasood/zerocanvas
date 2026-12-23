@@ -85,6 +85,7 @@ export function CommandPalette(props: {
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const results = useMemo(
     () => searchCommands(props.commands, query).filter((c) => c.enabled?.() ?? true),
     [props.commands, query],
@@ -94,6 +95,9 @@ export function CommandPalette(props: {
       setQuery("");
       setActive(0);
     }
+    // The dialog stays mounted while it fades out. Give up the focus now, so a paste or shortcut
+    // in that time reaches the editor instead of the search box (P11-16).
+    else inputRef.current?.blur();
   }, [props.open]);
   const run = (c: Command | undefined) => {
     if (!c) return;
@@ -109,6 +113,7 @@ export function CommandPalette(props: {
       >
         <DialogTitle className="sr-only">Commands</DialogTitle>
         <input
+          ref={inputRef}
           role="combobox"
           aria-expanded
           aria-controls="command-results"

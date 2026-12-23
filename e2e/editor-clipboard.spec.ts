@@ -162,3 +162,28 @@ test("an image pasted into another project keeps its file (P4B-12)", async ({ pa
     other.getByTestId("assets-panel").getByRole("button", { name: "Insert blue.svg" }),
   ).toHaveCount(0);
 });
+
+// P11-16: the palette fades out for 200 ms after a command runs. Its search box must not keep the
+// focus for that time, or a quick paste lands in it and is lost.
+test("a paste right after a palette command goes to the page", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Quick paste", templateId: "landing" });
+  await selectLayer(page, /^Hero/);
+  await page.keyboard.press("ControlOrMeta+c");
+  // A slow fade, so the paste always arrives while the palette is closing.
+  await page.addStyleTag({
+    content: '[data-slot="dialog-content"] { animation-duration: 30s !important; }',
+  });
+
+  await page.getByRole("button", { name: "Commands" }).click();
+  await page.keyboard.type("add page");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await sections(page)).length).toBe(0);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(async () => (await sections(page)).length).toBe(1);
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveAttribute(
+    "data-state",
+    "closed",
+  );
+});
