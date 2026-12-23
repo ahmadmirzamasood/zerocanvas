@@ -36,6 +36,64 @@ function apply(loro: LoroDoc, ops: unknown[]) {
   return r;
 }
 
+describe("uppercase colors", () => {
+  // Agents often write #FFFFFF. Equal colors must be stored as equal strings.
+  const cases: [string, unknown][] = [
+    [
+      "setProp",
+      { op: "setProp", nodeId: "title", breakpoint: "desktop", key: "textColor", value: "#ABCDEF" },
+    ],
+    [
+      "setProp (nested)",
+      {
+        op: "setProp",
+        nodeId: "hero",
+        breakpoint: "mobile",
+        key: "fill",
+        value: { type: "solid", color: "#ABCDEF" },
+      },
+    ],
+    [
+      "setInstanceOverride",
+      {
+        op: "setInstanceOverride",
+        nodeId: "card",
+        kind: "nodes",
+        key: "cardTitle",
+        value: { style: { desktop: { textColor: "#ABCDEF" } } },
+      },
+    ],
+    [
+      "insertNodes",
+      {
+        op: "insertNodes",
+        parentId: "hero",
+        index: 0,
+        nodes: [
+          {
+            id: "up",
+            type: "text",
+            name: "",
+            tag: "p",
+            style: { desktop: { textColor: "#ABCDEF" } },
+            content: [{ text: "Hi" }],
+          },
+        ],
+      },
+    ],
+  ];
+
+  it.each(cases)("%s stores lowercase", (_name, op) => {
+    const loro = seeded(kitchenSink());
+    const r = apply(loro, [op]);
+    // Read the raw Loro data: `loroToDocument` could hide an unconverted value.
+    const stored = JSON.stringify(loro.toJSON());
+    expect(stored).toContain("#abcdef");
+    expect(stored).not.toContain("#ABCDEF");
+    expect(canonical(r.doc)).toBe(canonical(loroToDocument(loro)));
+  });
+});
+
 describe("document ↔ Loro round trip", () => {
   it.each(Object.entries(validFixtures()))("%s survives seeding and reading back", (_name, doc) => {
     const loro = seeded(doc as ProjectDocument);

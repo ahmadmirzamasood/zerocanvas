@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { activeBreakpoints, BREAKPOINT_RANGES, DEFAULT_BREAKPOINT_WIDTHS } from "./breakpoints.ts";
 import { createDocument, newId } from "./defaults.ts";
-import { type ProjectDocument, validateDocument } from "./document.ts";
+import { type ProjectDocument, parseDocument, validateDocument } from "./document.ts";
 import { templateDocument } from "./templates.ts";
 
 import { FIXTURE_PROJECT_ID as projectId, richDoc } from "./testing/fixtures.ts";
@@ -115,10 +115,16 @@ describe("invalid documents", () => {
     expectInvalid((d) => Object.assign(d, { id: "nope" }), /^id/);
   });
 
+  it("accepts uppercase colors and stores them in lowercase", () => {
+    const doc = richDoc();
+    Object.assign(doc.nodes.title?.style.desktop as object, { textColor: "#ABCDEF80" });
+    expect(parseDocument(doc).nodes.title?.style.desktop.textColor).toBe("#abcdef80");
+  });
+
   it("rejects bad values", () => {
     expectInvalid(
       (d) => Object.assign(d.nodes.title?.style.desktop as object, { textColor: "#FFF" }),
-      /lowercase hex color/,
+      /hex color/,
     );
     expectInvalid(
       (d) => Object.assign(d.nodes.title?.style.desktop as object, { fontWeight: 450 }),

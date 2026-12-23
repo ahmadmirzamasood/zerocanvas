@@ -13,10 +13,14 @@ export type Id = z.infer<typeof idSchema>;
 /** Project ids come from D1 (UUIDv7). */
 export const projectIdSchema = z.uuid();
 
-/** Lowercase hex only, so equal colors are equal strings (deterministic output). */
+/**
+ * Accepts either case (agents often write `#FFFFFF`) and converts to lowercase, so equal colors
+ * are equal strings (deterministic output). Write the parsed value, never the input.
+ */
 export const colorSchema = z
   .string()
-  .regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/, "Expected a lowercase hex color (#rrggbb or #rrggbbaa)");
+  .regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "Expected a hex color (#rrggbb or #rrggbbaa)")
+  .toLowerCase();
 
 export const varRefSchema = z.strictObject({ var: idSchema });
 export type VarRef = z.infer<typeof varRefSchema>;
