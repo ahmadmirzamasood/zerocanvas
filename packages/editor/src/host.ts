@@ -25,6 +25,7 @@ import type {
   VercelPublishInput,
   VercelPublishStatus,
 } from "@zerocanvas/protocol";
+import type { AgentActivity } from "./agent/agent-activity.ts";
 
 export type SyncSummary = {
   status: "loading" | "connecting" | "online" | "offline";
@@ -176,6 +177,8 @@ export type DesktopAgentHost = {
   usageLimitRecovery?: UsageLimitRecovery | null;
   onCancelRecovery?: (recoveryId: string) => void;
   running?: boolean;
+  /** What the agent is doing in the current turn; null between turns. */
+  activity?: AgentActivity | null;
   /** Project-scoped ZeroCanvas MCP connection status on Desktop (P11-5). */
   mcpStatus?: DesktopMcpStatus | null;
   /** The approval page is open in the browser and the user has not answered yet. */

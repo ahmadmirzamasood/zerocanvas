@@ -139,6 +139,32 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
     return { args, stdinText: finalPrompt, ...(env ? { env } : {}) };
   }
 
+  /**
+   * Reports a thinking, text or tool block when Claude starts it. Writing a large tool call can take
+   * half a minute, so waiting for the full message would leave the user watching nothing.
+   */
+  private translateBlockStart(
+    sessionId: string,
+    turn: ActiveTurnState,
+    block: Record<string, unknown> | null,
+    timestamp: string,
+  ): ProviderRuntimeEvent[] {
+    const base = { sessionId, turnId: turn.turnId, timestamp };
+    if (block?.type === "tool_use" && typeof block.id === "string") {
+      if (turn.toolNames.has(block.id)) return [];
+      const toolName = displayToolName(block.name);
+      turn.toolNames.set(block.id, toolName);
+      return [{ ...base, type: "turn.tool", toolName, status: "started" }];
+    }
+    if (block?.type === "thinking") {
+      return [{ ...base, type: "turn.delta", text: "", channel: "thinking" }];
+    }
+    if (block?.type === "text" && turn.outputParts.length > 0) {
+      return [{ ...base, type: "turn.delta", text: "\n\n", channel: "assistant" }];
+    }
+    return [];
+  }
+
   protected translateNativeEvent(
     sessionId: string,
     turn: ActiveTurnState,
@@ -152,6 +178,9 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
 
     if (type === "stream_event") {
       const event = asRecord(payload.event);
+      if (event?.type === "content_block_start") {
+        return this.translateBlockStart(sessionId, turn, asRecord(event.content_block), timestamp);
+      }
       const delta = event?.type === "content_block_delta" ? asRecord(event.delta) : null;
       const thinking = delta?.type === "thinking_delta";
       const text = thinking ? delta.thinking : delta?.type === "text_delta" ? delta.text : null;
@@ -168,24 +197,15 @@ export class ClaudeCodeAdapter extends BaseCliProviderAdapter {
       ];
     }
 
-    // Text in `assistant` messages already arrived as stream events; only tool calls are new.
+    // Text in `assistant` messages already arrived as stream events, as did most tool calls.
     if (type === "assistant" || type === "user") {
       const content = asRecord(payload.message)?.content;
       if (!Array.isArray(content)) return [];
       const events: ProviderRuntimeEvent[] = [];
       for (const item of content) {
         const block = asRecord(item);
-        if (block?.type === "tool_use" && typeof block.id === "string") {
-          const toolName = displayToolName(block.name);
-          turn.toolNames.set(block.id, toolName);
-          events.push({
-            type: "turn.tool",
-            sessionId,
-            turnId: turn.turnId,
-            toolName,
-            status: "started",
-            timestamp,
-          });
+        if (block?.type === "tool_use") {
+          events.push(...this.translateBlockStart(sessionId, turn, block, timestamp));
         } else if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
           events.push({
             type: "turn.tool",

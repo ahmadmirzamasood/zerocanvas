@@ -1,4 +1,5 @@
 /** Design View: editor shell, canvas, tools, selection, panels, inspector (ARCHITECTURE §8). */
+export { type AgentActivity, nextAgentActivity } from "./agent/agent-activity.ts";
 export {
   ComposerEffortBars,
   type ComposerEffortBarsProps,

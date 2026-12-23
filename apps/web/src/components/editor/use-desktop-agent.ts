@@ -5,7 +5,7 @@
  * Electron (`window.zerocanvasDesktop`, P11-3/P11-5). Returns `undefined` in hosted web mode so
  * the editor's Agents panel stays unchanged on the web.
  */
-import type { DesktopAgentHost } from "@zerocanvas/editor";
+import { type AgentActivity, type DesktopAgentHost, nextAgentActivity } from "@zerocanvas/editor";
 import {
   type AgentModelSelection,
   DEFAULT_MODEL_CATALOG,
@@ -56,6 +56,7 @@ export function useDesktopAgentHost(
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [awaitingAccess, setAwaitingAccess] = useState(false);
   const [running, setRunning] = useState(false);
+  const [activity, setActivity] = useState<AgentActivity | null>(null);
   const [outputText, setOutputText] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -233,6 +234,8 @@ export function useDesktopAgentHost(
 
       if (msg.type === "provider.event") {
         const ev = msg.event;
+        const now = Date.now();
+        setActivity((prev) => nextAgentActivity(prev, ev, now));
         if (ev.type === "turn.started") {
           setRunning(true);
           setOutputText("");
@@ -254,6 +257,7 @@ export function useDesktopAgentHost(
       }
 
       if (msg.type === "error") {
+        setActivity(null);
         pendingPromptRef.current = null;
         setRunning(false);
         setMcpError(msg.message);
@@ -267,6 +271,7 @@ export function useDesktopAgentHost(
       pendingPromptRef.current = null;
       accessPromptRef.current = null;
       setAwaitingAccess(false);
+      setActivity(null);
       setUsageLimitRecovery(null);
       wsRef.current = null;
       ws.close();
@@ -421,6 +426,7 @@ export function useDesktopAgentHost(
       usageLimitRecovery,
       onCancelRecovery,
       running,
+      activity,
       mcpStatus,
       awaitingAccess,
       onConnectMcp,
@@ -441,6 +447,7 @@ export function useDesktopAgentHost(
     usageLimitRecovery,
     onCancelRecovery,
     running,
+    activity,
     mcpStatus,
     awaitingAccess,
     onConnectMcp,
