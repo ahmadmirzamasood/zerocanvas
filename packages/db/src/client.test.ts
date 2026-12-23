@@ -72,9 +72,15 @@ describe("three processes writing to one local database", () => {
       persist: { path: dir },
       remoteBindings: false,
     });
-  let proxies: Awaited<ReturnType<typeof open>>[] = [];
+  const proxies: Awaited<ReturnType<typeof open>>[] = [];
   beforeAll(async () => {
-    proxies = await Promise.all([open(), open(), open()]);
+    // One at a time, each using the database once: processes that start together can lock each
+    // other out while they set up the file, and then fail to start.
+    for (let i = 0; i < 3; i++) {
+      const proxy = await open();
+      proxies.push(proxy);
+      await createDb(proxy.env.DB).run(sql`select 1`);
+    }
   }, 60_000);
   afterAll(async () => {
     await Promise.all(proxies.map((p) => p.dispose()));
