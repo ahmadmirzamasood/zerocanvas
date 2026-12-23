@@ -26,6 +26,10 @@ export function DesktopSignIn({
   failed: boolean;
 }) {
   const [pending, setPending] = useState(false);
+  // Disabled until hydrated, so an early click isn't lost (P11-17).
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const disabled = !hydrated || pending;
   const [error, setError] = useState<string | null>(
     failed ? "That sign-in didn't work. Try again." : null,
   );
@@ -42,12 +46,15 @@ export function DesktopSignIn({
     }
   };
 
+  const { provider } = request;
   const chooseAccount = () =>
     run(async () => {
+      // An emailed link is for one account.
+      if (provider === "email") return null;
       const query = new URLSearchParams({ ...request, port: String(request.port) });
       const here = `${DESKTOP_SIGN_IN_PATH}?${query}`;
       const { error } = await authClient.signIn.social({
-        provider: request.provider,
+        provider,
         callbackURL: here,
         errorCallbackURL: `${here}&failed=1`,
       });
@@ -92,13 +99,15 @@ export function DesktopSignIn({
       </div>
       <div className="grid gap-2">
         {email ? (
-          <Button type="button" disabled={pending} onClick={openApp}>
+          <Button type="button" disabled={disabled} onClick={openApp}>
             Continue to the app
           </Button>
         ) : null}
-        <Button type="button" variant="outline" disabled={pending} onClick={chooseAccount}>
-          {email ? "Use another account" : "Continue"}
-        </Button>
+        {provider === "email" ? null : (
+          <Button type="button" variant="outline" disabled={disabled} onClick={chooseAccount}>
+            {email ? "Use another account" : "Continue"}
+          </Button>
+        )}
       </div>
       {error ? (
         <p role="alert" className="text-sm text-destructive">

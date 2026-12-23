@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { ownClientIp, signInWithMock, unique } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { holdBackScripts, ownClientIp, signInWithMock, unique } from "./helpers";
 
 // Billing against the local mock Polar (ZEROCANVAS_BILLING_MOCK=1): checkout and the portal are
 // local pages, and every plan change arrives as a signed webhook at the real endpoint.
@@ -10,17 +10,6 @@ test.beforeEach(async ({ context, page }) => {
   await ownClientIp(context);
   await signInWithMock(page, unique("billing"));
 });
-
-/** Holds back the page's scripts, not its CSS, so its buttons show long before React runs. */
-async function holdBackScripts(page: Page) {
-  await page.route(
-    (url) => url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js"),
-    async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
-      await route.continue();
-    },
-  );
-}
 
 test("upgrade, cancel and downgrade: only signed webhooks change the plan", async ({
   page,
