@@ -32,9 +32,18 @@ export class BuildSandbox extends Sandbox {
   }
 }
 
+/** Enough short-lived objects to make V8 collect whatever nothing refers to any more. */
+async function collectGarbage(): Promise<void> {
+  for (let round = 0; round < 40; round++) {
+    Array.from({ length: 20_000 }, (_, i) => ({ i, text: `${round}-${i}` }));
+    await scheduler.wait(5);
+  }
+}
+
 /**
  * POST a source tar; the answer is the built site, with the rest of the result in a header.
- * `x-google: unreachable` builds without Google Fonts.
+ * `x-google: unreachable` builds without Google Fonts. `x-read: late` collects garbage before
+ * the site is read.
  */
 export default {
   async fetch(request, env): Promise<Response> {
@@ -45,6 +54,7 @@ export default {
     const result = await (request.headers.get("x-google") === "unreachable"
       ? sandbox.buildOffline(source, options)
       : sandbox.build(source, options));
+    if (request.headers.get("x-read") === "late") await collectGarbage();
     const { ok, ms, log } = result;
     const info = {
       ok,

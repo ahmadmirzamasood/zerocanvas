@@ -137,11 +137,18 @@ export class BuildSandbox extends DurableObject<Env> {
         },
       );
       const { readable, writable } = new IdentityTransformStream();
+      // The runtime stops forwarding a command's output, without an error, once its process object
+      // is garbage collected; holding only `stdout` loses the site (P9-1b). Waiting for the exit
+      // code keeps the process, and an archive that failed errors the stream.
+      const exit = archive.exitCode;
+      const send = async () => {
+        const stdout = archive.stdout as ReadableStream<Uint8Array>;
+        await stdout.pipeTo(writable, { preventClose: true });
+        if ((await exit) !== 0) throw new Error("The site could not be archived");
+        await writable.close();
+      };
       this.ctx.waitUntil(
-        Promise.race([
-          (archive.stdout as ReadableStream<Uint8Array>).pipeTo(writable),
-          scheduler.wait(READ_MS),
-        ])
+        Promise.race([send().catch((e) => writable.abort(e)), scheduler.wait(READ_MS)])
           .catch(() => {})
           .then(() => container.destroy())
           .catch(() => {}),
