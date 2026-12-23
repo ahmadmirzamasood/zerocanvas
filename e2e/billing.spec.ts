@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { ownClientIp, signInWithMock, unique } from "./helpers";
 
 // Billing against the local mock Polar (ZEROCANVAS_BILLING_MOCK=1): checkout and the portal are
@@ -10,6 +10,17 @@ test.beforeEach(async ({ context, page }) => {
   await ownClientIp(context);
   await signInWithMock(page, unique("billing"));
 });
+
+/** Holds back the page's scripts, not its CSS, so its buttons show long before React runs. */
+async function holdBackScripts(page: Page) {
+  await page.route(
+    (url) => url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js"),
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.continue();
+    },
+  );
+}
 
 test("upgrade, cancel and downgrade: only signed webhooks change the plan", async ({
   page,
@@ -117,13 +128,7 @@ test("upgrade, cancel and downgrade: only signed webhooks change the plan", asyn
 // nothing (React replays clicks only once its runtime is running), which made the test above
 // fail in CI. Holding back the page's scripts, not its CSS, makes that early click certain.
 test("mock billing buttons wait for hydration", async ({ page }) => {
-  await page.route(
-    (url) => url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js"),
-    async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
-      await route.continue();
-    },
-  );
+  await holdBackScripts(page);
   const back = encodeURIComponent(`${ORIGIN}/settings/billing`);
   await page.goto(`/dev/billing/portal?return=${back}`, { waitUntil: "commit" });
   const posted = page.waitForRequest(
@@ -134,6 +139,15 @@ test("mock billing buttons wait for hydration", async ({ page }) => {
   await page.getByRole("button", { name: "End now (as if the period ended)" }).click();
   await posted;
   await expect(page).toHaveURL(/\/settings\/billing$/);
+});
+
+// P11-17: the billing page itself did the same: a click on "Manage billing" or "Upgrade" before
+// React had loaded was lost.
+test("billing page buttons wait for hydration", async ({ page }) => {
+  await holdBackScripts(page);
+  await page.goto("/settings/billing", { waitUntil: "commit" });
+  await page.getByRole("button", { name: "Upgrade monthly" }).click();
+  await expect(page).toHaveURL(/\/dev\/billing\/checkout/);
 });
 
 test("14-day trial: once per account, no card", async ({ page }) => {
