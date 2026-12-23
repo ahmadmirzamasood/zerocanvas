@@ -38,7 +38,12 @@ export function BillingPanel({ initial }: { initial: BillingStatus }) {
   const params = useSearchParams();
   const returning = params.get("checkout");
   const [status, setStatus] = useState(initial);
+  // The server HTML shows the buttons before React has loaded, and a click then is lost.
+  // Disabled until hydrated, so a click always counts (P11-17).
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const [pending, setPending] = useState<string | null>(null);
+  const disabled = !hydrated || pending !== null;
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<"waiting" | "slow" | null>(
     returning && initial.plan === "free" ? "waiting" : null,
@@ -123,7 +128,7 @@ export function BillingPanel({ initial }: { initial: BillingStatus }) {
         </p>
         {status.subscription && status.canManage ? (
           <div>
-            <Button variant="outline" onClick={portal} disabled={pending !== null}>
+            <Button variant="outline" onClick={portal} disabled={disabled}>
               {pending === "portal" ? "Opening…" : "Manage billing"}
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">
@@ -157,7 +162,7 @@ export function BillingPanel({ initial }: { initial: BillingStatus }) {
                     <p className="text-base font-semibold">{p.label}</p>
                     <p className="text-xs text-muted-foreground">{p.detail}</p>
                   </div>
-                  <Button onClick={() => checkout(p.key)} disabled={pending !== null}>
+                  <Button onClick={() => checkout(p.key)} disabled={disabled}>
                     {pending === p.key
                       ? "Opening checkout…"
                       : p.key === "pro-yearly"
@@ -170,7 +175,7 @@ export function BillingPanel({ initial }: { initial: BillingStatus }) {
           )}
           {status.trialAvailable && status.canManage ? (
             <div className="flex flex-wrap items-center gap-3 border-t pt-4">
-              <Button variant="outline" onClick={trial} disabled={pending !== null}>
+              <Button variant="outline" onClick={trial} disabled={disabled}>
                 {pending === "trial" ? "Starting…" : "Start 14-day free trial"}
               </Button>
               <span className="text-xs text-muted-foreground">
