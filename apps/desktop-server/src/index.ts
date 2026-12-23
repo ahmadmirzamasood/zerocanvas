@@ -15,6 +15,10 @@ import { createDesktopServer } from "./server.ts";
 redactLogs();
 
 const token = process.env.ZEROCANVAS_DESKTOP_TOKEN ?? "";
+// Agent CLIs and connectors inherit this environment. The token opens every connected project, so it
+// must not reach them, and Electron's node flag would break any Electron-based tool they start.
+delete process.env.ZEROCANVAS_DESKTOP_TOKEN;
+delete process.env.ELECTRON_RUN_AS_NODE;
 const allowedOrigins = process.env.ZEROCANVAS_DESKTOP_ALLOWED_ORIGINS ?? "";
 const rawPort = process.env.ZEROCANVAS_DESKTOP_PORT;
 const port = rawPort ? Number(rawPort) : 0;
@@ -39,6 +43,7 @@ const handle = await createDesktopServer({
   port,
   registry,
   mcpManager,
+  workspacesDir: join(cacheDir, "workspaces"),
   autoDetectOnStart: true,
 });
 

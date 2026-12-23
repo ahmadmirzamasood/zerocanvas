@@ -237,6 +237,16 @@ export class ClaudeUsageFetcher implements ProviderUsageFetcher {
         });
       }
 
+      // Released versions have no `usage` command (checked with 2.1.299), so this isn't a fault.
+      if (/\bunknown (?:option|command)\b/.test(combined)) {
+        return providerUsageSnapshotSchema.parse({
+          ...base,
+          status: "unavailable",
+          detail: "This version of Claude Code doesn't report usage.",
+          windows: [],
+        });
+      }
+
       return providerUsageSnapshotSchema.parse({
         ...base,
         status: "error",

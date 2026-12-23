@@ -59,6 +59,29 @@ export function isTrustedSenderOrigin(senderUrl: string | undefined, appOrigin: 
   }
 }
 
+/**
+ * Adds the loopback runtime to a page's `connect-src`. The hosted app's CSP stays closed to
+ * loopback for everyone else; only this shell knows the runtime's port.
+ */
+export function allowRuntimeInCsp(policy: string, runtimeOrigins: readonly string[]): string {
+  const directives = policy
+    .split(";")
+    .map((d) => d.trim())
+    .filter(Boolean);
+  const valuesOf = (name: string) =>
+    directives
+      .find((d) => d.toLowerCase().split(/\s+/)[0] === name)
+      ?.split(/\s+/)
+      .slice(1);
+  const current = valuesOf("connect-src") ?? valuesOf("default-src");
+  if (!current) return policy;
+  const allowed = [...current.filter((v) => v !== "'none'"), ...runtimeOrigins];
+  return [
+    ...directives.filter((d) => !/^connect-src(\s|$)/i.test(d)),
+    `connect-src ${allowed.join(" ")}`,
+  ].join("; ");
+}
+
 /** Allows opening external http(s) URLs in the user's OS browser while rejecting file/js schemes. */
 export function isSafeExternalUrl(rawUrl: string): boolean {
   try {

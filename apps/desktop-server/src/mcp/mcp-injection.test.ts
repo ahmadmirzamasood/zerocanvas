@@ -49,8 +49,13 @@ const cfgIdx = args.indexOf("--mcp-config");
 const cfgPath = cfgIdx >= 0 ? args[cfgIdx + 1] : "";
 const cfg = cfgPath ? JSON.parse(readFileSync(cfgPath, "utf8")) : null;
 const zc = cfg?.mcpServers?.zerocanvas;
+const context = args[args.indexOf("--append-system-prompt") + 1] ?? "";
+if (!context.includes("projectId proj_demo")) {
+  console.log(JSON.stringify({ type: "result", is_error: true, result: "missing project context" }));
+  process.exit(1);
+}
 if (!zc) {
-  console.log(JSON.stringify({ type: "result", is_error: true, error: "missing zerocanvas mcp" }));
+  console.log(JSON.stringify({ type: "result", is_error: true, result: "missing zerocanvas mcp" }));
   process.exit(1);
 }
 if (zc.type === "http") {
@@ -63,7 +68,7 @@ if (zc.type === "http") {
   console.log(JSON.stringify({ type: "result", result: JSON.stringify({ cfgPath, transport: "http", reply: body.result }) }));
   process.exit(0);
 }
-console.log(JSON.stringify({ type: "result", is_error: true, error: "unexpected transport" }));
+console.log(JSON.stringify({ type: "result", is_error: true, result: "unexpected transport" }));
 process.exit(1);
 `;
 
@@ -73,13 +78,17 @@ const args = process.argv.slice(2);
 // Ensure bearer token never appeared in CLI arguments.
 const rawArgs = args.join(" ");
 if (rawArgs.includes("oauth-access-token-secret")) {
-  console.log(JSON.stringify({ type: "turn.failed", code: "TOKEN_LEAKED", message: "Bearer token leaked in argv" }));
+  console.log(JSON.stringify({ type: "turn.failed", error: { message: "Bearer token leaked in argv" } }));
+  process.exit(1);
+}
+if (!args.some((a) => a.startsWith("developer_instructions=") && a.includes("projectId proj_demo"))) {
+  console.log(JSON.stringify({ type: "turn.failed", error: { message: "missing project context" } }));
   process.exit(1);
 }
 const cmdArg = args.find((a) => a.startsWith("mcp_servers.zerocanvas.command="));
 const argsArg = args.find((a) => a.startsWith("mcp_servers.zerocanvas.args="));
 if (!cmdArg || !argsArg) {
-  console.log(JSON.stringify({ type: "turn.failed", code: "MISSING_MCP", message: "Missing codex stdio MCP args" }));
+  console.log(JSON.stringify({ type: "turn.failed", error: { message: "Missing codex stdio MCP args" } }));
   process.exit(1);
 }
 const command = JSON.parse(cmdArg.slice(cmdArg.indexOf("=") + 1));
@@ -92,7 +101,8 @@ proxy.stdin.end();
 await new Promise((resolve) => proxy.once("close", resolve));
 const line = out.trim().split("\\n")[0] ?? "{}";
 const parsed = JSON.parse(line);
-console.log(JSON.stringify({ type: "turn.completed", outputText: JSON.stringify({ transport: "stdio", reply: parsed.result }) }));
+console.log(JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: JSON.stringify({ transport: "stdio", reply: parsed.result }) } }));
+console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }));
 process.exit(0);
 `;
 

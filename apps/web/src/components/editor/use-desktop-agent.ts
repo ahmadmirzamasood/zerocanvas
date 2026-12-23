@@ -24,6 +24,7 @@ import {
   type UsageLimitRecovery,
 } from "@zerocanvas/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { selectReadyAgent } from "./desktop-agent-selection";
 
 type DesktopPreloadWindow = Window & {
   zerocanvasDesktop?: {
@@ -53,13 +54,17 @@ export function useDesktopAgentHost(
   const [usageLimitRecovery, setUsageLimitRecovery] = useState<UsageLimitRecovery | null>(null);
   const [mcpStatus, setMcpStatus] = useState<DesktopMcpStatus | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  const [awaitingAccess, setAwaitingAccess] = useState(false);
   const [running, setRunning] = useState(false);
   const [outputText, setOutputText] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const sessionProviderRef = useRef<AgentModelSelection["provider"] | null>(null);
+  /** Sent as soon as the session starts. */
   const pendingPromptRef = useRef<string | null>(null);
+  /** Sent as soon as the user approves access to this project. */
+  const accessPromptRef = useRef<string | null>(null);
   const selectionRef = useRef<AgentModelSelection>(selection);
   selectionRef.current = selection;
   const reqCounterRef = useRef(0);
@@ -68,6 +73,28 @@ export function useDesktopAgentHost(
     reqCounterRef.current += 1;
     return `${prefix}-${reqCounterRef.current}`;
   }, []);
+
+  const startSession = useCallback(
+    (ws: WebSocket, prompt: string) => {
+      const previous = sessionIdRef.current;
+      if (previous) {
+        ws.send(JSON.stringify({ type: "session.stop", id: nextId("end"), sessionId: previous }));
+        sessionIdRef.current = null;
+      }
+      sessionProviderRef.current = selectionRef.current.provider;
+      pendingPromptRef.current = prompt;
+      ws.send(
+        JSON.stringify({
+          type: "session.start",
+          id: nextId("start"),
+          cwd: ".",
+          projectId,
+          selection: selectionRef.current,
+        }),
+      );
+    },
+    [nextId, projectId],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -100,6 +127,9 @@ export function useDesktopAgentHost(
         if (parsed.success && !stopped) {
           setProviders(parsed.data.providers);
           setCatalog(parsed.data.catalog);
+          setSelection((prev) =>
+            selectReadyAgent(prev, parsed.data.providers, parsed.data.catalog),
+          );
         }
       })
       .catch(() => {});
@@ -145,12 +175,19 @@ export function useDesktopAgentHost(
         const snap: DesktopProvidersSnapshot = msg.snapshot;
         setProviders(snap.providers);
         setCatalog(snap.catalog);
+        setSelection((prev) => selectReadyAgent(prev, snap.providers, snap.catalog));
         return;
       }
 
       if (msg.type === "mcp.status" && msg.status.projectId === projectId) {
         setMcpStatus(msg.status);
-        if (msg.status.connected) setMcpError(null);
+        if (msg.status.connected) {
+          setMcpError(null);
+          setAwaitingAccess(false);
+          const prompt = accessPromptRef.current;
+          accessPromptRef.current = null;
+          if (prompt) startSession(ws, prompt);
+        }
         return;
       }
 
@@ -176,7 +213,7 @@ export function useDesktopAgentHost(
         return;
       }
 
-      if (msg.type === "session.ack" && !msg.turnId) {
+      if (msg.type === "session.ack" && msg.id.startsWith("start-")) {
         sessionIdRef.current = msg.sessionId;
         const queuedPrompt = pendingPromptRef.current;
         if (queuedPrompt && ws.readyState === WebSocket.OPEN) {
@@ -228,16 +265,19 @@ export function useDesktopAgentHost(
       sessionIdRef.current = null;
       sessionProviderRef.current = null;
       pendingPromptRef.current = null;
+      accessPromptRef.current = null;
+      setAwaitingAccess(false);
       setUsageLimitRecovery(null);
       wsRef.current = null;
       ws.close();
     };
-  }, [bridge, projectId, nextId]);
+  }, [bridge, projectId, nextId, startSession]);
 
-  const onConnectMcp = useCallback(async () => {
+  /** Connects this project, opening the approval page when the user has not approved it yet. */
+  const connectMcp = useCallback(async (): Promise<"connected" | "waiting" | "failed"> => {
     if (!bridge || !mcpUrl) {
       setMcpError("ZeroCanvas MCP URL is not configured on this server.");
-      return;
+      return "failed";
     }
     setMcpError(null);
     try {
@@ -255,21 +295,29 @@ export function useDesktopAgentHost(
       });
       if (!res.ok) {
         setMcpError("Could not start ZeroCanvas MCP connection. Try again.");
-        return;
+        return "failed";
       }
       const parsed = desktopMcpConnectResponseSchema.safeParse(await res.json());
       if (!parsed.success) {
         setMcpError("Received an unexpected MCP response.");
-        return;
+        return "failed";
       }
       setMcpStatus(parsed.data.mcpStatus);
       if (parsed.data.status === "needs_consent") {
+        setAwaitingAccess(true);
         window.open(parsed.data.authUrl, "_blank", "noopener,noreferrer");
+        return "waiting";
       }
+      return "connected";
     } catch {
       setMcpError("Could not reach the local ZeroCanvas Desktop runtime.");
+      return "failed";
     }
   }, [bridge, mcpUrl, projectId, selection.provider]);
+
+  const onConnectMcp = useCallback(async () => {
+    await connectMcp();
+  }, [connectMcp]);
 
   const onSendPrompt = useCallback(
     async (prompt: string) => {
@@ -282,7 +330,9 @@ export function useDesktopAgentHost(
       setRunning(true);
 
       const canReuse =
-        sessionIdRef.current !== null && sessionProviderRef.current === selection.provider;
+        mcpStatus?.connected === true &&
+        sessionIdRef.current !== null &&
+        sessionProviderRef.current === selection.provider;
       if (canReuse && sessionIdRef.current) {
         ws.send(
           JSON.stringify({
@@ -296,19 +346,19 @@ export function useDesktopAgentHost(
         return;
       }
 
-      sessionProviderRef.current = selection.provider;
-      pendingPromptRef.current = prompt;
-      ws.send(
-        JSON.stringify({
-          type: "session.start",
-          id: nextId("start"),
-          cwd: ".",
-          projectId,
-          selection,
-        }),
-      );
+      if (mcpStatus?.connected) {
+        startSession(ws, prompt);
+        return;
+      }
+      // First message in this project: ask for access, then send it once the user approves.
+      accessPromptRef.current = prompt;
+      const outcome = await connectMcp();
+      if (outcome === "waiting" || accessPromptRef.current !== prompt) return;
+      accessPromptRef.current = null;
+      if (outcome === "connected") startSession(ws, prompt);
+      else setRunning(false);
     },
-    [bridge, nextId, projectId, selection],
+    [bridge, connectMcp, mcpStatus, nextId, selection, startSession],
   );
 
   const onCancelRecovery = useCallback(
@@ -328,6 +378,12 @@ export function useDesktopAgentHost(
   );
 
   const onStopTurn = useCallback(() => {
+    if (accessPromptRef.current) {
+      accessPromptRef.current = null;
+      setAwaitingAccess(false);
+      setRunning(false);
+      return;
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || !sessionIdRef.current) return;
     ws.send(
@@ -366,6 +422,7 @@ export function useDesktopAgentHost(
       onCancelRecovery,
       running,
       mcpStatus,
+      awaitingAccess,
       onConnectMcp,
       mcpError,
       outputText,
@@ -385,6 +442,7 @@ export function useDesktopAgentHost(
     onCancelRecovery,
     running,
     mcpStatus,
+    awaitingAccess,
     onConnectMcp,
     mcpError,
     outputText,

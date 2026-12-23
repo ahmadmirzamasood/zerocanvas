@@ -24,8 +24,8 @@ import {
   desktopMcpConnectorsSnapshotSchema,
   desktopMcpConnectorUpsertRequestSchema,
 } from "@zerocanvas/protocol";
-import { terminateOwnedProcessTree } from "../providers/acp-runtime.ts";
 import { buildSpawnTarget } from "../providers/probe.ts";
+import { terminateProcessTree } from "../providers/process-tree.ts";
 import type { ExternalMcpServerDescriptor } from "../providers/types.ts";
 import { AMBIENT_PROVIDER_CREDENTIAL_VARS, sanitizeUsageDetail } from "../usage/credentials.ts";
 
@@ -152,7 +152,7 @@ export class McpConnectorManager {
 
     const existing = this.entries.get(id);
     if (existing?.stdio) {
-      this.teardownStdio(existing);
+      void this.teardownStdio(existing);
     }
 
     const token = this.tokens.get(id);
@@ -201,7 +201,7 @@ export class McpConnectorManager {
     const entry = this.entries.get(id);
     if (!entry) return null;
     if (entry.stdio) {
-      this.teardownStdio(entry);
+      await this.teardownStdio(entry);
     }
     entry.status = {
       ...entry.status,
@@ -353,9 +353,10 @@ export class McpConnectorManager {
 
   /** Terminates all owned stdio connector process trees (called on app exit). */
   async stopAll(): Promise<void> {
+    const terminated: Promise<void>[] = [];
     for (const entry of this.entries.values()) {
       if (entry.stdio) {
-        this.teardownStdio(entry);
+        terminated.push(this.teardownStdio(entry));
       }
       entry.status = {
         ...entry.status,
@@ -365,6 +366,7 @@ export class McpConnectorManager {
       };
     }
     this.updatedAt = new Date().toISOString();
+    await Promise.all(terminated);
   }
 
   private async connectStdio(entry: ConnectorEntry): Promise<DesktopMcpConnectorStatus> {
@@ -372,7 +374,7 @@ export class McpConnectorManager {
       throw new Error("Expected stdio connector.");
     }
     if (entry.stdio) {
-      this.teardownStdio(entry);
+      await this.teardownStdio(entry);
     }
 
     const startupTimeoutMs = entry.config.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
@@ -472,7 +474,7 @@ export class McpConnectorManager {
       this.updatedAt = new Date().toISOString();
       return { ...entry.status };
     } catch (err) {
-      this.teardownStdio(entry);
+      await this.teardownStdio(entry);
       const msg = sanitizeUsageDetail(err instanceof Error ? err.message : String(err));
       entry.status = {
         ...entry.status,
@@ -575,15 +577,16 @@ export class McpConnectorManager {
     }
   }
 
-  private teardownStdio(entry: ConnectorEntry): void {
+  private teardownStdio(entry: ConnectorEntry): Promise<void> {
     const handle = entry.stdio;
-    if (!handle) return;
+    if (!handle) return Promise.resolve();
     entry.stdio = undefined;
     this.failStdioPending(handle, new Error("Connector disconnected."));
-    terminateOwnedProcessTree(handle.child);
+    const terminated = terminateProcessTree(handle.child);
     handle.child.stdin?.end();
     handle.child.stdout?.destroy();
     handle.child.stderr?.destroy();
+    return terminated;
   }
 
   private handleStdioLine(handle: StdioRuntimeHandle, line: string): void {

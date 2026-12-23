@@ -4,6 +4,7 @@
  * In-editor local-agent composer mounted only when ZeroCanvas Desktop injects `host.desktopAgent`
  * (`docs/engineering/DESKTOP_AGENTS.md §1, §4.3, §6`). Hosted web mode never renders this panel.
  */
+import { type AgentProvider, PROVIDER_DISPLAY_NAMES } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import { Link2Icon, RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
@@ -12,6 +13,11 @@ import { ComposerEffortBars } from "./composer-effort-bars.tsx";
 import { ComposerModelPicker } from "./composer-model-picker.tsx";
 import { capabilitiesForSelection, getSelectionEffort, setSelectionEffort } from "./effort-step.ts";
 import { UsageLimitCapsules, UsageLimitPauseDivider } from "./usage-limit-ui.tsx";
+
+const SIGN_IN_COMMANDS: Partial<Record<AgentProvider, string>> = {
+  claudeAgent: "claude auth login",
+  codex: "codex login",
+};
 
 export type DesktopAgentPanelProps = {
   desktop: DesktopAgentHost;
@@ -22,6 +28,12 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
   const capabilities = capabilitiesForSelection(desktop.selection, desktop.catalog);
   const activeEffort = getSelectionEffort(desktop.selection);
   const readyCount = desktop.providers.filter((p) => p.installed && p.authenticated).length;
+  const signedOut = desktop.providers.flatMap((p) => {
+    const command = SIGN_IN_COMMANDS[p.provider];
+    return p.installed && !p.authenticated && command
+      ? [{ name: PROVIDER_DISPLAY_NAMES[p.provider], command }]
+      : [];
+  });
   const running = Boolean(desktop.running);
   const mcpNeedsConnect = Boolean(desktop.mcpStatus && !desktop.mcpStatus.connected);
 
@@ -44,7 +56,7 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
       className="flex h-full min-h-0 flex-col justify-between gap-3 p-3 text-sm"
       data-testid="desktop-agent-composer"
     >
-      <div className="grid gap-2.5">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-muted-foreground">
             {readyCount === 0
@@ -65,15 +77,31 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
           ) : null}
         </div>
 
+        {readyCount === 0 && desktop.providers.length > 0 ? (
+          <div className="grid gap-1 text-xs text-muted-foreground">
+            {signedOut.map(({ name, command }) => (
+              <p key={command}>
+                {name} is signed out. Run <code className="text-foreground">{command}</code> in a
+                terminal, then refresh.
+              </p>
+            ))}
+            {signedOut.length === 0 ? (
+              <p>Install Claude Code or Codex and sign in, then refresh.</p>
+            ) : null}
+          </div>
+        ) : null}
+
         {desktop.mcpStatus ? (
           <div
             className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
             data-testid="desktop-mcp-status"
           >
-            <span className="truncate text-muted-foreground">
+            <span className="min-w-0 text-muted-foreground">
               {desktop.mcpStatus.connected
                 ? `ZeroCanvas MCP connected${desktop.mcpStatus.clientName ? ` (${desktop.mcpStatus.clientName})` : ""}`
-                : "Connect ZeroCanvas MCP to edit this project"}
+                : desktop.awaitingAccess
+                  ? "Approve access in your browser to continue"
+                  : "Your first message will ask for access to this project"}
             </span>
             {mcpNeedsConnect && desktop.onConnectMcp ? (
               <Button

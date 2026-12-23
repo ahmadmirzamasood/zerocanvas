@@ -12,8 +12,13 @@ import {
   desktopHealthResponseSchema,
   redactLogs,
 } from "@zerocanvas/protocol";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
-import { isSafeExternalUrl, isTrustedSenderOrigin, parseDesktopAppConfig } from "./config.ts";
+import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import {
+  allowRuntimeInCsp,
+  isSafeExternalUrl,
+  isTrustedSenderOrigin,
+  parseDesktopAppConfig,
+} from "./config.ts";
 import { type DesktopRuntimeHandle, launchDesktopRuntime } from "./runtime-supervisor.ts";
 
 redactLogs();
@@ -86,6 +91,29 @@ function createMainWindow(opts?: { show?: boolean }): BrowserWindow {
   return win;
 }
 
+/** Lets the ZeroCanvas app's own pages, and no others, call the loopback runtime. */
+function allowRuntimeConnections(handle: DesktopRuntimeHandle): void {
+  const runtimeOrigins = [new URL(handle.info.httpUrl).origin, new URL(handle.info.wsUrl).origin];
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (
+      details.resourceType !== "mainFrame" ||
+      !isTrustedSenderOrigin(details.url, config.appOrigin)
+    ) {
+      callback({});
+      return;
+    }
+    const responseHeaders = Object.fromEntries(
+      Object.entries(details.responseHeaders ?? {}).map(([name, values]) => [
+        name,
+        name.toLowerCase() === "content-security-policy"
+          ? values.map((policy) => allowRuntimeInCsp(policy, runtimeOrigins))
+          : values,
+      ]),
+    );
+    callback({ responseHeaders });
+  });
+}
+
 async function shutdownRuntime(): Promise<void> {
   const active = runtime;
   runtime = null;
@@ -124,6 +152,8 @@ void app.whenReady().then(async () => {
       serverEntryPath: config.serverEntryPath,
       appOrigin: config.appOrigin,
     });
+
+    allowRuntimeConnections(runtime);
 
     ipcMain.handle(DESKTOP_IPC_GET_RUNTIME_CONFIG, (event) => {
       if (!runtime) {

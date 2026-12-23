@@ -15,6 +15,7 @@ import type {
   TurnTokenUsage,
 } from "@zerocanvas/protocol";
 import { buildSpawnTarget } from "./probe.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 import type { ExternalMcpServerDescriptor, McpServerInjection } from "./types.ts";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
@@ -63,66 +64,6 @@ type ActiveAcpTurn = {
   terminalEmitted: boolean;
   outputParts: string[];
 };
-
-/**
- * Terminates a spawned subprocess and its entire owned process tree across platforms.
- * On POSIX, kills the negative process group (`-pid`) when spawned with `detached: true`;
- * on Windows, runs `taskkill /PID <pid> /T /F` alongside direct `child.kill()`.
- */
-export function terminateOwnedProcessTree(child: ChildProcess): void {
-  if (child.exitCode !== null) return;
-  const pid = child.pid;
-
-  if (process.platform === "win32" && typeof pid === "number") {
-    try {
-      const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-        shell: false,
-      });
-      killer.unref();
-      const guard = setTimeout(() => {
-        try {
-          killer.kill();
-        } catch {
-          // Ignore if taskkill already exited.
-        }
-      }, 1_000);
-      guard.unref();
-    } catch {
-      // Fall through to direct child.kill below.
-    }
-  } else if (process.platform !== "win32" && typeof pid === "number") {
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {
-      // Process group may not exist or already exited.
-    }
-  }
-
-  try {
-    child.kill("SIGTERM");
-  } catch {
-    // Process may have exited already.
-  }
-
-  const killTimer = setTimeout(() => {
-    if (child.exitCode !== null) return;
-    if (process.platform !== "win32" && typeof pid === "number") {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        // Ignore race.
-      }
-    }
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Ignore race.
-    }
-  }, 300);
-  killTimer.unref();
-}
 
 export function buildAcpMcpServers(
   mcpInjection?: McpServerInjection,
@@ -488,10 +429,11 @@ export class AcpSessionRuntime {
     }
 
     if (child) {
-      terminateOwnedProcessTree(child);
+      const terminated = terminateProcessTree(child);
       child.stdin?.end();
       child.stdout?.destroy();
       child.stderr?.destroy();
+      await terminated;
     }
   }
 

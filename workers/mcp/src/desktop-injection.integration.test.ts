@@ -79,8 +79,7 @@ const cfgIdx = args.indexOf("--mcp-config");
 const cfgPath = cfgIdx >= 0 ? args[cfgIdx + 1] : "";
 const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
 const zc = cfg.mcpServers.zerocanvas;
-const pIdx = args.indexOf("-p");
-const prompt = pIdx >= 0 ? args[pIdx + 1] : "";
+const prompt = readFileSync(0, "utf8");
 const targetProjectId = prompt.startsWith("OTHER:") ? prompt.slice(6) : process.env.ZEROCANVAS_PROJECT_ID;
 
 const res = await fetch(zc.url, {
@@ -138,7 +137,8 @@ proxy.stdin.write(JSON.stringify({
 proxy.stdin.end();
 await new Promise((resolve) => proxy.once("close", resolve));
 const line = out.trim().split("\\n")[0] ?? "{}";
-console.log(JSON.stringify({ type: "turn.completed", outputText: line }));
+console.log(JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: line } }));
+console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }));
 process.exit(0);
 `;
 
