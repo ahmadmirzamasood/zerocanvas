@@ -130,7 +130,11 @@ describe.runIf(process.env.ZEROCANVAS_BROWSER_TESTS === "1")("exported images", 
     const two = PNG.sync.read(await bytes(await image({ scale: 2 })));
     expect([two.width, two.height]).toEqual([one.width * 2, one.height * 2]);
     const four = await image({ scale: 4, breakpoint: "mobile" }, { plan: "pro" });
+    // Read every body: `server.close()` waits for unread ones, and hung CI for 2 minutes on this.
+    const fourBytes = Buffer.from(await four.arrayBuffer());
     expect([200, 422]).toContain(four.status);
+    if (four.status === 200)
+      expect(PNG.sync.read(fourBytes).width).toBe((doc.breakpoints.mobile?.width ?? 0) * 4);
     expect((await bytes(await image({ format: "jpeg" }))).subarray(0, 3).toString("hex")).toBe(
       "ffd8ff",
     );
