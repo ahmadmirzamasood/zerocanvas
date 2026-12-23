@@ -9,13 +9,23 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DESKTOP_IPC_BROWSER_SIGN_IN,
+  DESKTOP_IPC_EMAIL_SIGN_IN_START,
+  DESKTOP_IPC_EMAIL_SIGN_IN_WAIT,
   DESKTOP_IPC_GET_RUNTIME_CONFIG,
   desktopHealthResponseSchema,
   desktopSignInProviderSchema,
   redactLogs,
 } from "@zerocanvas/protocol";
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
-import { signInWithBrowser } from "./browser-sign-in.ts";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  session,
+  shell,
+} from "electron";
+import { type StartedSignIn, signInWithBrowser, startSignIn } from "./browser-sign-in.ts";
 import {
   allowRuntimeInCsp,
   isSafeExternalUrl,
@@ -41,6 +51,7 @@ let runtime: DesktopRuntimeHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let browserSignIn: AbortController | null = null;
+let emailSignIn: { started: StartedSignIn; stop: AbortController } | null = null;
 
 async function runSmokeCheck(handle: DesktopRuntimeHandle): Promise<void> {
   const { httpUrl, token, appOrigin } = handle.info;
@@ -214,10 +225,31 @@ void app.whenReady().then(async () => {
       return runtime.info;
     });
 
-    ipcMain.handle(DESKTOP_IPC_BROWSER_SIGN_IN, async (event, rawProvider: unknown) => {
+    const requireAppPage = (event: IpcMainInvokeEvent) => {
       if (!isTrustedSenderOrigin(event.senderFrame?.url, config.appOrigin)) {
         throw new Error("Untrusted origin cannot start a sign-in.");
       }
+    };
+
+    ipcMain.handle(DESKTOP_IPC_EMAIL_SIGN_IN_START, async (event) => {
+      requireAppPage(event);
+      emailSignIn?.stop.abort();
+      const stop = new AbortController();
+      const started = await startSignIn("email", { signal: stop.signal });
+      emailSignIn = { started, stop };
+      return started.path;
+    });
+
+    ipcMain.handle(DESKTOP_IPC_EMAIL_SIGN_IN_WAIT, async (event) => {
+      requireAppPage(event);
+      if (!emailSignIn) throw new Error("No email sign-in has started.");
+      const result = await emailSignIn.started.result;
+      focusMainWindow();
+      return result;
+    });
+
+    ipcMain.handle(DESKTOP_IPC_BROWSER_SIGN_IN, async (event, rawProvider: unknown) => {
+      requireAppPage(event);
       const provider = desktopSignInProviderSchema.parse(rawProvider);
       browserSignIn?.abort();
       browserSignIn = new AbortController();

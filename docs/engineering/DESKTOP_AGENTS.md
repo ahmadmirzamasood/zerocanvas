@@ -68,7 +68,9 @@ Google and GitHub sign-in never runs inside the app window (RFC 8252):
 2. The user signs in there and confirms the account. `POST /api/auth/desktop/authorize` returns a one-time code that lasts 2 minutes; only its hash is stored. The page passes it to the listener with the state.
 3. The app page sends the code and verifier to `POST /api/auth/desktop/exchange` and gets its own session. Signing out of the browser doesn't sign out the app.
 
-App versions without `signInWithBrowser` keep signing in inside the window.
+An emailed sign-in link works the same way: the app page calls `startEmailSignIn`, and the link leads to the path it returns (`provider=email`). The listener is on the app's computer, so the link must be opened there.
+
+Older app versions lack these bridge methods and keep signing in inside the window, or in the browser for emailed links.
 
 ---
 

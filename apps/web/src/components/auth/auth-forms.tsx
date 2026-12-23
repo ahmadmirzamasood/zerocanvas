@@ -51,15 +51,23 @@ function useSubmit() {
   return { pending, error, run };
 }
 
-/** The desktop app's browser sign-in. Absent on the web and in app versions before P11-21. */
-function desktopBrowserSignIn() {
+/** The desktop app's sign-in. Absent on the web; older app versions lack some of it. */
+function desktopSignIn() {
   return (
     window as Window & {
       zerocanvasDesktop?: {
         signInWithBrowser?: (provider: DesktopSignInProvider) => Promise<DesktopSignInResult>;
+        startEmailSignIn?: () => Promise<string>;
+        waitForEmailSignIn?: () => Promise<DesktopSignInResult>;
       };
     }
-  ).zerocanvasDesktop?.signInWithBrowser;
+  ).zerocanvasDesktop;
+}
+
+/** Signs the app in with what the browser handed back. Returns a message if that fails. */
+async function finishDesktopSignIn(result: DesktopSignInResult): Promise<string | null> {
+  const { error } = await authClient.$fetch("/desktop/exchange", { method: "POST", body: result });
+  return error ? authErrorMessage(error) : null;
 }
 
 export function OAuthButtons({ providers, next }: { providers: Provider[]; next: string }) {
@@ -71,7 +79,7 @@ export function OAuthButtons({ providers, next }: { providers: Provider[]; next:
 
   const signInInBrowser = async (
     provider: Provider,
-    open: NonNullable<ReturnType<typeof desktopBrowserSignIn>>,
+    open: (provider: Provider) => Promise<DesktopSignInResult>,
   ) => {
     const current = ++attempt.current;
     setInBrowser(true);
@@ -81,11 +89,8 @@ export function OAuthButtons({ providers, next }: { providers: Provider[]; next:
     setInBrowser(false);
     await run(async () => {
       if (!result) return "Sign-in wasn't finished in your browser. Try again.";
-      const { error } = await authClient.$fetch("/desktop/exchange", {
-        method: "POST",
-        body: result,
-      });
-      if (error) return authErrorMessage(error);
+      const problem = await finishDesktopSignIn(result);
+      if (problem) return problem;
       router.push(next);
       router.refresh();
       return null;
@@ -119,7 +124,7 @@ export function OAuthButtons({ providers, next }: { providers: Provider[]; next:
           variant="outline"
           disabled={pending}
           onClick={() => {
-            const open = desktopBrowserSignIn();
+            const open = desktopSignIn()?.signInWithBrowser;
             if (open) return void signInInBrowser(provider, open);
             void run(async () => {
               const { error } = await authClient.signIn.social({
@@ -206,23 +211,50 @@ function PasswordSignInForm({ captcha, next }: { captcha: Captcha; next: string 
 }
 
 function MagicLinkForm({ captcha, next }: { captcha: Captcha; next: string }) {
+  const router = useRouter();
   const { pending, error, run } = useSubmit();
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [inApp, setInApp] = useState(false);
+
+  const waitForLink = async (wait: () => Promise<DesktopSignInResult>) => {
+    const result = await wait().catch(() => null);
+    await run(async () => {
+      const problem = result
+        ? await finishDesktopSignIn(result)
+        : "The sign-in link wasn't used in time. Ask for a new one.";
+      if (problem) {
+        setSentTo(null);
+        return problem;
+      }
+      router.push(next);
+      router.refresh();
+      return null;
+    });
+  };
+
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const email = field(form, "email");
     run(async () => {
       if (captcha.enabled && !captcha.token) return WAIT_FOR_CAPTCHA;
+      const desktop = desktopSignIn();
+      const wait = desktop?.waitForEmailSignIn;
+      // In the desktop app the link opens in the browser, which then hands back to the app.
+      const handBack = wait ? await desktop?.startEmailSignIn?.() : undefined;
       const { error } = await authClient.signIn.magicLink({
         email,
-        callbackURL: next,
-        errorCallbackURL: "/sign-in?error=link",
+        callbackURL: handBack ?? next,
+        errorCallbackURL: handBack ? `${handBack}&failed=1` : "/sign-in?error=link",
         fetchOptions: captchaOptions(captcha),
       });
       captcha.reset();
       if (error) return authErrorMessage(error);
       setSentTo(email);
+      if (wait && handBack) {
+        setInApp(true);
+        void waitForLink(wait);
+      }
       return null;
     });
   };
@@ -230,6 +262,7 @@ function MagicLinkForm({ captcha, next }: { captcha: Captcha; next: string }) {
     return (
       <p role="status" className="text-sm">
         Check <strong>{sentTo}</strong> for a sign-in link. It expires in 5 minutes.
+        {inApp ? " Open it on this computer, and ZeroCanvas continues here." : null}
       </p>
     );
   }
