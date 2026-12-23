@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { signInWithBrowser } from "./browser-sign-in.ts";
+import { signInWithBrowser, startSignIn } from "./browser-sign-in.ts";
 
 const CODE = "c".repeat(43);
 const APP = "https://app.zerocanvas.app";
@@ -52,6 +52,26 @@ describe("signInWithBrowser", () => {
     expect(forged.status).toBe(400);
     await fetch(callback(page, { code: CODE, state: page.searchParams.get("state") ?? "" }));
     expect((await result).code).toBe(CODE);
+  });
+
+  it("gives an email link a page to open, and stops when the browser can't be opened", async () => {
+    const { path, result } = await startSignIn("email");
+    const page = new URL(path, APP);
+    expect(page.searchParams.get("provider")).toBe("email");
+    await fetch(callback(page, { code: CODE, state: page.searchParams.get("state") ?? "" }));
+    expect((await result).code).toBe(CODE);
+
+    let failed: URL | undefined;
+    const attempt = signInWithBrowser({
+      appOrigin: APP,
+      provider: "github",
+      openExternal: async (url) => {
+        failed = new URL(url);
+        throw new Error("no browser");
+      },
+    });
+    await expect(attempt).rejects.toThrow("no browser");
+    await expect(fetch(callback(failed as URL, {}))).rejects.toThrow();
   });
 
   it("stops waiting when cancelled or out of time", async () => {

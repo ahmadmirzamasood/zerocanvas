@@ -51,3 +51,14 @@ export async function openNewProject(
   await expect(page.getByTestId("sync-status")).toHaveText("Online");
   return project.id;
 }
+
+/** Holds back the page's scripts, not its CSS, so its buttons show long before React runs. */
+export async function holdBackScripts(page: Page) {
+  await page.route(
+    (url) => url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js"),
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.continue();
+    },
+  );
+}

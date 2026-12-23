@@ -181,6 +181,9 @@ async function startDesktopServerProcess(cliDir: string): Promise<{
     stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
+      // An empty home, so the usage scan doesn't read this computer's real agent history.
+      HOME: cliDir,
+      USERPROFILE: cliDir,
       PATH: `${cliDir}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
       Path: `${cliDir}${process.platform === "win32" ? ";" : ":"}${process.env.Path ?? ""}`,
       ZEROCANVAS_DESKTOP_TOKEN: DESKTOP_TOKEN,
