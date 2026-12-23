@@ -11,6 +11,7 @@
  *    blocking out-of-scope projects, and enforcing the Free weekly quota ceiling.
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -545,4 +546,138 @@ describe("P11-5 desktop ZeroCanvas MCP auto-injection end-to-end", () => {
       await desktop.stop();
     }
   }, 60_000);
+});
+
+describe("P11-23 connecting inside the desktop app", () => {
+  type Flow = { rid: string; cookie: string; clientId: string; redirectUri: string };
+
+  async function register(redirectUri: string): Promise<string> {
+    const res = await fetch(`${mcpBridgeUrl}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Claude Code",
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      }),
+    });
+    return ((await res.json()) as { client_id: string }).client_id;
+  }
+
+  async function authorize(clientId: string, redirectUri: string): Promise<Flow> {
+    const url = new URL(`${mcpBridgeUrl}/authorize`);
+    url.search = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: createHash("sha256").update(VERIFIER).digest("base64url"),
+      code_challenge_method: "S256",
+      scope: "read write",
+      state: "state",
+    }).toString();
+    const res = await fetch(url, { redirect: "manual" });
+    // Whatever a client says about itself, the worker only ever sends it to the approval page.
+    const consent = new URL(res.headers.get("location") ?? "");
+    expect(consent.origin + consent.pathname).toBe(`${APP}/mcp/consent`);
+    const request = await verifyMcpConsentRequest(
+      consent.searchParams.get("request") ?? "",
+      SECRET,
+    );
+    return {
+      rid: request?.rid ?? "",
+      cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "",
+      clientId,
+      redirectUri,
+    };
+  }
+
+  async function approve(flow: Flow, projects: string[]) {
+    const grant = await signMcpConsentGrant(
+      {
+        allow: true,
+        rid: flow.rid,
+        sub: "bob",
+        ws: wsB,
+        projects,
+        scopes: ["read", "write"],
+        desktop: true,
+      },
+      SECRET,
+    );
+    return fetch(`${mcpBridgeUrl}/authorize/callback?grant=${encodeURIComponent(grant)}`, {
+      headers: { cookie: flow.cookie },
+      redirect: "manual",
+    });
+  }
+
+  async function token(flow: Flow, res: Response): Promise<string> {
+    const back = new URL(res.headers.get("location") ?? "");
+    const tokenRes = await fetch(`${mcpBridgeUrl}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: flow.clientId,
+        code: back.searchParams.get("code") ?? "",
+        redirect_uri: flow.redirectUri,
+        code_verifier: VERIFIER,
+      }),
+    });
+    return ((await tokenRes.json()) as { access_token: string }).access_token;
+  }
+
+  const works = async (accessToken: string) =>
+    (
+      await fetch(`${mcpBridgeUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      })
+    ).status === 200;
+
+  const VERIFIER = "v".repeat(64);
+  const LOOPBACK = "http://127.0.0.1:41000/mcp/oauth/callback";
+  let wsB = "";
+
+  beforeAll(async () => {
+    const d1 = env.DB as unknown as D1Binding;
+    await insertTestUser(d1, { id: "bob", email: "bob@example.com", name: "Bob" });
+    wsB = (await workspacesRepo(db).ensurePersonal({ userId: "bob", name: "Bob" })).id;
+  });
+
+  it("keeps the app's other projects connected and replaces only the same project's access", async () => {
+    const clientId = await register(LOOPBACK);
+    const connect = async (project: string, port: number) => {
+      // The runtime gets a new port at each start.
+      const flow = await authorize(clientId, LOOPBACK.replace("41000", String(port)));
+      return token(flow, await approve(flow, [project]));
+    };
+    const first = await connect("p1", 41000);
+    const other = await connect("p2", 41001);
+    expect(await works(first)).toBe(true);
+    const again = await connect("p1", 41002);
+    expect([await works(first), await works(other), await works(again)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+
+    // The plan's limit on connected clients still applies: Free has one, and the app is it.
+    const second = await authorize(await register(LOOPBACK), LOOPBACK);
+    expect((await approve(second, ["p1"])).status).toBe(403);
+  });
+
+  it("refuses an in-app approval for a client on another host or for several projects", async () => {
+    const remote = "https://evil.example/callback";
+    const flow = await authorize(await register(remote), remote);
+    expect((await approve(flow, ["p1"])).status).toBe(400);
+    const local = await authorize(await register(LOOPBACK), LOOPBACK);
+    expect((await approve(local, ["p1", "p2"])).status).toBe(400);
+  });
 });

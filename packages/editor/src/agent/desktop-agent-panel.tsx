@@ -97,7 +97,9 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
                 ? "ZeroCanvas MCP connected"
                 : desktop.awaitingAccess
                   ? "Approve access in your browser to continue"
-                  : "Your first message will ask for access to this project"}
+                  : desktop.mcpStatus.disconnected
+                    ? "Your agents are disconnected from this project"
+                    : "Your agents connect to this project when you send a message"}
             </span>
             {mcpNeedsConnect && desktop.onConnectMcp ? (
               <Button

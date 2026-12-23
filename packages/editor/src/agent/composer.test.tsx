@@ -248,7 +248,18 @@ describe("AgentsPanel desktop bridge gating", () => {
       />,
     );
     expect(disconnectedHtml).toContain('data-testid="desktop-mcp-status"');
-    expect(disconnectedHtml).toContain("Your first message will ask for access to this project");
+    expect(disconnectedHtml).toContain(
+      "Your agents connect to this project when you send a message",
+    );
+    const stoppedHtml = renderToStaticMarkup(
+      <AgentsPanel
+        desktopAgent={{
+          ...base,
+          mcpStatus: { connected: false, disconnected: true, projectId: "proj_1", scopes: [] },
+        }}
+      />,
+    );
+    expect(stoppedHtml).toContain("Your agents are disconnected from this project");
     expect(disconnectedHtml).toContain("Connect");
 
     const connectedHtml = renderToStaticMarkup(

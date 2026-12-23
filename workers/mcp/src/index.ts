@@ -94,6 +94,12 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
   const approved = await oauth.approveConsent(request, grant.rid, {
     scope: [...grant.scopes, "offline_access"],
   });
+  // Approved inside the desktop app (P11-23): only ever for that app's own address and one project.
+  if (
+    grant.desktop &&
+    (new URL(approved.request.redirectUri).hostname !== "127.0.0.1" || grant.projects.length !== 1)
+  )
+    return page(400, "Can't connect", "Start connecting again from the ZeroCanvas app.");
   // Connected clients per workspace (BILLING §3): count this user's other clients there.
   const max = limitFor(planForWorkspace(membership.workspace), "mcpClients");
   const grants = await oauth.listUserGrants(grant.sub);
@@ -110,6 +116,20 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
       "Too many connected clients",
       `Your plan allows ${max} connected MCP client${max === 1 ? "" : "s"} per workspace. Disconnect one in ZeroCanvas under Settings → Connections, then try again.`,
     );
+  // The desktop app is one client with a grant per project, so a new one replaces only the grant
+  // for the same project. Every other client keeps the default: its new grant replaces all of its.
+  const replaced = grant.desktop
+    ? grants.items.filter((g) => {
+        const ids: unknown = g.metadata?.projectIds;
+        return (
+          g.metadata?.workspaceId === grant.ws &&
+          g.clientId === approved.request.clientId &&
+          Array.isArray(ids) &&
+          ids.length === 1 &&
+          ids[0] === grant.projects[0]
+        );
+      })
+    : [];
   const props: McpGrantProps = {
     userId: grant.sub,
     workspaceId: grant.ws,
@@ -129,8 +149,23 @@ async function callback(request: Request, env: McpEnv): Promise<Response> {
     },
     scope: approved.request.scope,
     props,
+    ...(grant.desktop ? { revokeExistingGrants: false } : {}),
   });
+  for (const old of replaced) await removeGrant(env, db, grant.ws, grant.sub, old.id);
   return withHeaders(Response.redirect(redirectTo, 302), approved.headers);
+}
+
+/** Deletes the grant, every access and refresh token issued under it, and what we keep about it. */
+async function removeGrant(
+  env: McpEnv,
+  db: ReturnType<typeof createDb>,
+  workspaceId: string,
+  userId: string,
+  grantId: string,
+): Promise<void> {
+  await env.OAUTH_PROVIDER.revokeGrant(grantId, userId);
+  await env.OAUTH_KV.delete(lastUsedKey(grantId));
+  await forWorkspace(db, workspaceId).mcpGrants.removeGrant(grantId);
 }
 
 /**
@@ -159,11 +194,8 @@ async function connections(request: Request, env: McpEnv): Promise<Response> {
   const created = forWorkspace(db, req.ws).mcpGrants;
   if (req.action === "revoke") {
     // Only a grant of this user in this workspace; anything else looks like it's already gone.
-    // revokeGrant deletes the grant and every access and refresh token issued under it.
     if (grants.some((g) => g.id === req.grantId)) {
-      await oauth.revokeGrant(req.grantId, req.sub);
-      await env.OAUTH_KV.delete(lastUsedKey(req.grantId));
-      await created.removeGrant(req.grantId);
+      await removeGrant(env, db, req.ws, req.sub, req.grantId);
     }
     return Response.json({ ok: true });
   }

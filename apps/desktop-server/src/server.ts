@@ -19,6 +19,7 @@ import {
   type DesktopProvidersSnapshot,
   type DesktopUsageResponse,
   type DesktopWsServerMessage,
+  desktopMcpApproveRequestSchema,
   desktopMcpConnectorUpsertRequestSchema,
   desktopMcpConnectRequestSchema,
   desktopMcpDisconnectRequestSchema,
@@ -202,7 +203,9 @@ export async function createDesktopServer(
   const mcpManager = options.mcpManager ?? new ZeroCanvasMcpManager();
   const connectorManager = options.connectorManager ?? new McpConnectorManager();
   const usageRegistry = options.usageRegistry ?? new ProviderUsageRegistry();
-  const tokenAnalytics = options.tokenAnalytics ?? new TokenAnalyticsTracker();
+  const workspacesDir =
+    options.workspacesDir ?? join(homedir(), ".zerocanvas", "desktop", "workspaces");
+  const tokenAnalytics = options.tokenAnalytics ?? new TokenAnalyticsTracker({ workspacesDir });
   const recoveryReactor =
     options.recoveryReactor ??
     new UsageLimitRecoveryReactor({
@@ -224,9 +227,6 @@ export async function createDesktopServer(
     });
   const mcpInjectionMode = options.mcpInjectionMode ?? "direct";
   let boundHttpUrl = "";
-
-  const workspacesDir =
-    options.workspacesDir ?? join(homedir(), ".zerocanvas", "desktop", "workspaces");
 
   /** The runtime's own cwd is wherever the app was launched, so agents get a private folder. */
   const resolveSessionCwd = (cwd: string, projectId?: string): string => {
@@ -1036,6 +1036,26 @@ export async function createDesktopServer(
             },
             auth.origin,
           );
+        }
+      })();
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/mcp/oauth/approve") {
+      void (async () => {
+        const fail = (status: number, code: string, message: string) =>
+          sendJson(res, status, { error: { code, message } }, auth.origin);
+        try {
+          const body: unknown = JSON.parse(await readBody(req, 32 * 1024));
+          const parsed = desktopMcpApproveRequestSchema.safeParse(body);
+          if (!parsed.success) {
+            fail(400, "INVALID_INPUT", "Invalid MCP approval request.");
+            return;
+          }
+          sendJson(res, 200, await mcpManager.approveInApp(parsed.data), auth.origin);
+        } catch (err) {
+          const message = err instanceof Error ? err.message.slice(0, 300) : "MCP OAuth failed.";
+          fail(502, "MCP_OAUTH_FAILED", message);
         }
       })();
       return;

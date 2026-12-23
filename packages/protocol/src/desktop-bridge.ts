@@ -146,6 +146,8 @@ export const desktopMcpStatusSchema = z.strictObject({
   clientName: z.enum(ALLOWED_MCP_CLIENTS).optional(),
   scopes: z.array(z.enum(MCP_SCOPES)).max(2),
   expiresAt: isoTimestamp.optional(),
+  /** The user ended this project's access, so only they may connect it again (P11-23). */
+  disconnected: z.literal(true).optional(),
 });
 export type DesktopMcpStatus = z.infer<typeof desktopMcpStatusSchema>;
 
@@ -155,6 +157,8 @@ export const desktopMcpConnectRequestSchema = z.strictObject({
   mcpUrl: httpOrHttpsUrlSchema,
   provider: agentProviderSchema.optional(),
   clientName: z.enum(ALLOWED_MCP_CLIENTS).optional(),
+  /** The page can approve with its own signed-in session instead of opening the consent page. */
+  inApp: z.literal(true).optional(),
 });
 export type DesktopMcpConnectRequest = z.infer<typeof desktopMcpConnectRequestSchema>;
 
@@ -170,8 +174,28 @@ export const desktopMcpConnectResponseSchema = z.discriminatedUnion("status", [
     state: z.string().min(16).max(256),
     mcpStatus: desktopMcpStatusSchema,
   }),
+  z.strictObject({
+    status: z.literal("needs_approval"),
+    state: z.string().min(16).max(256),
+    /** The MCP worker's signed consent request, for `POST /api/mcp/desktop-consent`. */
+    consentRequest: z.string().min(1).max(4096),
+    mcpStatus: desktopMcpStatusSchema,
+  }),
 ]);
 export type DesktopMcpConnectResponse = z.infer<typeof desktopMcpConnectResponseSchema>;
+
+/** `POST /api/mcp/desktop-consent` on the web app: approves the open project (P11-23). */
+export const desktopConsentRequestSchema = z.strictObject({
+  request: z.string().min(1).max(4096),
+  projectId: projectIdSchema,
+});
+export const desktopConsentResponseSchema = z.strictObject({ grant: z.string().min(1).max(8192) });
+
+/** `POST /mcp/oauth/approve` on `apps/desktop-server`: finishes a `needs_approval` start. */
+export const desktopMcpApproveRequestSchema = z.strictObject({
+  state: z.string().min(16).max(256),
+  grant: z.string().min(1).max(8192),
+});
 
 /** Request to clear a cached project-scoped ZeroCanvas MCP OAuth grant on desktop. */
 export const desktopMcpDisconnectRequestSchema = z.strictObject({
