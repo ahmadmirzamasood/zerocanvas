@@ -86,6 +86,7 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
           </div>
         ) : null}
 
+        {/* Access is approved once per project and shared by every agent, so no agent is named. */}
         {desktop.mcpStatus ? (
           <div
             className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
@@ -93,7 +94,7 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
           >
             <span className="min-w-0 text-muted-foreground">
               {desktop.mcpStatus.connected
-                ? `ZeroCanvas MCP connected${desktop.mcpStatus.clientName ? ` (${desktop.mcpStatus.clientName})` : ""}`
+                ? "ZeroCanvas MCP connected"
                 : desktop.awaitingAccess
                   ? "Approve access in your browser to continue"
                   : "Your first message will ask for access to this project"}

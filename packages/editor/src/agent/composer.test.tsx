@@ -266,7 +266,29 @@ describe("AgentsPanel desktop bridge gating", () => {
         }}
       />,
     );
-    expect(connectedHtml).toContain("ZeroCanvas MCP connected (Claude Code)");
+    expect(connectedHtml).toContain("ZeroCanvas MCP connected");
     expect(connectedHtml).toContain("Added hero heading.");
+  });
+
+  it("doesn't name the agent that was approved first after switching to another one", () => {
+    const html = renderToStaticMarkup(
+      <AgentsPanel
+        desktopAgent={{
+          providers: PROVIDERS,
+          selection: { provider: "antigravity", model: "default" },
+          onSelectionChange: () => {},
+          onSendPrompt: () => {},
+          mcpStatus: {
+            connected: true,
+            projectId: "proj_1",
+            clientName: "Claude Code",
+            scopes: ["read", "write"],
+          },
+        }}
+      />,
+    );
+    const status = html.split('data-testid="desktop-mcp-status"')[1]?.split("</div>")[0];
+    expect(status).toContain("ZeroCanvas MCP connected");
+    expect(status).not.toContain("Claude Code");
   });
 });
