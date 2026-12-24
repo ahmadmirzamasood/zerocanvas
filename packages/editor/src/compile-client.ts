@@ -16,17 +16,19 @@ import type { CompileOutput } from "@zerocanvas/compiler-wasm";
 import type { ProjectDocument } from "@zerocanvas/model";
 import { applyDiff, type CompileReply, type CompileRequest } from "./compile-diff.ts";
 
-export type ChannelResult =
+/** `draft`: compiled from a value that is still changing, not from the saved document. */
+export type ChannelResult = { draft: boolean } & (
   | { ok: true; output: CompileOutput; doc: ProjectDocument; ms: number }
-  | { ok: false; message: string };
+  | { ok: false; message: string }
+);
 
 type Channel = {
   seq: number;
   busy: boolean;
   queued: { doc: ProjectDocument; draft: boolean } | null;
-  sentDoc: ProjectDocument | null;
+  sent: { doc: ProjectDocument; draft: boolean } | null;
   files: Record<string, string> | null;
-  listener: ((r: ChannelResult) => void) | null;
+  listeners: Set<(r: ChannelResult) => void>;
   /** The newest result shown, handed to a listener that subscribes later. */
   last: ChannelResult | null;
 };
@@ -41,9 +43,9 @@ function channelFor(name: string): Channel {
       seq: 0,
       busy: false,
       queued: null,
-      sentDoc: null,
+      sent: null,
       files: null,
-      listener: null,
+      listeners: new Set(),
       last: null,
     };
     channels.set(name, c);
@@ -65,35 +67,35 @@ function onReply(reply: CompileReply) {
   if (reply.ok) {
     c.files = applyDiff(c.files, reply.diff);
     // Only the newest document's result is shown; an older one would flash stale code.
-    if (c.sentDoc && (!c.queued || c.queued.draft))
+    if (c.sent && (!c.queued || c.queued.draft))
       publish(c, {
         ok: true,
         output: { ...reply.rest, files: c.files },
-        doc: c.sentDoc,
+        ...c.sent,
         ms: reply.ms,
       });
   } else if (!c.queued) {
-    publish(c, { ok: false, message: reply.message });
+    publish(c, { ok: false, message: reply.message, draft: c.sent?.draft ?? false });
   }
   const next = c.queued;
   c.queued = null;
-  if (next) send(reply.channel, c, next.doc);
+  if (next) send(reply.channel, c, next);
 }
 
 function publish(c: Channel, r: ChannelResult) {
   c.last = r;
-  c.listener?.(r);
+  for (const listener of c.listeners) listener(r);
 }
 
-function send(name: string, c: Channel, doc: ProjectDocument) {
+function send(name: string, c: Channel, next: { doc: ProjectDocument; draft: boolean }) {
   c.busy = true;
-  c.sentDoc = doc;
+  c.sent = next;
   c.seq += 1;
-  const req: CompileRequest = { channel: name, seq: c.seq, doc };
+  const req: CompileRequest = { channel: name, seq: c.seq, doc: next.doc };
   getWorker().postMessage(req);
 }
 
-/** Compiles `doc` on `channel`; the result goes to the channel's listener. */
+/** Compiles `doc` on `channel`; the result goes to the channel's listeners. */
 export function requestCompile(
   name: string,
   doc: ProjectDocument,
@@ -104,19 +106,20 @@ export function requestCompile(
     c.queued = { doc, draft };
     return;
   }
-  if (doc === c.sentDoc && c.last) {
-    c.listener?.(c.last);
+  if (doc === c.sent?.doc && c.last) {
+    c.sent = { doc, draft };
+    publish(c, { ...c.last, draft });
     return;
   }
-  send(name, c, doc);
+  send(name, c, { doc, draft });
 }
 
 export function listenCompile(name: string, listener: (r: ChannelResult) => void): () => void {
   const c = channelFor(name);
-  c.listener = listener;
+  c.listeners.add(listener);
   if (c.last) listener(c.last);
   return () => {
-    if (c.listener === listener) c.listener = null;
+    c.listeners.delete(listener);
   };
 }
 

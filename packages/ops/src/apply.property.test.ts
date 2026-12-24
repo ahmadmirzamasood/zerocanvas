@@ -5,7 +5,7 @@
 import { type ProjectDocument, validateDocument } from "@zerocanvas/model";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { applyTransaction } from "./apply.ts";
+import { applyDraft, applyTransaction } from "./apply.ts";
 import { choice, startDocs, transactionOps } from "./generator.ts";
 import { type Op, opSchema } from "./ops.ts";
 import { canonical } from "./testing.ts";
@@ -31,7 +31,10 @@ describe("ops property test", () => {
             const ops = transactionOps(doc, choices, limits);
             const before = canonical(doc);
             const result = applyTransaction(doc, ops, limits);
+            const draft = applyDraft(doc, ops, limits);
             expect(canonical(doc)).toBe(before); // never mutates its input
+            // A draft is what saving would give, and nothing where saving would fail.
+            expect(draft && canonical(draft)).toBe(result.ok ? canonical(result.doc) : null);
             if (!result.ok) {
               rejected++;
               continue;

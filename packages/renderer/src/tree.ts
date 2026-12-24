@@ -5,7 +5,8 @@
  *
  * Every element that renders a layer carries `data-zc-node` (the layer id); elements drawn
  * from a component's own layers carry `data-zc-c` (the component layer id) instead, plus
- * `data-zc-node` on the instance root.
+ * `data-zc-node` on the instance root. The editor finds layers by these. The stylesheet uses the
+ * classes that go with them (`layerClass`, `componentClass`).
  */
 import type {
   Component,
@@ -16,6 +17,16 @@ import type {
   SvgElement,
   TextSpan,
 } from "@zerocanvas/model";
+
+/**
+ * The classes the stylesheet selects layers by. Browsers look class rules up by name, but try
+ * every attribute rule on every element that has the attribute, which made restyling a page
+ * take (layers × layers) checks (P11-31).
+ */
+export const layerClass = (id: string) => `zc-n-${id}`;
+export const componentClass = (id: string) => `zc-c-${id}`;
+
+const classes = (...names: (string | number | undefined)[]) => names.filter(Boolean).join(" ");
 
 export type RChild = RElement | string;
 export type RElement = {
@@ -116,10 +127,11 @@ class Builder {
     if (!n) return null;
     const overlay = ctx.overlay?.get(id) ?? {};
     if (overlay.removed) return null;
-    const mark: RElement["attrs"] = ctx.component ? { "data-zc-c": id } : { "data-zc-node": id };
-    if (overlay.hidden) mark.hidden = "hidden";
     const anim = this.options.animationClass?.(id);
-    if (anim) mark.className = anim;
+    const mark: RElement["attrs"] = ctx.component
+      ? { "data-zc-c": id, className: classes(componentClass(id), anim) }
+      : { "data-zc-node": id, className: classes(layerClass(id), anim) };
+    if (overlay.hidden) mark.hidden = "hidden";
     const kids = (ids: readonly string[]) =>
       ids.map((c) => this.node(c, ctx)).filter((c): c is RElement => c !== null);
     switch (n.type) {
@@ -216,7 +228,7 @@ class Builder {
 
   private instance(n: InstanceNode): RElement | null {
     const c = this.doc.components[n.componentId];
-    if (!c) return el(n.tag, { "data-zc-node": n.id });
+    if (!c) return el(n.tag, { "data-zc-node": n.id, className: layerClass(n.id) });
     // Props drive content, images, hrefs and visibility of the component's layers. An
     // instance with per-layer overrides is inlined by the compiler, where a false visibility
     // prop hides the layer instead of omitting it, and hrefs stay the component's.
@@ -252,7 +264,7 @@ class Builder {
     if (!root) return null;
     root.attrs["data-zc-node"] = n.id;
     const anim = this.options.animationClass?.(n.id);
-    if (anim) root.attrs.className = [root.attrs.className, anim].filter(Boolean).join(" ");
+    root.attrs.className = classes(root.attrs.className, layerClass(n.id), anim);
     return root;
   }
 }

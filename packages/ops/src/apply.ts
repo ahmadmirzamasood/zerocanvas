@@ -5,7 +5,9 @@
  * ops that undo it, or an error and no change.
  */
 import {
+  checkIntegrity,
   childrenOf,
+  componentSchema,
   type Issue,
   type Node,
   nodeOverrideSchema,
@@ -13,6 +15,7 @@ import {
   type ProjectDocument,
   propsSchema,
   validateDocument,
+  variableSchema,
 } from "@zerocanvas/model";
 import { NULLABLE_NODE_FIELDS, type Op, opSchema } from "./ops.ts";
 
@@ -102,6 +105,75 @@ export function applyTransaction(
     };
   }
   return { ok: true, doc: result.doc, inverse: inverses.reverse().flat(), ops: parsedOps };
+}
+
+const VALUE_SCHEMAS = {
+  nodes: nodeSchema,
+  variables: variableSchema,
+  components: componentSchema,
+} as const;
+
+/** The one layer, variable or component whose values `op` changes; null for any other op. */
+function valueTarget(op: Op): { kind: keyof typeof VALUE_SCHEMAS; id: string } | null {
+  switch (op.op) {
+    case "setProp":
+    case "resetProp":
+    case "setNodeFields":
+    case "setInstanceOverride":
+      return { kind: "nodes", id: op.nodeId };
+    case "upsertVariable":
+      return { kind: "variables", id: op.variable.id };
+    case "updateComponent":
+      return { kind: "components", id: op.componentId };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The document `applyTransaction` would return, or null where it would fail, for ops that are
+ * drawn many times a second and never saved (a value being dragged). `doc` must be valid: then
+ * only what the ops touch can become invalid, so only that is copied and parsed again. Copying
+ * and parsing 300 layers took 13 ms for every color the pointer passed over (P11-31).
+ */
+export function applyDraft(
+  doc: ProjectDocument,
+  ops: readonly unknown[],
+  limits: OpLimits,
+): ProjectDocument | null {
+  const draft: ProjectDocument = {
+    ...doc,
+    nodes: { ...doc.nodes },
+    variables: { ...doc.variables },
+    components: { ...doc.components },
+  };
+  const touched = new Map<string, NonNullable<ReturnType<typeof valueTarget>>>();
+  for (const raw of ops) {
+    const parsed = opSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const target = valueTarget(parsed.data);
+    if (!target) {
+      const full = applyTransaction(doc, ops, limits);
+      return full.ok ? full.doc : null;
+    }
+    const map = draft[target.kind] as Record<string, unknown>;
+    const key = `${target.kind}:${target.id}`;
+    if (!touched.has(key) && map[target.id]) map[target.id] = structuredClone(map[target.id]);
+    touched.set(key, target);
+    try {
+      applyOp(draft, parsed.data);
+    } catch (e) {
+      if (e instanceof OpFailure) return null;
+      throw e;
+    }
+  }
+  for (const { kind, id } of touched.values()) {
+    const map = draft[kind] as Record<string, unknown>;
+    const value = VALUE_SCHEMAS[kind].safeParse(map[id]);
+    if (!value.success) return null;
+    map[id] = value.data;
+  }
+  return checkIntegrity(draft).length ? null : draft;
 }
 
 /**

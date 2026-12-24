@@ -5,6 +5,7 @@
  * desktop → tablet → mobile, scoped to `[data-zc-frame="<breakpoint>"]`.
  */
 import { activeBreakpoints, type BreakpointId, type ProjectDocument } from "@zerocanvas/model";
+import { componentClass, layerClass } from "./tree.ts";
 
 export type NodeCss = { desktop: string; tablet?: string; mobile?: string };
 
@@ -28,10 +29,12 @@ function animationRules(
   const out = sheet ? [sheet] : [];
   for (const id of ids) {
     const a = animations[id] as NodeAnimation;
-    const el = `${scope} :is([data-zc-node="${id}"],[data-zc-c="${id}"])`;
-    if (a.vars) out.push(`${el}{${a.vars}}`);
+    // Two selectors, not one `:is()`, which browsers can't look up by class.
+    const rule = (state: string, decls: string) =>
+      `${scope} .${layerClass(id)}${state},${scope} .${componentClass(id)}${state}{${decls}}`;
+    if (a.vars) out.push(rule("", a.vars));
     if ((breakpoint === "tablet" && !a.tablet) || (breakpoint === "mobile" && !a.mobile))
-      out.push(`${el}.zc-anim{animation:none}`);
+      out.push(rule(".zc-anim", "animation:none"));
   }
   return out;
 }
@@ -134,7 +137,7 @@ export type FrameCss = {
 
 /**
  * The stylesheet for one frame: preflight, variable values at this breakpoint, then each
- * layer's declarations down the cascade. Component layers are matched by `data-zc-c`.
+ * layer's declarations down the cascade. Component layers have a class of their own.
  */
 export function frameStylesheet(
   doc: ProjectDocument,
@@ -180,7 +183,7 @@ export function frameStylesheets(
       const d = decls[bp];
       if (!d) continue;
       // Component layers first so an instance's own (outer) declarations follow them.
-      if (componentNodes.has(id)) out.push(`${scope} [data-zc-c="${id}"]{${d}}`);
+      if (componentNodes.has(id)) out.push(`${scope} .${componentClass(id)}{${d}}`);
     }
     // An instance's own variant and overrides: its component layers, scoped under it.
     for (const [inst, layers] of Object.entries(output.instanceCss ?? {})) {
@@ -191,8 +194,8 @@ export function frameStylesheets(
         if (!d) continue;
         const sel =
           id === rootId
-            ? `${scope} [data-zc-node="${inst}"][data-zc-c="${id}"]`
-            : `${scope} [data-zc-node="${inst}"] [data-zc-c="${id}"]`;
+            ? `${scope} .${layerClass(inst)}.${componentClass(id)}`
+            : `${scope} .${layerClass(inst)} .${componentClass(id)}`;
         out.push(`${sel}{${d}}`);
       }
     }
@@ -200,7 +203,7 @@ export function frameStylesheets(
       const d = decls[bp];
       if (!d || componentNodes.has(id)) continue;
       const own = liveLayers.has(id) && doc.nodes[id]?.type !== "instance";
-      (own ? live : out).push(`${scope} [data-zc-node="${id}"]{${d}}`);
+      (own ? live : out).push(`${scope} .${layerClass(id)}{${d}}`);
     }
   }
   out.push(...animationRules(scope, breakpoint, output.animations ?? {}, output.animationsCss));

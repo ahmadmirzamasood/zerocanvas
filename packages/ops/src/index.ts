@@ -1,6 +1,7 @@
 /** Operations on the design document: types, validation, transactions and inverses. */
 export {
   type ApplyResult,
+  applyDraft,
   applyTransaction,
   type OpError,
   type OpErrorCode,
