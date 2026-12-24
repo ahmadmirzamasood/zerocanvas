@@ -4,7 +4,7 @@
  * sent until the edit ends and the same ops are applied once.
  */
 import type { ProjectDocument } from "@zerocanvas/model";
-import { applyTransaction, type Op } from "@zerocanvas/ops";
+import { applyDraft, type Op } from "@zerocanvas/ops";
 
 /** A draft adds no pages; the plan's limits are checked when the change is applied. */
 const NO_LIMITS = { pagesPerProject: Number.POSITIVE_INFINITY };
@@ -14,6 +14,5 @@ const NO_LIMITS = { pagesPerProject: Number.POSITIVE_INFINITY };
  * saved isn't drawn either: the document stays as it is.
  */
 export function draftDocument(doc: ProjectDocument, ops: readonly Op[]): ProjectDocument {
-  const result = applyTransaction(doc, ops, NO_LIMITS);
-  return result.ok ? result.doc : doc;
+  return applyDraft(doc, ops, NO_LIMITS) ?? doc;
 }

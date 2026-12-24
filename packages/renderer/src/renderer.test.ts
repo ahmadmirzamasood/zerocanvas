@@ -106,10 +106,10 @@ describe("frame stylesheet", () => {
     const sheet = frameStylesheet(doc, output, "mobile");
     const id = Object.entries(output.css).find(([, c]) => c.mobile)?.[0] as string;
     const desktopAt = sheet.indexOf(
-      `[data-zc-frame="mobile"] [data-zc-node="${id}"]{${output.css[id]?.desktop}}`,
+      `[data-zc-frame="mobile"] .zc-n-${id}{${output.css[id]?.desktop}}`,
     );
     const mobileAt = sheet.indexOf(
-      `[data-zc-frame="mobile"] [data-zc-node="${id}"]{${output.css[id]?.mobile}}`,
+      `[data-zc-frame="mobile"] .zc-n-${id}{${output.css[id]?.mobile}}`,
     );
     expect(desktopAt).toBeGreaterThan(0);
     expect(mobileAt).toBeGreaterThan(desktopAt);
@@ -173,7 +173,7 @@ describe("a live layer's own stylesheet (P11-30)", () => {
         );
         expect(own).toEqual(full.filter((rule) => own.includes(rule)));
         for (const rule of own) {
-          const id = /^\[data-zc-frame="\w+"\] \[data-zc-node="([^"]+)"\]\{/.exec(rule)?.[1] ?? "";
+          const id = /^\[data-zc-frame="\w+"\] \.zc-n-([\w-]+)\{/.exec(rule)?.[1] ?? "";
           expect(doc.nodes[id]?.type).not.toBe("instance");
         }
       }
@@ -214,7 +214,35 @@ describe("a live layer's own stylesheet (P11-30)", () => {
     const before = frameStylesheets(doc, output, "desktop", new Set([id]));
     const after = frameStylesheets(doc, { ...output, css }, "desktop", new Set([id]));
     expect(after.sheet).toBe(before.sheet);
-    expect(after.live).toBe(`[data-zc-frame="desktop"] [data-zc-node="${id}"]{border-radius:24px}`);
+    expect(after.live).toBe(`[data-zc-frame="desktop"] .zc-n-${id}{border-radius:24px}`);
+  });
+});
+
+/**
+ * Browsers look class rules up by name, but try every attribute rule on every element that has
+ * the attribute: with 300 layers a new variable value took 38 ms to restyle, 12 ms by class.
+ */
+describe("layer rules are found by class (P11-31)", () => {
+  it("selects no layer by attribute, and gives every layer the classes its rules use", () => {
+    const elements = (el: RChild): Exclude<RChild, string>[] =>
+      typeof el === "string" ? [] : [el, ...el.children.flatMap(elements)];
+    let instances = 0;
+    for (const { doc, output } of fixtures) {
+      expect(frameStylesheet(doc, output, "mobile")).not.toMatch(/\[data-zc-(?:node|c)\b/);
+      for (const page of doc.pages) {
+        const tree = buildPageTree(doc, page.id, { animationClass: () => "zc-anim" });
+        for (const { attrs } of tree ? elements(tree) : []) {
+          const { "data-zc-node": node, "data-zc-c": layer } = attrs;
+          if (node === undefined && layer === undefined) continue;
+          if (node !== undefined && layer !== undefined) instances++;
+          const classes = String(attrs.className).split(" ");
+          if (node !== undefined) expect(classes).toContain(`zc-n-${node}`);
+          if (layer !== undefined) expect(classes).toContain(`zc-c-${layer}`);
+          expect(classes).toContain("zc-anim");
+        }
+      }
+    }
+    expect(instances).toBeGreaterThan(0);
   });
 });
 

@@ -65,7 +65,9 @@ import {
   textElement,
 } from "./inline-text-editor.tsx";
 import type { Guides } from "./inspector/inspector.tsx";
+import { same } from "./share-doc.ts";
 import { parentMap } from "./tree.ts";
+import { type LiveOutput, useLive } from "./use-compiled.ts";
 
 /** Pointer travel (screen px) before a press becomes a drag. */
 const DRAG_START = 3;
@@ -74,23 +76,31 @@ const SNAP_PX = 6;
 
 type Measured = Map<BreakpointId, { boxes: Map<string, Rect>; flows: Map<string, FlowAxis> }>;
 
+/** How to measure a layer in frame pixels, inside a frame drawn at any zoom. */
+function boxIn(frame: HTMLElement): (el: HTMLElement) => Rect {
+  const fr = frame.getBoundingClientRect();
+  const zoom = frame.offsetWidth > 0 ? fr.width / frame.offsetWidth : 1;
+  return (el) => {
+    const r = el.getBoundingClientRect();
+    return {
+      x: (r.left - fr.left) / zoom,
+      y: (r.top - fr.top) / zoom,
+      width: r.width / zoom,
+      height: r.height / zoom,
+    };
+  };
+}
+
 function measure(world: HTMLElement): Measured {
   const out: Measured = new Map();
   for (const frame of world.querySelectorAll<HTMLElement>("[data-frame]")) {
     const bp = frame.dataset.frame as BreakpointId;
-    const fr = frame.getBoundingClientRect();
-    const zoom = frame.offsetWidth > 0 ? fr.width / frame.offsetWidth : 1;
+    const box = boxIn(frame);
     const boxes = new Map<string, Rect>();
     const flows = new Map<string, FlowAxis>();
     for (const el of frame.querySelectorAll<HTMLElement>("[data-zc-node]")) {
       const id = el.dataset.zcNode as string;
-      const r = el.getBoundingClientRect();
-      boxes.set(id, {
-        x: (r.left - fr.left) / zoom,
-        y: (r.top - fr.top) / zoom,
-        width: r.width / zoom,
-        height: r.height / zoom,
-      });
+      boxes.set(id, box(el));
       const cs = getComputedStyle(el);
       flows.set(
         id,
@@ -105,6 +115,30 @@ function measure(world: HTMLElement): Measured {
   }
   return out;
 }
+
+/** `known` with the boxes of `ids` as they are now; `known` itself when none of them moved. */
+function remeasure(world: HTMLElement, known: Measured, ids: readonly string[]): Measured {
+  let out = known;
+  for (const frame of world.querySelectorAll<HTMLElement>("[data-frame]")) {
+    const bp = frame.dataset.frame as BreakpointId;
+    const box = boxIn(frame);
+    for (const id of ids) {
+      const el = frame.querySelector<HTMLElement>(`[data-zc-node="${CSS.escape(id)}"]`);
+      const at = out.get(bp);
+      if (!el || !at) continue;
+      const now = box(el);
+      if (same(at.boxes.get(id), now)) continue;
+      out = new Map(out).set(bp, { ...at, boxes: new Map(at.boxes).set(id, now) });
+    }
+  }
+  return out;
+}
+
+/**
+ * How long a changing value must rest before every layer is measured again (ms). Longer than
+ * `OTHERS_EVERY`, so the other frames show the value by then.
+ */
+const SETTLED = 150;
 
 type Session =
   | {
@@ -155,8 +189,10 @@ export type SelectionLayerProps = {
   camera: Camera;
   frames: FrameBox[];
   world: HTMLElement | null;
-  /** Changes whenever the rendered content may have moved (document, compile output). */
+  /** Changes when the canvas draws something else than the compiled output (text being typed). */
   renderKey: unknown;
+  /** The compiled output the canvas shows, with each draft of a value that is changing. */
+  live: LiveOutput;
   editing: BreakpointId;
   onEditingChange: (bp: BreakpointId) => void;
   selection: string[];
@@ -217,16 +253,29 @@ export function SelectionLayer(props: SelectionLayerProps) {
   } | null>(null);
   const parents = useMemo(() => parentMap(doc), [doc]);
 
-  // Re-measure after every render that could move layers, and when frames resize.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: renderKey stands for the content.
+  const output = useLive(props.live);
+  // Re-measure after every render that could move layers, and when frames resize. While a value
+  // is changing only the selection's outline is in use, so only that is measured each time;
+  // measuring 300 layers in three frames took 17 ms for every color picked (P11-31).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderKey and output stand for the content; a draft ends when the selection changes.
   useLayoutEffect(() => {
     if (!world) return;
-    const run = () => setMeasured(measure(world));
+    let settled: ReturnType<typeof setTimeout> | undefined;
+    const all = () => setMeasured(measure(world));
+    const run = () => {
+      if (!output?.draft) return all();
+      setMeasured((known) => remeasure(world, known, selection));
+      clearTimeout(settled);
+      settled = setTimeout(all, SETTLED);
+    };
     run();
     const observer = new ResizeObserver(run);
     for (const f of world.querySelectorAll("[data-frame] > [data-zc-frame]")) observer.observe(f);
-    return () => observer.disconnect();
-  }, [world, props.renderKey, frames.length]);
+    return () => {
+      observer.disconnect();
+      clearTimeout(settled);
+    };
+  }, [world, props.renderKey, output, frames.length]);
 
   const frameRect = useCallback(
     (bp: BreakpointId) => frames.find((f) => f.breakpoint === bp)?.rect ?? null,
@@ -519,12 +568,12 @@ export function SelectionLayer(props: SelectionLayerProps) {
   };
 
   const focalPreview = useRef<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: renderKey is the compile output.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new compiled output is the trigger.
   useLayoutEffect(() => {
     const id = focalPreview.current;
     focalPreview.current = null;
     if (id) previewFocal(id, null);
-  }, [props.renderKey]);
+  }, [props.renderKey, output]);
 
   const startFocal = (id: string, screen: Rect, focal: Focal, e: React.PointerEvent) => {
     if (e.button !== 0) return;

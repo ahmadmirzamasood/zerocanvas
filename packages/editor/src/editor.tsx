@@ -56,8 +56,9 @@ import { drawnDraft, type TextEdit } from "./inline-text-editor.tsx";
 import { createNodes, type InsertTool, insertOps, insertTarget } from "./insert.ts";
 import { InsertToolbar } from "./insert-toolbar.tsx";
 import type { ComponentActions } from "./inspector/component-sections.tsx";
-import { CanvasPaint, Inspector } from "./inspector/inspector.tsx";
+import { Inspector } from "./inspector/inspector.tsx";
 import { LayersPanel, useLocks } from "./layers-panel.tsx";
+import { Live, LiveEffect, LivePaint } from "./live.tsx";
 import { measureLayer } from "./measure-dom.ts";
 import { createNudgeBurst } from "./nudge.ts";
 import { PagesPanel } from "./pages-panel.tsx";
@@ -158,19 +159,20 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     () => (realDoc && mainId ? mainComponentView(realDoc, mainId, mainKey) : null),
     [realDoc, mainId, mainKey],
   );
-  /** A change still being made (`draft.ts`): drawn on the canvas, not in the document yet. */
-  const [draftOps, setDraftOps] = useState<Op[] | null>(null);
+  /**
+   * A change still being made (`draft.ts`): drawn on the canvas, not in the document yet. It can
+   * be a new one every frame, so it isn't state: the editor renders when a draft starts and
+   * ends, and what draws the canvas follows it through `live` (`live.tsx`).
+   */
+  const draftOps = useRef<Op[] | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const endDraft = useCallback(() => {
+    draftOps.current = null;
+    setDrafting(false);
+  }, []);
   /** The layers a draft last changed. Kept afterwards, so finishing one redraws nothing else. */
   const [liveLayers, setLiveLayers] = useState<string>("");
-  const live = useMemo(() => new Set(liveLayers.split(" ")), [liveLayers]);
-  const draftDoc = useMemo(
-    () => (realDoc && draftOps ? draftDocument(realDoc, draftOps) : null),
-    [realDoc, draftOps],
-  );
-  const draftView = useMemo(
-    () => (draftDoc && mainId ? mainComponentView(draftDoc, mainId, mainKey) : null),
-    [draftDoc, mainId, mainKey],
-  );
+  const ownSheet = useMemo(() => new Set(liveLayers.split(" ")), [liveLayers]);
   /** What the canvas and panels show: the page, or the main component being edited. */
   const doc = viewDoc ?? realDoc;
   /** Style edits while a variant is edited become that variant's overrides. */
@@ -184,23 +186,12 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   );
   const apply = useCallback(
     (ops: Op[], options?: { group?: string }) => {
-      setDraftOps(null);
+      endDraft();
       const failure = host.apply(route(ops), options);
       livePlay.saved(failure ? [] : ops);
       return failure;
     },
-    [host, route, livePlay],
-  );
-  /** Shows ops on the canvas without applying them; null goes back to the document. */
-  const readOnly = Boolean(viewing || planLock);
-  const preview = useCallback(
-    (ops: Op[] | null) => {
-      livePlay.preview(readOnly ? null : ops);
-      if (!ops || readOnly) return setDraftOps(null);
-      setDraftOps(route(ops));
-      setLiveLayers(ops.flatMap((op) => ("nodeId" in op ? [op.nodeId] : [])).join(" "));
-    },
-    [route, readOnly, livePlay],
+    [host, route, livePlay, endDraft],
   );
   const nudgeBurst = useMemo(() => createNudgeBurst(), []);
   const [pageId, setPageId] = useState<string | null>(null);
@@ -216,15 +207,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   /** Column guides per breakpoint: a design aid, not part of the site. */
   const [guides, setGuides] = useGuides(realDoc?.id);
   // Web fonts the design uses, loaded through the app's proxy so the canvas matches the site.
-  const familyKey = realDoc
-    ? fontFamilies(draftDoc ?? realDoc)
-        .sort()
-        .join("|")
-    : "";
-  const fontCss = useMemo(
-    () => (familyKey ? (host.pickers?.fontCssUrl(familyKey.split("|")) ?? null) : null),
-    [familyKey, host.pickers],
-  );
+  const families = useMemo(() => (realDoc ? fontFamilies(realDoc) : []), [realDoc]);
 
   // Follow the document: keep the active page if it still exists, otherwise show the first.
   const activePageId =
@@ -235,14 +218,31 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   // The project compiles once and feeds Code View, Preview and (normally) the canvas; while a
   // main component is edited, the canvas shows its view document, compiled on its own channel.
   // A draft changes only the compiled styles, so the canvas keeps drawing `doc`'s layers.
-  const projectCompiled = useCompiled(
-    viewDoc ? realDoc : (draftDoc ?? realDoc),
-    "project",
-    !viewDoc && draftDoc !== null,
+  const project = useCompiled(realDoc, "project", drafting && !viewDoc);
+  const mainView = useCompiled(viewDoc, "main-component", drafting);
+  const { state: compiled, live, others, draw } = viewDoc ? mainView : project;
+  const projectCompiled = project.state;
+  const drawDraft = useCallback(() => {
+    if (!realDoc || !draftOps.current) return;
+    const draft = draftDocument(realDoc, draftOps.current);
+    const shown = mainId ? mainComponentView(draft, mainId, mainKey) : draft;
+    if (shown) draw(shown);
+  }, [realDoc, mainId, mainKey, draw]);
+  // Someone else changed the document meanwhile: the draft goes on top of that.
+  useEffect(drawDraft, [drawDraft]);
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  const readOnly = Boolean(viewing || planLock);
+  const preview = useCallback(
+    (ops: Op[] | null) => {
+      livePlay.preview(readOnly ? null : ops);
+      if (!ops || readOnly) return endDraft();
+      draftOps.current = route(ops);
+      setDrafting(true);
+      setLiveLayers(ops.flatMap((op) => ("nodeId" in op ? [op.nodeId] : [])).join(" "));
+      drawDraft();
+    },
+    [route, readOnly, livePlay, endDraft, drawDraft],
   );
-  const viewCompiled = useCompiled(draftView ?? viewDoc, "main-component", draftView !== null);
-  const compiled = viewDoc ? viewCompiled : projectCompiled;
-  const projectOutput = projectCompiled.status === "loading" ? null : projectCompiled.output;
   const locks = useLocks(doc?.id);
   // Layers removed by undo or by someone else drop out of the selection.
   const liveSelection = useMemo(
@@ -253,10 +253,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   // A draft belongs to one selection: it can't outlive the field or handle that made it.
   const draftOwner = `${activePageId}:${mainId}:${activeBreakpoint}:${liveSelection.join()}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the owner is the trigger, not an input.
-  useEffect(() => setDraftOps(null), [draftOwner]);
-  useEffect(() => {
-    if (output) livePlay.compiled(output);
-  }, [output, livePlay]);
+  useEffect(endDraft, [draftOwner]);
   /** Text edited in place on the canvas (P4B-7); the frames draw its draft until it commits. */
   const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
   const canvasDoc = useMemo(
@@ -789,7 +786,15 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
             }}
           />
         </aside>
-        {fontCss ? <link rel="stylesheet" href={fontCss} data-testid="canvas-fonts" /> : null}
+        <LiveEffect live={live} painted={livePlay.compiled} />
+        <Live live={live}>
+          {(output) => {
+            // A font variable's new family shows while it is edited.
+            const used = output?.draft ? (output.fonts ?? families) : families;
+            const href = used.length ? host.pickers?.fontCssUrl([...used]) : null;
+            return href ? <link rel="stylesheet" href={href} data-testid="canvas-fonts" /> : null;
+          }}
+        </Live>
         <main
           aria-label={view === "design" ? "Canvas" : "Code"}
           data-tour="canvas"
@@ -886,7 +891,8 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                         {...ctx}
                         doc={doc}
                         pageRoot={page.root}
-                        renderKey={textEdit ? canvasDoc : output}
+                        renderKey={textEdit ? canvasDoc : null}
+                        live={live}
                         editing={activeBreakpoint}
                         onEditingChange={setBreakpoint}
                         selection={liveSelection}
@@ -957,27 +963,31 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                         }
                       />
                     )}
-                    renderFrame={(bp) =>
-                      output ? (
-                        <RenderedFrame
-                          doc={canvasDoc ?? doc}
-                          output={output}
-                          pageId={page.id}
-                          breakpoint={bp}
-                          options={treeOptions}
-                          live={live}
-                        />
-                      ) : (
-                        <div
-                          data-zc-frame={bp}
-                          className="grid h-100 place-items-center p-6 text-center text-sm text-muted-foreground"
-                        >
-                          {compiled.status === "error"
-                            ? `The page couldn't be drawn: ${compiled.message}`
-                            : null}
-                        </div>
-                      )
-                    }
+                    renderFrame={(bp) => (
+                      <Live live={bp === activeBreakpoint ? live : others}>
+                        {(output) =>
+                          output ? (
+                            <RenderedFrame
+                              doc={canvasDoc ?? doc}
+                              output={output}
+                              pageId={page.id}
+                              breakpoint={bp}
+                              options={treeOptions}
+                              live={ownSheet}
+                            />
+                          ) : (
+                            <div
+                              data-zc-frame={bp}
+                              className="grid h-100 place-items-center p-6 text-center text-sm text-muted-foreground"
+                            >
+                              {compiled.status === "error"
+                                ? `The page couldn't be drawn: ${compiled.message}`
+                                : null}
+                            </div>
+                          )
+                        }
+                      </Live>
+                    )}
                   />
                 </div>
               </CommandContextMenu>
@@ -994,18 +1004,22 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                 </p>
               }
             >
-              <CodeView
-                files={projectOutput?.files ?? {}}
-                defaultPath={
-                  (page && projectOutput?.spans.find((sp) => sp.node === page.root)?.path) ?? null
-                }
-                error={projectCompiled.status === "error" ? projectCompiled.message : null}
-                spans={projectOutput?.spans}
-                selectedNode={liveSelection.at(-1) ?? null}
-                onPickNode={pickNode}
-                access={host.code}
-                onDownload={host.downloadCode}
-              />
+              <Live live={project.live}>
+                {(output) => (
+                  <CodeView
+                    files={output?.files ?? {}}
+                    defaultPath={
+                      (page && output?.spans.find((sp) => sp.node === page.root)?.path) ?? null
+                    }
+                    error={projectCompiled.status === "error" ? projectCompiled.message : null}
+                    spans={output?.spans}
+                    selectedNode={liveSelection.at(-1) ?? null}
+                    onPickNode={pickNode}
+                    access={host.code}
+                    onDownload={host.downloadCode}
+                  />
+                )}
+              </Live>
             </Suspense>
           )}
         </main>
@@ -1016,7 +1030,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
             content={{
               inspect:
                 doc && page ? (
-                  <CanvasPaint.Provider value={output}>
+                  <LivePaint live={live}>
                     <Inspector
                       doc={doc}
                       page={page}
@@ -1036,7 +1050,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                       pickers={host.pickers}
                       onPlayAnimation={playAnimation}
                     />
-                  </CanvasPaint.Provider>
+                  </LivePaint>
                 ) : null,
               agents: <AgentsPanel desktopAgent={liveHost.desktopAgent} />,
               history: liveHost.history ? (

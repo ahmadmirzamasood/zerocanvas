@@ -91,4 +91,32 @@ describe("compile client", () => {
     SlowWorker.last.finish();
     expect(shown).toEqual(["saved"]);
   });
+
+  it("tells every listener whether a result is a draft", () => {
+    const seen: string[] = [];
+    const stop = client.listenCompile("c", (r) => seen.push(`${r.draft}`));
+    client.requestCompile("c", named("1"), { draft: true });
+    SlowWorker.last.finish();
+    client.requestCompile("c", named("2"));
+    SlowWorker.last.finish();
+    expect(seen).toEqual(["true", "false"]);
+    expect(shown).toEqual(["1", "2"]);
+    stop();
+    client.requestCompile("c", named("3"));
+    SlowWorker.last.finish();
+    expect(seen).toHaveLength(2);
+    expect(shown).toEqual(["1", "2", "3"]);
+  });
+
+  it("reports a draft that ends on the saved document as saved", () => {
+    const seen: boolean[] = [];
+    client.listenCompile("c", (r) => seen.push(r.draft));
+    // A value that can't be saved draws the document itself (`draftDocument`).
+    const doc = named("same");
+    client.requestCompile("c", doc, { draft: true });
+    SlowWorker.last.finish();
+    client.requestCompile("c", doc);
+    expect(SlowWorker.last.sent).toEqual([]);
+    expect(seen).toEqual([true, false]);
+  });
 });

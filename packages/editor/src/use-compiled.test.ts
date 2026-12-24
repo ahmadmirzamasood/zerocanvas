@@ -1,7 +1,7 @@
 import { compile, initCompilerFromDisk } from "@zerocanvas/compiler-wasm/node";
 import { templateDocument } from "@zerocanvas/model";
-import { beforeAll, describe, expect, it } from "vitest";
-import { codeClasses } from "./use-compiled.ts";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Compiled, codeClasses, createLiveOutput, OTHERS_EVERY } from "./use-compiled.ts";
 
 beforeAll(() => initCompilerFromDisk());
 
@@ -28,4 +28,48 @@ describe("code classes", () => {
       expect(new Set(values).size).toBe(values.length);
     });
   }
+});
+
+describe("live output (P11-31)", () => {
+  const output = (name: string, draft: boolean) =>
+    ({ css: {}, draft, tokens: name }) as unknown as Compiled;
+  let live: ReturnType<typeof createLiveOutput>;
+  let edited: (string | undefined)[];
+  let others: (string | undefined)[];
+  beforeEach(() => {
+    vi.useFakeTimers();
+    live = createLiveOutput();
+    edited = [];
+    others = [];
+    live.subscribe(() => edited.push(live.get()?.tokens));
+    live.others.subscribe(() => others.push(live.others.get()?.tokens));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("gives the edited frame each draft and the other frames the newest now and then", () => {
+    for (let i = 1; i <= 20; i++) {
+      live.set(output(`draft ${i}`, true));
+      vi.advanceTimersByTime(16);
+    }
+    expect(edited).toHaveLength(20);
+    expect(others.length).toBeGreaterThan(1);
+    expect(others.length).toBeLessThan(6);
+  });
+
+  it("gives every frame the last draft once the value rests", () => {
+    live.set(output("first", true));
+    live.set(output("last", true));
+    vi.advanceTimersByTime(OTHERS_EVERY);
+    expect(others.at(-1)).toBe("last");
+  });
+
+  it("gives every frame a saved document at once, and no older draft after it", () => {
+    live.set(output("draft", true));
+    live.set(output("newer draft", true));
+    live.set(output("saved", false));
+    expect(others.at(-1)).toBe("saved");
+    const seen = others.length;
+    vi.advanceTimersByTime(1000);
+    expect(others).toHaveLength(seen);
+  });
 });
