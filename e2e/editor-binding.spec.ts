@@ -112,3 +112,145 @@ test("bound layers follow their variables", async ({ page, context }) => {
     await page.screenshot({ path: `${shots}/binding.png` });
   }
 });
+
+test("text follows its font variable until it is detached", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Fonts", templateId: "landing" });
+  await page.getByRole("tab", { name: "Variables" }).click();
+  const panel = page.getByTestId("variables-panel");
+  await panel.getByRole("tab", { name: "Font" }).click();
+  await panel.getByRole("button", { name: "New variable" }).click();
+  const dialog = page.getByRole("dialog", { name: "New variable" });
+  await dialog.getByLabel("Name").fill("Body");
+  await dialog.getByLabel("Desktop value family").fill("Georgia");
+  await dialog.getByLabel("Desktop value size").fill("30");
+  await dialog.getByRole("button", { name: "Create variable" }).click();
+  const row = panel.getByRole("listitem", { name: "Body" });
+  await expect(row).toContainText("Georgia 400 · 30/1.5");
+
+  // Bound, the heading takes every value of the variable, also the size it had itself.
+  const h1 = frame(page, "desktop").locator("main h1").first();
+  const text = frame(page, "desktop").locator("main p").first();
+  const p = inspector(page);
+  await expect(h1).toHaveCSS("font-size", "56px");
+  for (const layer of [text, h1]) {
+    await selectDeep(page, layer);
+    await p.getByLabel("Font variable").selectOption({ label: "Body" });
+    await expect(layer).toHaveCSS("font-size", "30px");
+    await expect(layer).toHaveCSS("font-family", /Georgia/);
+  }
+
+  // Its fields show the variable's values and can't be changed from here.
+  await expect(p.getByTestId("bound-variable").first()).toHaveText("Body");
+  await expect(p.getByLabel("Font family")).toHaveValue("Georgia");
+  await expect(p.getByLabel("Font weight")).toHaveValue("400");
+  await expect(p.getByLabel("Font size")).toHaveValue("30");
+  for (const field of ["Font family", "Font weight", "Font size", "Line height"])
+    await expect(p.getByLabel(field)).toBeDisabled();
+  await expect(p.getByRole("textbox", { name: "Letter spacing" })).toBeDisabled();
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/font-bound.png` });
+
+  // Edit variable, from the inspector: says how far it reaches, shows on the canvas while it
+  // changes, and Cancel puts everything back.
+  const edit = page.getByRole("dialog", { name: "Edit Body" });
+  await p.getByRole("button", { name: "Edit variable Body" }).click();
+  await expect(edit).toContainText("Used in 2 places");
+  await edit.getByLabel("Desktop value size").fill("44");
+  for (const layer of [h1, text]) await expect(layer).toHaveCSS("font-size", "44px");
+  if (shots) await page.screenshot({ path: `${shots}/font-edit-variable.png` });
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  for (const layer of [h1, text]) await expect(layer).toHaveCSS("font-size", "30px");
+  await p.getByRole("button", { name: "Edit variable Body" }).click();
+  await edit.getByLabel("Desktop value size").fill("40");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  for (const layer of [h1, text]) await expect(layer).toHaveCSS("font-size", "40px");
+  await expect(row).toContainText("Georgia 400 · 40/1.5");
+
+  // Detached, the heading keeps its look, and changing it touches nothing else.
+  await p.getByRole("button", { name: "Detach font variable" }).click();
+  await expect(p.getByLabel("Font size")).toBeEnabled();
+  await expect(p.getByLabel("Font size")).toHaveValue("40");
+  await expect(h1).toHaveCSS("font-size", "40px");
+  await expect(h1).toHaveCSS("font-family", /Georgia/);
+  await p.getByLabel("Font family").selectOption("Courier New");
+  await expect(h1).toHaveCSS("font-family", /Courier New/);
+  await expect(text).toHaveCSS("font-family", /Georgia/);
+  await expect(row).toContainText("Georgia 400 · 40/1.5");
+  if (shots) await page.screenshot({ path: `${shots}/font-detached.png` });
+});
+
+test("a text with values of its own beside its font variable can follow it again", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Mixed fonts", templateId: "landing" });
+  const h1 = frame(page, "desktop").locator("main h1").first();
+  const id = await h1.getAttribute("data-zc-node");
+  // What the inspector used to leave behind, and what an agent can write.
+  await page.evaluate((nodeId) => {
+    const set = (key: string, value: unknown) => ({
+      op: "setProp",
+      nodeId,
+      breakpoint: "desktop",
+      key,
+      value,
+    });
+    const value = { family: "Georgia", weight: 400, size: 30, lineHeight: 1.5, letterSpacing: 0 };
+    (window as unknown as { __zerocanvasApply: (ops: unknown[]) => void }).__zerocanvasApply([
+      {
+        op: "upsertVariable",
+        variable: {
+          id: "body",
+          type: "font",
+          name: "Body",
+          group: "",
+          cssName: "--body",
+          value: { desktop: value },
+        },
+      },
+      set("font", { var: "body" }),
+      set("fontFamily", "Courier New"),
+      set("fontSize", 48),
+    ]);
+  }, id);
+  await expect(h1).toHaveCSS("font-size", "48px");
+  await selectDeep(page, h1);
+  const p = inspector(page);
+  // Its own values can be changed; the variable's can't.
+  await expect(p.getByLabel("Font family")).toHaveValue("Courier New");
+  await expect(p.getByLabel("Font family")).toBeEnabled();
+  await expect(p.getByLabel("Font size")).toBeEnabled();
+  await expect(p.getByLabel("Line height")).toHaveValue("1.5");
+  await expect(p.getByLabel("Line height")).toBeDisabled();
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/font-mixed.png` });
+
+  await p.getByRole("button", { name: "Reset Family to Body" }).click();
+  await expect(h1).toHaveCSS("font-family", /Georgia/);
+  await expect(p.getByLabel("Font family")).toBeDisabled();
+  await p.getByRole("button", { name: "Reset Size to Body" }).click();
+  await expect(h1).toHaveCSS("font-size", "30px");
+  // The template's heading is bold.
+  await p.getByRole("button", { name: "Reset Weight to Body" }).click();
+  await expect(h1).toHaveCSS("font-weight", "400");
+  await expect(p.getByRole("button", { name: /^Reset .* to Body$/ })).toHaveCount(0);
+
+  // On Tablet, detach changes Tablet and Mobile only; a reset there follows the variable again.
+  await page
+    .getByRole("group", { name: "Breakpoints" })
+    .getByRole("button", { name: /Tablet/ })
+    .click();
+  await p.getByRole("button", { name: "Detach font variable" }).click();
+  await p.getByLabel("Font family").selectOption("Courier New");
+  await expect(frame(page, "tablet").locator("main h1").first()).toHaveCSS(
+    "font-family",
+    /Courier New/,
+  );
+  await expect(h1).toHaveCSS("font-family", /Georgia/);
+  await p.getByRole("button", { name: "Reset Family to inherited" }).click();
+  await expect(p.getByLabel("Font family")).toHaveValue("Georgia");
+  await expect(p.getByLabel("Font family")).toBeDisabled();
+});

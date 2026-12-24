@@ -14,8 +14,24 @@ import {
  * without a change (Escape).
  */
 import { cn } from "@zerocanvas/ui/lib/utils";
-import { MinusIcon, PlusIcon, RotateCcwIcon, Unlink2Icon, VariableIcon } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  MinusIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Unlink2Icon,
+  VariableIcon,
+} from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { hexAlpha, withAlpha } from "./model.ts";
 
 export function Section(props: {
@@ -59,6 +75,8 @@ export function Row(props: {
   label: string;
   htmlFor?: string;
   overridden?: boolean;
+  /** The variable a reset goes back to; without it, the inherited value. */
+  variable?: string;
   onReset?: () => void;
   children: ReactNode;
 }) {
@@ -68,8 +86,12 @@ export function Row(props: {
         {props.overridden ? (
           <button
             type="button"
-            title="Overridden at this breakpoint. Click to reset to inherited."
-            aria-label={`Reset ${props.label} to inherited`}
+            title={
+              props.variable
+                ? `Not from ${props.variable}. Click to use the variable's value.`
+                : "Overridden at this breakpoint. Click to reset to inherited."
+            }
+            aria-label={`Reset ${props.label} to ${props.variable ?? "inherited"}`}
             onClick={props.onReset}
             className="group grid size-3.5 shrink-0 place-items-center"
           >
@@ -314,11 +336,13 @@ export function SelectField<T extends string>(props: {
   options: readonly { value: T; label: string; disabled?: boolean }[];
   onChange: (value: T) => void;
   placeholder?: string;
+  disabled?: boolean;
 }) {
   return (
     <select
       aria-label={props.label}
       value={props.value}
+      disabled={props.disabled}
       onChange={(e) => props.onChange(e.target.value as T)}
       className={cn(inputClass, "pr-1")}
     >
@@ -407,6 +431,7 @@ export function ColorField(props: {
     return (
       <BoundChip
         label={props.label}
+        id={v}
         name={props.variableName?.(v) ?? v}
         swatch={resolved ?? ""}
         detachable={resolved !== undefined}
@@ -483,12 +508,13 @@ export function ColorField(props: {
 
 /** One variable offered by a bind menu, with its value at the editing breakpoint. */
 export type BindOption = { id: string; name: string; group: string; preview: string };
+type BindKind = "color" | "spacing" | "font";
 
 /** The variable button next to a field (PRD F13): lists variables of the matching type. */
 export function BindMenu(props: {
   label: string;
   options: readonly BindOption[];
-  kind: "color" | "spacing";
+  kind: BindKind;
   onBind: (id: string) => void;
 }) {
   return (
@@ -518,9 +544,11 @@ export function BindMenu(props: {
                 {o.group ? <span className="text-muted-foreground">{o.group} / </span> : null}
                 {o.name}
               </span>
-              {props.kind === "spacing" ? (
-                <span className="font-mono text-[10px] text-muted-foreground">{o.preview}</span>
-              ) : null}
+              {props.kind === "color" ? null : (
+                <span className="max-w-24 truncate font-mono text-[10px] text-muted-foreground">
+                  {o.preview}
+                </span>
+              )}
             </DropdownMenuItem>
           ))
         )}
@@ -529,37 +557,66 @@ export function BindMenu(props: {
   );
 }
 
-/** A bound variable shown by name, with detach (keeps the current value). */
-function BoundChip(props: {
+/**
+ * Opens the Edit dialog of a variable from a field bound to it (`VariableEditing` provides it).
+ * The field itself never writes to the variable: that would change every layer that uses it.
+ */
+export const EditVariable = createContext<((id: string) => void) | null>(null);
+
+/** A bound variable shown by name, with edit (everywhere) and detach (keeps the current value). */
+export function BoundChip(props: {
   label: string;
+  id: string;
   name: string;
   swatch?: string;
   detachable: boolean;
   onDetach: () => void;
   /** Switch to another variable of the same type. */
   rebind?: {
-    kind: "color" | "spacing";
+    kind: BindKind;
     options: readonly BindOption[];
     onBind: (id: string) => void;
   };
 }) {
+  const edit = useContext(EditVariable);
+  const chipClass =
+    "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-violet-500/10 px-2 text-xs text-violet-900 dark:text-violet-200";
+  const name = (
+    <>
+      {props.swatch !== undefined ? (
+        <span
+          className="size-3 shrink-0 rounded-sm border"
+          style={{ background: props.swatch || "transparent" }}
+        />
+      ) : (
+        <VariableIcon className="size-3 shrink-0" aria-hidden />
+      )}
+      <span className="truncate">{props.name}</span>
+    </>
+  );
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <span
-        data-testid="bound-variable"
-        title={props.name}
-        className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-violet-500/10 px-2 text-xs text-violet-900 dark:text-violet-200"
-      >
-        {props.swatch !== undefined ? (
-          <span
-            className="size-3 shrink-0 rounded-sm border"
-            style={{ background: props.swatch || "transparent" }}
+      {edit ? (
+        <button
+          type="button"
+          data-testid="bound-variable"
+          aria-label={`Edit variable ${props.name}`}
+          title={`${props.name}: edit the variable everywhere it is used`}
+          onClick={() => edit(props.id)}
+          className={cn(chipClass, "@container text-left hover:bg-violet-500/20")}
+        >
+          {name}
+          {/* Left out of a narrow chip (a padding side), where the name needs the room. */}
+          <PencilIcon
+            className="ml-auto hidden size-3 shrink-0 opacity-60 @min-[5rem]:block"
+            aria-hidden
           />
-        ) : (
-          <VariableIcon className="size-3 shrink-0" aria-hidden />
-        )}
-        <span className="truncate">{props.name}</span>
-      </span>
+        </button>
+      ) : (
+        <span data-testid="bound-variable" title={props.name} className={chipClass}>
+          {name}
+        </span>
+      )}
       <button
         type="button"
         aria-label={`Detach ${props.label.toLowerCase()} variable`}
@@ -606,6 +663,7 @@ export function SpacingField(props: {
     return (
       <BoundChip
         label={props.label}
+        id={v.var}
         name={props.bind?.name(v.var) ?? v.var}
         detachable={resolved !== undefined}
         onDetach={() => resolved !== undefined && props.onCommit(resolved)}

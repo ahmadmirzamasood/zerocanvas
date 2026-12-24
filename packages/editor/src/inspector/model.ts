@@ -10,8 +10,12 @@ import {
   type ProjectDocument,
   type PropKey,
   type Props,
+  type Variable,
 } from "@zerocanvas/model";
-import type { Op } from "@zerocanvas/ops";
+import { detachFontOps, FONT_PARTS, type Op, valueAt } from "@zerocanvas/ops";
+
+// Shared with deleting a variable, which detaches every layer the same way.
+export { detachFontOps };
 
 /** The value at `bp` after the desktop → tablet → mobile cascade. */
 export function effective<K extends PropKey>(
@@ -47,6 +51,53 @@ export function setProp<K extends PropKey>(
 
 export function resetProp(id: string, bp: BreakpointId, key: PropKey): Op {
   return { op: "resetProp", nodeId: id, breakpoint: bp, key };
+}
+
+// ——— Font variables ———
+
+export type FontPart = (typeof FONT_PARTS)[number][0];
+
+/**
+ * What a text shows for one part of its font, like the compiler: its own value (cascaded), or
+ * else the bound variable's. `from` is the variable when the value is the variable's, so
+ * setting the prop would override the variable on this layer only.
+ */
+export function fontPart<K extends FontPart>(
+  doc: ProjectDocument,
+  node: Node,
+  bp: BreakpointId,
+  key: K,
+): { value: Props[K]; from?: string } {
+  const own = effective(doc, node, bp, key);
+  if (own !== undefined) return { value: own };
+  const id = effective(doc, node, bp, "font")?.var;
+  const v = id === undefined ? undefined : doc.variables[id];
+  const part = FONT_PARTS.find(([k]) => k === key)?.[1];
+  if (v?.type !== "font" || !part) return { value: undefined };
+  return { value: valueAt(doc, v, bp)[part] as Props[K], from: v.id };
+}
+
+/** The font variable a text follows: at least one part of its font comes from it. */
+export function fontVariableOf(
+  doc: ProjectDocument,
+  node: Node,
+  bp: BreakpointId,
+): Variable | undefined {
+  for (const [key] of FONT_PARTS) {
+    const { from } = fontPart(doc, node, bp, key);
+    if (from !== undefined) return doc.variables[from];
+  }
+  return undefined;
+}
+
+/** Binds a text to a font variable. Its own values here go, or they would hide the variable's. */
+export function bindFontOps(node: Node, bp: BreakpointId, variableId: string): Op[] {
+  return [
+    setProp(node.id, bp, "font", { var: variableId }),
+    ...FONT_PARTS.filter(([key]) => node.style[bp]?.[key] !== undefined).map(([key]) =>
+      resetProp(node.id, bp, key),
+    ),
+  ];
 }
 
 // ——— Layout ———
@@ -451,8 +502,8 @@ export function accessibilityChecks(
     if (n.type === "text") {
       for (const bp of activeBreakpoints(doc.breakpoints)) {
         const ratio = contrastRatio(textColor(id, bp), background(id, bp));
-        const size = effective(doc, n, bp, "fontSize") ?? 16;
-        const weight = effective(doc, n, bp, "fontWeight") ?? 400;
+        const size = fontPart(doc, n, bp, "fontSize").value ?? 16;
+        const weight = fontPart(doc, n, bp, "fontWeight").value ?? 400;
         const large = size >= 24 || (size >= 18.66 && weight >= 700);
         const need = large ? 3 : 4.5;
         if (ratio < need)
