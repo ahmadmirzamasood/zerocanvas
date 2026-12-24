@@ -244,6 +244,7 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
   const { ctx } = props;
   const { node, bp } = ctx;
   const absolute = get(ctx, "position") === "absolute";
+  useRenderAfterPaint(ctx.doc);
   const box = measure(bp, node.id, props.parentId);
   const size = (key: "width" | "height") => {
     const v = get(ctx, key);
@@ -275,6 +276,45 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
             }
           />
         </div>
+      </PropRow>
+    );
+  };
+  /**
+   * Min and max of a size. A limit wins over the sizing, so a Fill layer can stop short of its
+   * parent; the row is hidden only for a fixed size without limits.
+   */
+  const limits = (axis: "width" | "height") => {
+    const [min, max] =
+      axis === "width"
+        ? (["minWidth", "maxWidth"] as const)
+        : (["minHeight", "maxHeight"] as const);
+    if (
+      get(ctx, axis)?.type === "fixed" &&
+      get(ctx, min) === undefined &&
+      get(ctx, max) === undefined
+    )
+      return null;
+    const field = (key: typeof min | typeof max, name: "Min" | "Max") => (
+      <NumberField
+        label={`${name} ${axis}`}
+        prefix={name}
+        value={get(ctx, key)}
+        placeholder="None"
+        min={0}
+        origin={Math.round(box?.rect[axis] ?? 0)}
+        onCommit={(v) => set(ctx, key, v)}
+        // Only a limit set at this breakpoint can be removed here; an inherited one stays.
+        onClear={node.style[bp]?.[key] === undefined ? undefined : () => set(ctx, key, undefined)}
+      />
+    );
+    return (
+      <PropRow
+        ctx={ctx}
+        label={axis === "width" ? "Width limits" : "Height limits"}
+        keys={[min, max]}
+      >
+        {field(min, "Min")}
+        {field(max, "Max")}
       </PropRow>
     );
   };
@@ -333,7 +373,9 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
         </PropRow>
       ) : null}
       {size("width")}
+      {limits("width")}
       {size("height")}
+      {limits("height")}
     </Section>
   );
 }
@@ -1144,6 +1186,20 @@ const measureOnCanvas: MeasureLayer = (nodeId, bp) => {
  * the CSS for a change arrives after the document does; measurements wait for both.
  */
 export const CanvasPaint = createContext<unknown>(null);
+
+/**
+ * Renders again once the canvas has drawn `doc`: a layer measured while rendering still has
+ * the size it had before the change.
+ */
+function useRenderAfterPaint(doc: ProjectDocument) {
+  const paint = useContext(CanvasPaint);
+  const [, setPainted] = useState({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new document or new compiled CSS is the trigger, not an input.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setPainted({}));
+    return () => cancelAnimationFrame(raf);
+  }, [doc, paint]);
+}
 
 function Checks(props: { doc: ProjectDocument; rootId: string; onSelect: (id: string) => void }) {
   const parents = useMemo(() => parentMap(props.doc), [props.doc]);
