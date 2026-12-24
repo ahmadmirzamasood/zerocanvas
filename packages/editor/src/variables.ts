@@ -6,6 +6,7 @@
  */
 import {
   BREAKPOINT_IDS,
+  type BreakpointId,
   type ProjectDocument,
   type StyleOverride,
   type Variable,
@@ -173,6 +174,32 @@ export function updateVariableOps(doc: ProjectDocument, id: string, draft: Varia
   return [
     { op: "upsertVariable", variable: toVariable(id, { ...draft, type: old.type }, cssName) },
   ];
+}
+
+/**
+ * Ops that show a variable's edited values on the canvas, or null when they are the saved ones.
+ * Its name and group stay: they change the code, not what a layer looks like.
+ */
+export function previewVariableOps(
+  doc: ProjectDocument,
+  id: string,
+  draft: VariableDraft,
+): Op[] | null {
+  const old = doc.variables[id];
+  if (!old || same(old.value, draft.value)) return null;
+  return [{ op: "upsertVariable", variable: { ...old, value: draft.value } as Variable }];
+}
+
+/** `draft` with its value at a breakpoint set, or following the wider one when undefined. */
+export function withValue(
+  draft: VariableDraft,
+  bp: BreakpointId,
+  value: VariableValue | undefined,
+): VariableDraft {
+  const values: Partial<Record<BreakpointId, VariableValue>> = { ...draft.value };
+  if (value === undefined) delete values[bp];
+  else values[bp] = value;
+  return { ...draft, value: values } as VariableDraft;
 }
 
 export function draftOf(v: Variable): VariableDraft {

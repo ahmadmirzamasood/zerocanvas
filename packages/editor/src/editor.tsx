@@ -44,6 +44,7 @@ import {
   variantKey,
 } from "./components.ts";
 import { ComponentsPanel } from "./components-panel.tsx";
+import { draftDocument } from "./draft.ts";
 import { editorCommands, ungroupNow } from "./editor-commands.ts";
 import { embedFrameUrl } from "./embeds.ts";
 import { useGuides } from "./guides.ts";
@@ -81,7 +82,7 @@ const EMPTY_CLASSES: ReadonlyMap<string, string> = new Map();
 // CodeMirror and its languages load only when Code View opens (editor bundle budget, §12).
 const CodeView = lazy(() => import("@zerocanvas/codeview").then((m) => ({ default: m.CodeView })));
 
-import { play } from "./play.ts";
+import { createLivePlay, play } from "./play.ts";
 import { PublishDialog } from "./publish-dialog.tsx";
 import { type EditorView, TopBar } from "./top-bar.tsx";
 import { markTourSeen, tourSeen } from "./tour.ts";
@@ -157,13 +158,49 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     () => (realDoc && mainId ? mainComponentView(realDoc, mainId, mainKey) : null),
     [realDoc, mainId, mainKey],
   );
+  /** A change still being made (`draft.ts`): drawn on the canvas, not in the document yet. */
+  const [draftOps, setDraftOps] = useState<Op[] | null>(null);
+  /** The layers a draft last changed. Kept afterwards, so finishing one redraws nothing else. */
+  const [liveLayers, setLiveLayers] = useState<string>("");
+  const live = useMemo(() => new Set(liveLayers.split(" ")), [liveLayers]);
+  const draftDoc = useMemo(
+    () => (realDoc && draftOps ? draftDocument(realDoc, draftOps) : null),
+    [realDoc, draftOps],
+  );
+  const draftView = useMemo(
+    () => (draftDoc && mainId ? mainComponentView(draftDoc, mainId, mainKey) : null),
+    [draftDoc, mainId, mainKey],
+  );
   /** What the canvas and panels show: the page, or the main component being edited. */
   const doc = viewDoc ?? realDoc;
   /** Style edits while a variant is edited become that variant's overrides. */
+  const route = useCallback(
+    (ops: Op[]) => (realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops),
+    [realDoc, mainId, mainKey],
+  );
+  const livePlay = useMemo(
+    () => createLivePlay((from, id, animations) => play(document, from, [id], animations)),
+    [],
+  );
   const apply = useCallback(
-    (ops: Op[], options?: { group?: string }) =>
-      host.apply(realDoc && mainId ? routeToVariant(realDoc, mainId, mainKey, ops) : ops, options),
-    [host, realDoc, mainId, mainKey],
+    (ops: Op[], options?: { group?: string }) => {
+      setDraftOps(null);
+      const failure = host.apply(route(ops), options);
+      livePlay.saved(failure ? [] : ops);
+      return failure;
+    },
+    [host, route, livePlay],
+  );
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  const readOnly = Boolean(viewing || planLock);
+  const preview = useCallback(
+    (ops: Op[] | null) => {
+      livePlay.preview(readOnly ? null : ops);
+      if (!ops || readOnly) return setDraftOps(null);
+      setDraftOps(route(ops));
+      setLiveLayers(ops.flatMap((op) => ("nodeId" in op ? [op.nodeId] : [])).join(" "));
+    },
+    [route, readOnly, livePlay],
   );
   const nudgeBurst = useMemo(() => createNudgeBurst(), []);
   const [pageId, setPageId] = useState<string | null>(null);
@@ -179,7 +216,11 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   /** Column guides per breakpoint: a design aid, not part of the site. */
   const [guides, setGuides] = useGuides(realDoc?.id);
   // Web fonts the design uses, loaded through the app's proxy so the canvas matches the site.
-  const familyKey = realDoc ? fontFamilies(realDoc).sort().join("|") : "";
+  const familyKey = realDoc
+    ? fontFamilies(draftDoc ?? realDoc)
+        .sort()
+        .join("|")
+    : "";
   const fontCss = useMemo(
     () => (familyKey ? (host.pickers?.fontCssUrl(familyKey.split("|")) ?? null) : null),
     [familyKey, host.pickers],
@@ -193,8 +234,13 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
   const page = doc?.pages.find((p) => p.id === activePageId);
   // The project compiles once and feeds Code View, Preview and (normally) the canvas; while a
   // main component is edited, the canvas shows its view document, compiled on its own channel.
-  const projectCompiled = useCompiled(realDoc);
-  const viewCompiled = useCompiled(viewDoc, "main-component");
+  // A draft changes only the compiled styles, so the canvas keeps drawing `doc`'s layers.
+  const projectCompiled = useCompiled(
+    viewDoc ? realDoc : (draftDoc ?? realDoc),
+    "project",
+    !viewDoc && draftDoc !== null,
+  );
+  const viewCompiled = useCompiled(draftView ?? viewDoc, "main-component", draftView !== null);
   const compiled = viewDoc ? viewCompiled : projectCompiled;
   const projectOutput = projectCompiled.status === "loading" ? null : projectCompiled.output;
   const locks = useLocks(doc?.id);
@@ -204,6 +250,13 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
     [doc, selection],
   );
   const output = compiled.status === "loading" ? null : compiled.output;
+  // A draft belongs to one selection: it can't outlive the field or handle that made it.
+  const draftOwner = `${activePageId}:${mainId}:${activeBreakpoint}:${liveSelection.join()}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the owner is the trigger, not an input.
+  useEffect(() => setDraftOps(null), [draftOwner]);
+  useEffect(() => {
+    if (output) livePlay.compiled(output);
+  }, [output, livePlay]);
   /** Text edited in place on the canvas (P4B-7); the frames draw its draft until it commits. */
   const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
   const canvasDoc = useMemo(
@@ -712,7 +765,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                   }}
                 />
               ) : null,
-              variables: doc ? <VariablesPanel doc={doc} apply={apply} /> : null,
+              variables: doc ? <VariablesPanel doc={doc} apply={apply} preview={preview} /> : null,
               assets: realDoc ? (
                 <AssetsPanel
                   doc={realDoc}
@@ -839,6 +892,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                         selection={liveSelection}
                         onSelectionChange={setSelection}
                         apply={apply}
+                        preview={preview}
                         guides={guides}
                         locked={locks.locked}
                         onTextEdit={
@@ -911,6 +965,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                           pageId={page.id}
                           breakpoint={bp}
                           options={treeOptions}
+                          live={live}
                         />
                       ) : (
                         <div
@@ -972,6 +1027,7 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
                       apply={(ops) => {
                         apply(ops);
                       }}
+                      preview={preview}
                       guides={guides}
                       onGuidesChange={setGuides}
                       components={componentActions}

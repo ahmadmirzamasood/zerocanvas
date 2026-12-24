@@ -10,11 +10,12 @@ import {
  * Inspector controls (PRD F29 conventions): scrub-able number fields with units, segmented
  * buttons, selects, color + opacity, and the red override dot with "Reset to inherited".
  * Every control commits once (Enter, blur, select, or the end of a scrub), so each edit is one
- * transaction.
+ * transaction. Until then `onPreview` gets each value on the way, and null when the edit ends
+ * without a change (Escape).
  */
 import { cn } from "@zerocanvas/ui/lib/utils";
 import { MinusIcon, PlusIcon, RotateCcwIcon, Unlink2Icon, VariableIcon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { hexAlpha, withAlpha } from "./model.ts";
 
 export function Section(props: {
@@ -96,6 +97,8 @@ export function NumberField(props: {
   label: string;
   value: number | undefined;
   onCommit: (value: number) => void;
+  /** Each value while it is typed or scrubbed, before `onCommit`; null: back to `value`. */
+  onPreview?: (value: number | null) => void;
   /** Emptying the field removes the value. Without this, an empty field goes back to it. */
   onClear?: () => void;
   /** Where the arrow keys and scrubbing start while there is no value (default 0). */
@@ -113,24 +116,50 @@ export function NumberField(props: {
   const step = props.step ?? 1;
   const wide = (props.prefix?.length ?? 0) > 1;
   const [text, setText] = useState(formatNumber(props.value));
-  const scrub = useRef<{ x: number; start: number; id: number } | null>(null);
-  useEffect(() => setText(formatNumber(props.value)), [props.value]);
+  const scrub = useRef<{ x: number; start: number; id: number; raw: string | null } | null>(null);
+  /**
+   * The value when the edit in progress began. A preview can change `props.value` (a Fill
+   * layer's width is measured on the canvas), which must not overwrite what is being typed or
+   * make the final value look unchanged.
+   */
+  const edit = useRef<{ from: number | undefined } | null>(null);
+  useEffect(() => {
+    if (!edit.current) setText(formatNumber(props.value));
+  }, [props.value]);
 
   const clamp = (v: number) =>
     Math.min(
       props.max ?? Number.POSITIVE_INFINITY,
       Math.max(props.min ?? Number.NEGATIVE_INFINITY, v),
     );
-  const commit = (raw: string) => {
+  /** The allowed number in `raw`, or null for an empty or unfinished entry ("", "-"). */
+  const parse = (raw: string) => {
     const v = Number(raw.replace(props.unit ?? "", "").trim());
-    if (raw.trim() === "" || !Number.isFinite(v)) {
-      setText(formatNumber(props.value));
+    return raw.trim() === "" || !Number.isFinite(v) ? null : clamp(v);
+  };
+  const change = (raw: string) => {
+    edit.current ??= { from: props.value };
+    setText(raw);
+    const next = parse(raw);
+    props.onPreview?.(next === edit.current.from ? null : next);
+  };
+  const cancel = () => {
+    if (!edit.current) return;
+    setText(formatNumber(edit.current.from));
+    edit.current = null;
+    props.onPreview?.(null);
+  };
+  const commit = (raw: string) => {
+    if (!edit.current) return;
+    const next = parse(raw);
+    if (next === null || next === edit.current.from) {
+      cancel();
       if (raw.trim() === "") props.onClear?.();
       return;
     }
-    const next = clamp(v);
+    edit.current = null;
     setText(formatNumber(next));
-    if (next !== props.value) props.onCommit(next);
+    props.onCommit(next);
   };
 
   return (
@@ -150,18 +179,27 @@ export function NumberField(props: {
               x: e.clientX,
               start: props.value ?? props.origin ?? 0,
               id: e.pointerId,
+              raw: null,
             };
           }}
           onPointerMove={(e) => {
             const s = scrub.current;
             if (!s || s.id !== e.pointerId) return;
             const delta = Math.round((e.clientX - s.x) / 2) * step * (e.shiftKey ? 10 : 1);
-            setText(formatNumber(clamp(s.start + delta)));
+            const raw = formatNumber(clamp(s.start + delta));
+            // Pressing without moving sideways sets nothing, also where there is no value yet.
+            if (raw === (s.raw ?? formatNumber(s.start))) return;
+            s.raw = raw;
+            change(raw);
           }}
           onPointerUp={() => {
-            if (!scrub.current) return;
+            const raw = scrub.current?.raw;
             scrub.current = null;
-            commit(text);
+            if (raw) commit(raw);
+          }}
+          onPointerCancel={() => {
+            scrub.current = null;
+            cancel();
           }}
         >
           {props.prefix}
@@ -175,15 +213,17 @@ export function NumberField(props: {
         placeholder={props.placeholder}
         className={cn(inputClass, props.prefix && (wide ? "pl-8" : "pl-6"), props.unit && "pr-7")}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => change(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") commit((e.target as HTMLInputElement).value);
+          if (e.key === "Escape") cancel();
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
             const dir = e.key === "ArrowUp" ? 1 : -1;
             const from = text.trim() === "" ? (props.origin ?? 0) : Number(text) || 0;
             const v = clamp(from + dir * step * (e.shiftKey ? 10 : 1));
+            edit.current = null;
             setText(formatNumber(v));
             props.onCommit(v);
           }
@@ -292,6 +332,56 @@ export function SelectField<T extends string>(props: {
   );
 }
 
+type Pick = {
+  /** The color before it was opened. `swatch` is the one to show: also one typed or picked. */
+  value: string;
+  onPreview: (hex: string | null) => void;
+  onCommit: (hex: string) => void;
+};
+
+/**
+ * The browser's color picker. It reports every color it passes over (`input`) and, when it
+ * closes, that it is done (`change`): the first are previews, only the last is committed. React's
+ * `onChange` is the browser's `input`, so `change` needs its own listener.
+ */
+function ColorPicker(props: Pick & { label: string; swatch: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  /**
+   * The color picked so far, with the props it was picked under: the picker can close after
+   * another layer was selected, and the color still belongs to the first one.
+   */
+  const pending = useRef<(Pick & { hex: string }) | null>(null);
+  const finish = useCallback(() => {
+    const p = pending.current;
+    if (!p) return;
+    pending.current = null;
+    if (p.hex === p.value.toLowerCase()) p.onPreview(null);
+    else p.onCommit(p.hex);
+  }, []);
+  useEffect(() => {
+    const el = input.current;
+    el?.addEventListener("change", finish);
+    return () => el?.removeEventListener("change", finish);
+  }, [finish]);
+  return (
+    <input
+      ref={input}
+      type="color"
+      aria-label={props.label}
+      value={props.swatch}
+      onChange={(e) => {
+        const hex = e.target.value;
+        pending.current = { ...props, hex };
+        // A browser that sends only `change`: `finish` ran before there was a color to commit.
+        if (e.nativeEvent.type === "change") return finish();
+        props.onPreview(hex);
+      }}
+      onBlur={finish}
+      className="size-7 shrink-0 cursor-pointer rounded-md border bg-transparent p-0.5"
+    />
+  );
+}
+
 /** A literal color with opacity, or a bound variable shown by name. */
 export function ColorField(props: {
   label: string;
@@ -300,6 +390,8 @@ export function ColorField(props: {
   /** The bound variable's value at the editing breakpoint (detach keeps it). */
   resolveVariable?: (id: string) => string | undefined;
   onCommit: (value: string) => void;
+  /** Each complete color while it is typed or picked; null: back to `value`. */
+  onPreview?: (value: string | null) => void;
   /** Offer "bind to a variable" next to a literal color (PRD F13). */
   bind?: { options: readonly BindOption[]; onBind: (id: string) => void };
 }) {
@@ -307,6 +399,8 @@ export function ColorField(props: {
   const { hex, alpha } = hexAlpha(literal ?? "#000000");
   const [text, setText] = useState(hex);
   useEffect(() => setText(hex), [hex]);
+  /** Something was typed in the hex field: leaving it untouched changes nothing. */
+  const typed = useRef(false);
   if (props.value && typeof props.value === "object") {
     const v = props.value.var;
     const resolved = props.resolveVariable?.(v);
@@ -321,27 +415,47 @@ export function ColorField(props: {
       />
     );
   }
-  const commitHex = (raw: string) => {
+  const parseHex = (raw: string) => {
     const v = raw.trim().toLowerCase();
-    const full = /^#?[0-9a-f]{6}$/.test(v) ? (v.startsWith("#") ? v : `#${v}`) : null;
-    if (!full) return setText(hex);
-    props.onCommit(withAlpha(full, alpha));
+    return /^#?[0-9a-f]{6}$/.test(v) ? withAlpha(v.startsWith("#") ? v : `#${v}`, alpha) : null;
+  };
+  const cancelHex = () => {
+    typed.current = false;
+    setText(hex);
+    props.onPreview?.(null);
+  };
+  const commitHex = (raw: string) => {
+    if (!typed.current) return;
+    const full = parseHex(raw);
+    if (!full) return cancelHex();
+    typed.current = false;
+    props.onCommit(full);
   };
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <input
-        type="color"
-        aria-label={`${props.label} color`}
+      <ColorPicker
+        label={`${props.label} color`}
         value={hex}
-        onChange={(e) => props.onCommit(withAlpha(e.target.value, alpha))}
-        className="size-7 shrink-0 cursor-pointer rounded-md border bg-transparent p-0.5"
+        swatch={parseHex(text)?.slice(0, 7) ?? hex}
+        onPreview={(v) => {
+          setText(v ?? hex);
+          props.onPreview?.(v && withAlpha(v, alpha));
+        }}
+        onCommit={(v) => props.onCommit(withAlpha(v, alpha))}
       />
       <input
         aria-label={`${props.label} hex`}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          typed.current = true;
+          setText(e.target.value);
+          props.onPreview?.(parseHex(e.target.value));
+        }}
         onBlur={(e) => commitHex(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && commitHex((e.target as HTMLInputElement).value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commitHex((e.target as HTMLInputElement).value);
+          if (e.key === "Escape") cancelHex();
+        }}
         className={cn(inputClass, "font-mono uppercase")}
       />
       <div className="w-16 shrink-0">
@@ -352,6 +466,7 @@ export function ColorField(props: {
           max={100}
           unit="%"
           onCommit={(v) => props.onCommit(withAlpha(hex, v / 100))}
+          onPreview={(v) => props.onPreview?.(v === null ? null : withAlpha(hex, v / 100))}
         />
       </div>
       {props.bind ? (
@@ -472,6 +587,7 @@ export function SpacingField(props: {
   label: string;
   value: number | { var: string } | undefined;
   onCommit: (value: number) => void;
+  onPreview?: (value: number | null) => void;
   /** Absent: the field can't be bound (e.g. per-corner radii). */
   bind?: {
     options: readonly BindOption[];
@@ -507,6 +623,7 @@ export function SpacingField(props: {
         placeholder={props.placeholder}
         value={v}
         onCommit={props.onCommit}
+        onPreview={props.onPreview}
       />
       {props.bind ? (
         <BindMenu

@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { type ProjectDocument, parseDocument } from "@zerocanvas/model";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { cascadeFor, DEFAULT_SANS, fontSlug, frameStylesheet, parseTokens } from "./css.ts";
+import {
+  cascadeFor,
+  DEFAULT_SANS,
+  fontSlug,
+  frameStylesheet,
+  frameStylesheets,
+  parseTokens,
+} from "./css.ts";
 import { renderFrame, toReact } from "./react.ts";
 import { buildPageTree, type RChild, type RElement } from "./tree.ts";
 
@@ -136,10 +143,78 @@ describe("frame stylesheet", () => {
     expect(DEFAULT_SANS).toBe(stack);
   });
 
+  it("names the compiled document's fonts, also ones the drawn document doesn't use yet", () => {
+    const { doc, output } = variables as (typeof fixtures)[number];
+    expect(frameStylesheet(doc, output, "desktop")).not.toContain("--zc-font-lora");
+    expect(frameStylesheet(doc, { ...output, fonts: ["Lora"] }, "desktop")).toContain(
+      '--zc-font-lora: "Lora";',
+    );
+  });
+
   it("slugs font families like the compiler", () => {
     expect(fontSlug("Playfair Display")).toBe("playfair-display");
     expect(fontSlug("IBM Plex Sans")).toBe("ibm-plex-sans");
     expect(fontSlug("!!")).toBe("custom");
+  });
+});
+
+describe("a live layer's own stylesheet (P11-30)", () => {
+  it("moves only plain layers' rules, keeping every rule and its order", () => {
+    let moved = 0;
+    for (const { doc, output } of fixtures)
+      for (const breakpoint of cascadeFor(doc, "mobile")) {
+        const full = frameStylesheet(doc, output, breakpoint).split("\n");
+        const all = new Set(Object.keys(doc.nodes));
+        const { sheet, tokens, live } = frameStylesheets(doc, output, breakpoint, all);
+        const own = live ? live.split("\n") : [];
+        moved += own.length;
+        expect(`${sheet}\n${tokens}`.split("\n")).toEqual(
+          full.filter((rule) => !own.includes(rule)),
+        );
+        expect(own).toEqual(full.filter((rule) => own.includes(rule)));
+        for (const rule of own) {
+          const id = /^\[data-zc-frame="\w+"\] \[data-zc-node="([^"]+)"\]\{/.exec(rule)?.[1] ?? "";
+          expect(doc.nodes[id]?.type).not.toBe("instance");
+        }
+      }
+    expect(moved).toBeGreaterThan(0);
+  });
+
+  it("leaves an instance's rules where its component's can follow them", () => {
+    const withInstance = fixtures.find(({ doc, output }) =>
+      Object.values(doc.nodes).some((n) => n.type === "instance" && output.css[n.id]?.desktop),
+    ) as (typeof fixtures)[number];
+    const { doc, output } = withInstance;
+    const ids = Object.values(doc.nodes).flatMap((n) => (n.type === "instance" ? [n.id] : []));
+    expect(frameStylesheets(doc, output, "tablet", new Set(ids))).toEqual(
+      frameStylesheets(doc, output, "tablet", new Set()),
+    );
+  });
+
+  it("changes only the tokens when a variable's value changes", () => {
+    const { doc, output, file } = fixtures.find(
+      (f) => f.name === "variables",
+    ) as (typeof fixtures)[number];
+    const tokens = file("app/tokens.css");
+    const of = (css: string) =>
+      frameStylesheets(doc, { ...output, tokens: css }, "tablet", new Set());
+    const before = of(tokens);
+    const after = of(tokens.replaceAll("#d11d1a", "#123456"));
+    expect(after.sheet).toBe(before.sheet);
+    expect(after.tokens).toBe(before.tokens.replaceAll("#d11d1a", "#123456"));
+    expect(after.tokens).not.toBe(before.tokens);
+  });
+
+  it("changes only the live sheet when that layer's style changes", () => {
+    const { doc, output } = fixtures.find(
+      (f) => f.name === "template-landing",
+    ) as (typeof fixtures)[number];
+    const id = doc.pages[0]?.root as string;
+    const css = { ...output.css, [id]: { desktop: "border-radius:24px" } };
+    const before = frameStylesheets(doc, output, "desktop", new Set([id]));
+    const after = frameStylesheets(doc, { ...output, css }, "desktop", new Set([id]));
+    expect(after.sheet).toBe(before.sheet);
+    expect(after.live).toBe(`[data-zc-frame="desktop"] [data-zc-node="${id}"]{border-radius:24px}`);
   });
 });
 

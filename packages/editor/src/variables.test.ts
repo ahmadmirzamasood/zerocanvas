@@ -14,14 +14,17 @@ import {
   createVariableOps,
   cssNameFor,
   deleteVariableOps,
+  draftOf,
   duplicateVariableOps,
   groupsOf,
   kebab,
+  previewVariableOps,
   tokensPreview,
   updateVariableOps,
   usageCounts,
   type VariableDraft,
   valueAt,
+  withValue,
 } from "./variables.ts";
 
 beforeAll(() => initCompilerFromDisk());
@@ -223,5 +226,32 @@ describe("duplicate and list", () => {
     expect(groupsOf(doc, "color", "ink").flatMap((g) => g.variables.map((v) => v.id))).toEqual([
       "ink",
     ]);
+  });
+});
+
+describe("showing a value while it is edited (P11-30)", () => {
+  const doc = fixture();
+  const accent = Object.values(doc.variables).find((v) => v.cssName === "--brand-accent");
+  if (!accent) throw new Error("no accent variable");
+  const id = accent.id;
+
+  it("previews the edited value under the saved name", () => {
+    const draft = { ...withValue(draftOf(accent), "tablet", "#123456"), name: "", group: "New" };
+    const ops = previewVariableOps(doc, id, draft);
+    const next = commit(doc, ops ?? []).variables[id];
+    expect(next?.cssName).toBe("--brand-accent");
+    expect(next?.value).toEqual({ ...accent.value, tablet: "#123456" });
+  });
+
+  it("previews nothing while the values are the saved ones", () => {
+    expect(previewVariableOps(doc, id, draftOf(accent))).toBeNull();
+    expect(previewVariableOps(doc, id, { ...draftOf(accent), name: "Primary" })).toBeNull();
+    expect(previewVariableOps(doc, "missing", draftOf(accent))).toBeNull();
+  });
+
+  it("follows the wider breakpoint when a value is taken away", () => {
+    const own = withValue(draftOf(accent), "tablet", "#123456");
+    expect("tablet" in withValue(own, "tablet", undefined).value).toBe(false);
+    expect(own.value.tablet).toBe("#123456");
   });
 });

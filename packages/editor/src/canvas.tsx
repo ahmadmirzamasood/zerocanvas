@@ -209,6 +209,15 @@ export function Canvas(props: {
     };
   }, []);
 
+  /**
+   * A press on the canvas finishes the field being edited first. The browser moves the focus only
+   * after this event, when the press may already have selected another layer, and the typed value
+   * would be lost with the field.
+   */
+  const finishField = (e: React.PointerEvent) => {
+    const field = document.activeElement;
+    if (isTyping(field) && !e.currentTarget.contains(field)) (field as HTMLElement).blur();
+  };
   const onPointerDown = (e: React.PointerEvent) => {
     if (!(e.button === 1 || (e.button === 0 && spaceDown))) return;
     e.preventDefault();
@@ -239,6 +248,7 @@ export function Canvas(props: {
         spaceDown && "cursor-grab",
         panning && "cursor-grabbing",
       )}
+      onPointerDownCapture={finishField}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endPan}

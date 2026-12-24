@@ -122,33 +122,57 @@ export function fontFamilies(doc: ProjectDocument): string[] {
 
 export const frameScope = (breakpoint: BreakpointId) => `[data-zc-frame="${breakpoint}"]`;
 
+export type FrameCss = {
+  css: Record<string, NodeCss>;
+  /** Font families of the compiled document, when that isn't the one being drawn (a draft). */
+  fonts?: readonly string[];
+  instanceCss?: Record<string, Record<string, NodeCss>>;
+  tokens?: string;
+  animations?: Record<string, NodeAnimation>;
+  animationsCss?: string;
+};
+
 /**
  * The stylesheet for one frame: preflight, variable values at this breakpoint, then each
  * layer's declarations down the cascade. Component layers are matched by `data-zc-c`.
  */
 export function frameStylesheet(
   doc: ProjectDocument,
-  output: {
-    css: Record<string, NodeCss>;
-    instanceCss?: Record<string, Record<string, NodeCss>>;
-    tokens?: string;
-    animations?: Record<string, NodeAnimation>;
-    animationsCss?: string;
-  },
+  output: FrameCss,
   breakpoint: BreakpointId,
 ): string {
+  const { sheet, tokens } = frameStylesheets(doc, output, breakpoint, new Set());
+  return `${sheet}\n${tokens}`;
+}
+
+/** A frame's rules in the order they go on the page. */
+export type FrameSheets = { sheet: string; tokens: string; live: string };
+
+/**
+ * The same rules in separate sheets, so a value that changes many times a second replaces only a
+ * small one; replacing the whole makes the browser match every rule against every layer again
+ * (P11-30). `tokens` has the variables' values, `live` the rules of the `liveLayers`, `sheet` all
+ * the others. Component layers and instances stay in `sheet`, where their order in the cascade
+ * matters; `tokens` only sets properties on the frame itself, after its fonts.
+ */
+export function frameStylesheets(
+  doc: ProjectDocument,
+  output: FrameCss,
+  breakpoint: BreakpointId,
+  liveLayers: ReadonlySet<string>,
+): FrameSheets {
   const { css } = output;
   const scope = frameScope(breakpoint);
   const cascade = cascadeFor(doc, breakpoint);
   const out = [preflight(scope)];
+  const live: string[] = [];
   // Web fonts: the framework's font loader sets `--zc-font-<slug>` on the site; the canvas
   // names the family directly (the editor loads it). System stacks come from tokens.css.
-  const fonts = fontFamilies(doc).map(
+  const fonts = (output.fonts ?? fontFamilies(doc)).map(
     (f) => `--zc-font-${fontSlug(f)}: "${f.replaceAll('"', "")}";`,
   );
   if (fonts.length) out.push(`${scope}{${fonts.join("")}}`);
   const tokens = output.tokens ? parseTokens(doc, output.tokens) : {};
-  for (const bp of cascade) if (tokens[bp]) out.push(`${scope}{${tokens[bp]}}`);
   const componentNodes = new Set<string>();
   for (const c of Object.values(doc.components)) collect(doc, c.root, componentNodes);
   for (const bp of cascade) {
@@ -174,11 +198,17 @@ export function frameStylesheet(
     }
     for (const [id, decls] of Object.entries(css)) {
       const d = decls[bp];
-      if (d && !componentNodes.has(id)) out.push(`${scope} [data-zc-node="${id}"]{${d}}`);
+      if (!d || componentNodes.has(id)) continue;
+      const own = liveLayers.has(id) && doc.nodes[id]?.type !== "instance";
+      (own ? live : out).push(`${scope} [data-zc-node="${id}"]{${d}}`);
     }
   }
   out.push(...animationRules(scope, breakpoint, output.animations ?? {}, output.animationsCss));
-  return out.join("\n");
+  return {
+    sheet: out.join("\n"),
+    tokens: cascade.flatMap((bp) => (tokens[bp] ? [`${scope}{${tokens[bp]}}`] : [])).join("\n"),
+    live: live.join("\n"),
+  };
 }
 
 function collect(doc: ProjectDocument, id: string, into: Set<string>) {
