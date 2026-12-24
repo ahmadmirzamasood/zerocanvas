@@ -183,3 +183,49 @@ test("inspector sections edit the selection at the editing breakpoint", async ({
     p.getByRole("radiogroup", { name: "Image fit" }).getByRole("radio", { name: "Fit" }),
   ).toHaveAttribute("aria-checked", "true");
 });
+
+test("inspector shows the size limits that stop a Fill layer, and removes them", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openNewProject(page, context, { name: "Size limits", templateId: "blank" });
+  const p = panel(page);
+  await page.locator("body").focus();
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("toolbar", { name: "Insert" })
+    .getByRole("button", { name: "Insert Stack" })
+    .click();
+  await expect(p.getByLabel("Width sizing")).toHaveValue("fill");
+  const width = p.getByLabel("W", { exact: true });
+  await expect(width).toHaveValue("1200");
+
+  // A limit stops Fill short of the page, and the inspector says so.
+  const max = p.getByLabel("Max width");
+  await expect(max).toHaveValue("");
+  await fill(max, "1120");
+  await expect(width).toHaveValue("1120");
+  await expect(p.getByLabel("Width sizing")).toHaveValue("fill");
+  await expect(max).toHaveValue("1120");
+  const shots = process.env.ZEROCANVAS_SCREENSHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/size-limits.png` });
+
+  // Tablet inherits the limit: emptying the field there keeps it, a new value overrides it.
+  const breakpoints = page.getByRole("group", { name: "Breakpoints" });
+  await breakpoints.getByRole("button", { name: /Tablet/ }).click();
+  await expect(max).toHaveValue("1120");
+  await fill(max, "");
+  await expect(max).toHaveValue("1120");
+  await fill(max, "600");
+  await expect(width).toHaveValue("600");
+  await fill(max, "");
+  await expect(max).toHaveValue("1120");
+  await expect(p.getByRole("button", { name: "Reset Width limits to inherited" })).toHaveCount(0);
+
+  // Emptying it on Desktop removes the limit, so Fill reaches the full width again.
+  await breakpoints.getByRole("button", { name: /Desktop/ }).click();
+  await fill(max, "");
+  await expect(max).toHaveValue("");
+  await expect(width).toHaveValue("1200");
+});

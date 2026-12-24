@@ -96,17 +96,22 @@ export function NumberField(props: {
   label: string;
   value: number | undefined;
   onCommit: (value: number) => void;
+  /** Emptying the field removes the value. Without this, an empty field goes back to it. */
+  onClear?: () => void;
+  /** Where the arrow keys and scrubbing start while there is no value (default 0). */
+  origin?: number;
   min?: number;
   max?: number;
   step?: number;
   unit?: string;
   placeholder?: string;
   disabled?: boolean;
-  /** Short name shown inside the field (W, H, X…) that doubles as the scrub handle. */
+  /** Short name shown inside the field (W, H, Max…) that doubles as the scrub handle. */
   prefix?: string;
 }) {
   const id = useId();
   const step = props.step ?? 1;
+  const wide = (props.prefix?.length ?? 0) > 1;
   const [text, setText] = useState(formatNumber(props.value));
   const scrub = useRef<{ x: number; start: number; id: number } | null>(null);
   useEffect(() => setText(formatNumber(props.value)), [props.value]);
@@ -120,6 +125,7 @@ export function NumberField(props: {
     const v = Number(raw.replace(props.unit ?? "", "").trim());
     if (raw.trim() === "" || !Number.isFinite(v)) {
       setText(formatNumber(props.value));
+      if (raw.trim() === "") props.onClear?.();
       return;
     }
     const next = clamp(v);
@@ -135,11 +141,16 @@ export function NumberField(props: {
           aria-hidden
           className={cn(
             "absolute left-0 grid h-7 w-6 cursor-ew-resize place-items-center text-[10px] text-muted-foreground select-none",
+            wide && "w-8",
             props.disabled && "pointer-events-none",
           )}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
-            scrub.current = { x: e.clientX, start: props.value ?? 0, id: e.pointerId };
+            scrub.current = {
+              x: e.clientX,
+              start: props.value ?? props.origin ?? 0,
+              id: e.pointerId,
+            };
           }}
           onPointerMove={(e) => {
             const s = scrub.current;
@@ -162,7 +173,7 @@ export function NumberField(props: {
         inputMode="decimal"
         disabled={props.disabled}
         placeholder={props.placeholder}
-        className={cn(inputClass, props.prefix && "pl-6", props.unit && "pr-7")}
+        className={cn(inputClass, props.prefix && (wide ? "pl-8" : "pl-6"), props.unit && "pr-7")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
@@ -171,7 +182,8 @@ export function NumberField(props: {
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
             const dir = e.key === "ArrowUp" ? 1 : -1;
-            const v = clamp((Number(text) || 0) + dir * step * (e.shiftKey ? 10 : 1));
+            const from = text.trim() === "" ? (props.origin ?? 0) : Number(text) || 0;
+            const v = clamp(from + dir * step * (e.shiftKey ? 10 : 1));
             setText(formatNumber(v));
             props.onCommit(v);
           }
