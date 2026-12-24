@@ -28,8 +28,6 @@ const numberFormat = new Intl.NumberFormat("en");
 const currencyFormat = new Intl.NumberFormat("en", {
   style: "currency",
   currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
 });
 const dateTimeFormat = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -189,6 +187,7 @@ export function DesktopUsageContent({
   onRefresh?: () => void;
 }) {
   const visibleSnapshots = data?.snapshots.filter((s) => s.status !== "unavailable") ?? [];
+  const withoutLimits = data?.snapshots.filter((s) => s.status === "unavailable" && s.detail) ?? [];
   const analytics = data?.analytics;
 
   return (
@@ -203,8 +202,8 @@ export function DesktopUsageContent({
             Local agent usage
           </h2>
           <p className="text-xs text-muted-foreground">
-            Live provider quotas and local transcript token estimates read on this machine. Nothing
-            is uploaded to ZeroCanvas Cloud.
+            Your agents' plan limits and what they used in ZeroCanvas, read on this computer.
+            Nothing is uploaded to ZeroCanvas Cloud.
           </p>
         </div>
         {onRefresh ? (
@@ -229,22 +228,44 @@ export function DesktopUsageContent({
             />
           ))}
         </ul>
-      ) : data ? (
+      ) : null}
+
+      {withoutLimits.length > 0 ? (
+        <div className="grid gap-1 rounded-xl border px-5 py-4 text-xs text-muted-foreground">
+          <p className="font-medium text-foreground">Plan limits not available</p>
+          {withoutLimits.map((s) => (
+            <p key={`${s.provider}:${s.instanceId ?? "default"}`}>
+              {`${PROVIDER_DISPLAY_NAMES[s.provider]}: ${s.detail}`}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      {analytics && !analytics.periodDays ? (
         <p className="rounded-xl border px-5 py-4 text-xs text-muted-foreground">
-          No local agent CLIs with live quota polling detected yet.
+          Install the latest ZeroCanvas app to see what your agents used in ZeroCanvas. This version
+          counts everything they did on this computer.
         </p>
       ) : null}
 
-      {analytics ? (
+      {analytics?.periodDays ? (
         <div className="grid gap-3 rounded-xl border p-5" data-testid="desktop-token-analytics">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-sm font-medium">Local token &amp; cost summary</h3>
+            <h3 className="text-sm font-medium">
+              {`Agent use in ZeroCanvas, last ${analytics.periodDays} days`}
+            </h3>
             <span className="tabular-nums text-xs text-muted-foreground">
               {numberFormat.format(analytics.totals.totalTokens)} tokens ·{" "}
-              {analytics.totals.turnCount} turns ·{" "}
+              {numberFormat.format(analytics.totals.turnCount)} responses ·{" "}
               {currencyFormat.format(analytics.totals.estimatedCostUsd)} est.
             </span>
           </div>
+
+          <p className="text-xs text-muted-foreground">
+            This is an estimate, not a bill. It shows what the same tokens would cost at public API
+            prices; a Claude or ChatGPT subscription already covers them. Only Claude Code and Codex
+            report their tokens.
+          </p>
 
           {analytics.byModel.length > 0 ? (
             <div className="overflow-x-auto">
@@ -292,7 +313,7 @@ export function DesktopUsageContent({
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">
-              No local agent transcripts recorded yet.
+              Claude Code and Codex have not been used in ZeroCanvas in this period.
             </p>
           )}
         </div>

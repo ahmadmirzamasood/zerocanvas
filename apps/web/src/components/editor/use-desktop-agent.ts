@@ -19,7 +19,6 @@ import {
   type DesktopBridgeInfo,
   type DesktopMcpStatus,
   type DesktopProvidersSnapshot,
-  desktopMcpConnectResponseSchema,
   desktopMcpStatusSchema,
   desktopProvidersSnapshotSchema,
   desktopUsageResponseSchema,
@@ -30,6 +29,11 @@ import {
   type UsageLimitRecovery,
 } from "@zerocanvas/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  connectDesktopProject,
+  type DesktopAccessResult,
+  shouldConnectOnOpen,
+} from "./desktop-agent-access";
 import { selectReadyAgent } from "./desktop-agent-selection";
 
 type DesktopPreloadWindow = Window & {
@@ -81,6 +85,9 @@ export function useDesktopAgentHost(
   const pendingPromptRef = useRef<string | null>(null);
   /** Sent as soon as the user approves access to this project. */
   const accessPromptRef = useRef<string | null>(null);
+  const connectingRef = useRef<{ projectId: string; result: Promise<DesktopAccessResult> } | null>(
+    null,
+  );
   const selectionRef = useRef<AgentModelSelection>(selection);
   selectionRef.current = selection;
   const reqCounterRef = useRef(0);
@@ -202,7 +209,10 @@ export function useDesktopAgentHost(
           setAwaitingAccess(false);
           const prompt = accessPromptRef.current;
           accessPromptRef.current = null;
-          if (prompt) startSession(ws, prompt);
+          if (prompt) {
+            setRunning(true);
+            startSession(ws, prompt);
+          }
         }
         return;
       }
@@ -301,51 +311,54 @@ export function useDesktopAgentHost(
     };
   }, [bridge, projectId, nextId, startSession]);
 
-  /** Connects this project, opening the approval page when the user has not approved it yet. */
-  const connectMcp = useCallback(async (): Promise<"connected" | "waiting" | "failed"> => {
+  /** Connects this project; callers that overlap share one attempt. */
+  const connectMcp = useCallback((): Promise<DesktopAccessResult> => {
     if (!bridge || !mcpUrl) {
-      setMcpError("ZeroCanvas MCP URL is not configured on this server.");
-      return "failed";
-    }
-    setMcpError(null);
-    try {
-      const res = await fetch(`${bridge.httpUrl}/mcp/oauth/start`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${bridge.token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          projectId,
-          mcpUrl,
-          provider: selection.provider,
-        }),
+      return Promise.resolve({
+        outcome: "failed",
+        message: "ZeroCanvas MCP URL is not configured on this server.",
       });
-      if (!res.ok) {
-        setMcpError("Could not start ZeroCanvas MCP connection. Try again.");
-        return "failed";
-      }
-      const parsed = desktopMcpConnectResponseSchema.safeParse(await res.json());
-      if (!parsed.success) {
-        setMcpError("Received an unexpected MCP response.");
-        return "failed";
-      }
-      setMcpStatus(parsed.data.mcpStatus);
-      if (parsed.data.status === "needs_consent") {
-        setAwaitingAccess(true);
-        window.open(parsed.data.authUrl, "_blank", "noopener,noreferrer");
-        return "waiting";
-      }
-      return "connected";
-    } catch {
-      setMcpError("Could not reach the local ZeroCanvas Desktop runtime.");
-      return "failed";
     }
-  }, [bridge, mcpUrl, projectId, selection.provider]);
+    const running = connectingRef.current;
+    if (running?.projectId === projectId) return running.result;
+    const { provider } = selectionRef.current;
+    const result = connectDesktopProject({ bridge, mcpUrl, projectId, provider })
+      .then((access) => {
+        const current = connectingRef.current?.result === result;
+        if (current && access.outcome !== "failed") setMcpStatus(access.mcpStatus);
+        return access;
+      })
+      .finally(() => {
+        if (connectingRef.current?.result === result) connectingRef.current = null;
+      });
+    connectingRef.current = { projectId, result };
+    return result;
+  }, [bridge, mcpUrl, projectId]);
+
+  /** For an attempt the user is waiting for: opens the approval page or says what went wrong. */
+  const followUp = useCallback((access: DesktopAccessResult) => {
+    if (access.outcome === "failed") setMcpError(access.message);
+    if (access.outcome === "page") {
+      setAwaitingAccess(true);
+      window.open(access.authUrl, "_blank", "noopener,noreferrer");
+    }
+  }, []);
+
+  // Agents are ready as soon as the project opens. If this fails, the first message tries again
+  // and shows why. An older app would open a page here, so it waits for the first message too.
+  const triedRef = useRef<string | null>(null);
+  const connectOnOpen = shouldConnectOnOpen({ mcpStatus, provider: selection.provider, providers });
+  useEffect(() => {
+    if (!connectOnOpen || !mcpUrl || mcpStatus?.projectId !== projectId) return;
+    if (triedRef.current === projectId) return;
+    triedRef.current = projectId;
+    void connectMcp();
+  }, [connectOnOpen, connectMcp, mcpStatus?.projectId, mcpUrl, projectId]);
 
   const onConnectMcp = useCallback(async () => {
-    await connectMcp();
-  }, [connectMcp]);
+    setMcpError(null);
+    followUp(await connectMcp());
+  }, [connectMcp, followUp]);
 
   const onSendPrompt = useCallback(
     async (prompt: string) => {
@@ -378,15 +391,23 @@ export function useDesktopAgentHost(
         startSession(ws, prompt);
         return;
       }
-      // First message in this project: ask for access, then send it once the user approves.
       accessPromptRef.current = prompt;
-      const outcome = await connectMcp();
-      if (outcome === "waiting" || accessPromptRef.current !== prompt) return;
+      if (mcpStatus?.disconnected) {
+        // The user ended access, so a message alone doesn't bring it back.
+        setRunning(false);
+        setMcpError(
+          "Your agents are disconnected from this project. Connect to send your message.",
+        );
+        return;
+      }
+      const access = await connectMcp();
+      followUp(access);
+      if (access.outcome === "page" || accessPromptRef.current !== prompt) return;
       accessPromptRef.current = null;
-      if (outcome === "connected") startSession(ws, prompt);
+      if (access.outcome === "connected") startSession(ws, prompt);
       else setRunning(false);
     },
-    [bridge, connectMcp, mcpStatus, nextId, selection, startSession],
+    [bridge, connectMcp, followUp, mcpStatus, nextId, selection, startSession],
   );
 
   const onCancelRecovery = useCallback(

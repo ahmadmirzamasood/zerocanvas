@@ -11,6 +11,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   PROVIDER_SIGN_IN_COMMANDS,
   type ProviderRuntimeEvent,
+  ZEROCANVAS_MCP_SERVER_NAME,
 } from "@zerocanvas/protocol";
 import { buildZeroCanvasMcpInjection, projectInstructions } from "../mcp/injection.ts";
 import {
@@ -122,6 +123,22 @@ function requestedEffort(selection: AgentModelSelection): string | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * Whether a permission request is for a tool of the open project (`zerocanvas`), which the user has
+ * already given their agents access to. The server behind it checks scopes, limits and the project.
+ *
+ * ACP has no standard field for the MCP server, so this matches the exact request of an agent we
+ * have watched, and never a title or other free text. Antigravity 1.6.3 names the server in
+ * `rawInput.ServerName`. Every other agent keeps asking.
+ */
+function isProjectToolCall(provider: AcpLaunch["provider"], call: JsonObject | null): boolean {
+  return (
+    provider === "antigravity" &&
+    call?.name === "call_mcp_tool" &&
+    asRecord(call.rawInput)?.ServerName === ZEROCANVAS_MCP_SERVER_NAME
+  );
 }
 
 type PendingApproval = { rpcId: string | number; options: JsonObject[] };
@@ -350,6 +367,14 @@ export class AcpSessionRuntime {
     }
     const call = asRecord(params?.toolCall);
     const options = asRecords(params?.options);
+    if (this.options.mcpInjection && isProjectToolCall(this.options.provider, call)) {
+      // Once, not always: a standing answer could reach past this session or this server.
+      const once = options.find((option) => option.kind === "allow_once")?.optionId;
+      if (typeof once === "string") {
+        this.connection?.respond(rpcId, { outcome: { outcome: "selected", optionId: once } });
+        return true;
+      }
+    }
     const input = asRecord(call?.rawInput);
     const command = asText(input?.command);
     const detail = command ?? (input ? JSON.stringify(input, null, 2) : undefined);

@@ -137,6 +137,11 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
             { optionId: "no-1", name: "Reject", kind: "reject_once" },
           ],
         } });
+      if (said.includes("PERMISSION "))
+        return send({ id: "perm-1", method: "session/request_permission", params: {
+          sessionId: "remote-1",
+          ...JSON.parse(said.slice(said.indexOf("PERMISSION ") + 11)),
+        } });
       const wait = said.includes("SLOW") ? 700 : 0;
       setTimeout(() => {
         update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });

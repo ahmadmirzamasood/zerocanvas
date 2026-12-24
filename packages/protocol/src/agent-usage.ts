@@ -137,6 +137,11 @@ export const desktopTokenAnalyticsSummarySchema = z.strictObject({
   byProvider: z.array(providerTokenAnalyticsSchema),
   byModel: z.array(modelTokenAnalyticsSchema),
   updatedAt: isoDateTime,
+  /**
+   * Set when the totals cover only agent use in ZeroCanvas, over this many days. App versions
+   * before P11-23 leave it out: they counted every Claude Code and Codex session on the computer.
+   */
+  periodDays: z.number().int().min(1).optional(),
 });
 export type DesktopTokenAnalyticsSummary = z.infer<typeof desktopTokenAnalyticsSummarySchema>;
 

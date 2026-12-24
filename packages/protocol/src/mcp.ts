@@ -58,6 +58,8 @@ export const mcpConsentGrantSchema = z.discriminatedUnion("allow", [
     ws: z.string().min(1),
     projects: z.array(z.string().min(1).max(64)).min(1).max(MCP_MAX_PROJECTS),
     scopes: z.array(z.enum(MCP_SCOPES)).min(1).max(2),
+    /** Approved inside the desktop app for its open project, without the consent page (P11-23). */
+    desktop: z.literal(true).optional(),
     exp: z.number().int(),
   }),
   z.strictObject({ v: z.literal(1), allow: z.literal(false), rid: handle, exp: z.number().int() }),

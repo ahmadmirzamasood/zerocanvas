@@ -72,6 +72,7 @@ const DESKTOP_USAGE: DesktopUsageResponse = {
     },
   ],
   analytics: {
+    periodDays: 30,
     updatedAt: "2026-12-12T12:00:00.000Z",
     totals: {
       inputTokens: 120_000,
@@ -135,6 +136,43 @@ describe("Settings -> Usage desktop integration (P11-6)", () => {
     expect(html).toContain("desktop-token-analytics");
     expect(html).toContain("180,000 tokens");
     expect(html).toContain("claude-sonnet-5");
-    expect(html).toContain("$0.625");
+    expect(html).toContain("$0.63");
+  });
+
+  it("says what the estimate covers and that it isn't a bill (P11-23)", () => {
+    const html = renderToStaticMarkup(<DesktopUsageContent data={DESKTOP_USAGE} />);
+    expect(html).toContain("Agent use in ZeroCanvas, last 30 days");
+    expect(html).toContain("not a bill");
+  });
+
+  it("hides totals from an app version that counted all agent use on the computer (P11-23)", () => {
+    const { periodDays: _, ...analytics } = DESKTOP_USAGE.analytics;
+    const html = renderToStaticMarkup(
+      <DesktopUsageContent data={{ ...DESKTOP_USAGE, analytics }} />,
+    );
+    expect(html).not.toContain("180,000 tokens");
+    expect(html).toContain("Install the latest ZeroCanvas app");
+  });
+
+  it("says why an installed agent has no plan limits to show (P11-23)", () => {
+    const detail = "This version of Claude Code doesn't report usage.";
+    const html = renderToStaticMarkup(
+      <DesktopUsageContent
+        data={{
+          ...DESKTOP_USAGE,
+          snapshots: [
+            {
+              provider: "claudeAgent",
+              status: "unavailable",
+              fetchedAt: "2026-12-12T12:00:00.000Z",
+              detail,
+              windows: [],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).not.toContain("detected yet");
+    expect(html).toContain("Claude: This version of Claude Code doesn&#x27;t report usage.");
   });
 });

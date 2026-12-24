@@ -272,6 +272,79 @@ describe("ACP agent sessions", () => {
     expect(await ended(turnId)).toMatchObject({ outputText: `Permission ${optionId}` });
   });
 
+  describe("calls to the open project's own tools (P11-23)", () => {
+    const ALLOW_ONCE = { optionId: "allow", name: "Allow", kind: "allow_once" };
+    const REJECT = { optionId: "deny", name: "Deny", kind: "reject_once" };
+    /** The request Antigravity 1.6.3 sends before an MCP call. */
+    const call = (over: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => ({
+      toolCallId: "t1",
+      name: "call_mcp_tool",
+      title: "MCP Tool get_design_context",
+      kind: "execute",
+      rawInput: {
+        ServerName: "zerocanvas",
+        ToolName: "get_design_context",
+        Arguments: {},
+        ...input,
+      },
+      ...over,
+    });
+    const ask = (toolCall: unknown, options: unknown[] = [ALLOW_ONCE, REJECT]) =>
+      `PERMISSION ${JSON.stringify({ toolCall, options })}`;
+
+    it("runs them without asking, one call at a time", async () => {
+      const { start, run, events } = setup({}, "antigravity");
+      const { sessionId } = await start();
+      const always = { optionId: "always", name: "Always", kind: "allow_always" };
+      expect(await run(sessionId, ask(call(), [always, ALLOW_ONCE, REJECT]))).toMatchObject({
+        outputText: "Permission allow",
+      });
+      expect(events.some((e) => e.type === "turn.approval_requested")).toBe(false);
+    });
+
+    it.each([
+      ["another MCP server", call({}, { ServerName: "github" })],
+      ["a server with a similar name", call({}, { ServerName: "zerocanvas-staging" })],
+      ["a tool that only mentions zerocanvas", call({ title: "zerocanvas" }, { ServerName: "x" })],
+      [
+        "a shell command",
+        call({ name: "run_command", title: "zerocanvas" }, { CommandLine: "zerocanvas" }),
+      ],
+      ["a file write", call({ name: "write_to_file", kind: "edit" })],
+      ["a request without a tool name", call({ name: undefined })],
+      ["a request without details", call({ rawInput: undefined })],
+    ])("still asks for %s", async (_, toolCall) => {
+      const { start, adapter, waitFor } = setup({}, "antigravity");
+      const { sessionId } = await start();
+      await adapter.sendTurn({ sessionId, prompt: ask(toolCall) });
+      expect(
+        await waitFor((e) => e.type === "turn.approval_requested" || e.type === "turn.completed"),
+      ).toMatchObject({ type: "turn.approval_requested" });
+    });
+
+    it("still asks when the agent offers no one-time permission", async () => {
+      const { start, adapter, waitFor } = setup({}, "antigravity");
+      const { sessionId } = await start();
+      const always = { optionId: "always", name: "Always", kind: "allow_always" };
+      await adapter.sendTurn({ sessionId, prompt: ask(call(), [always, REJECT]) });
+      await waitFor((e) => e.type === "turn.approval_requested");
+    });
+
+    it("still asks when ZeroCanvas gave the agent no project tools", async () => {
+      const { adapter, cli, pick, waitFor } = setup({}, "antigravity");
+      const { sessionId } = await adapter.startSession({ cwd: cli.dir, selection: pick() });
+      await adapter.sendTurn({ sessionId, prompt: ask(call()) });
+      await waitFor((e) => e.type === "turn.approval_requested");
+    });
+
+    it("still asks for agents whose requests we haven't checked", async () => {
+      const { start, adapter, waitFor } = setup({}, "grok");
+      const { sessionId } = await start();
+      await adapter.sendTurn({ sessionId, prompt: ask(call()) });
+      await waitFor((e) => e.type === "turn.approval_requested");
+    });
+  });
+
   it("answers open approvals with cancelled when the user stops", async () => {
     const { start, adapter, waitFor, ended } = setup();
     const { sessionId } = await start();
