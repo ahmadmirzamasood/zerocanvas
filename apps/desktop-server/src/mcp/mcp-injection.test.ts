@@ -326,4 +326,63 @@ describe("ZeroCanvas desktop MCP OAuth handoff and auto-injection", () => {
       await server.close();
     }
   });
+
+  it("says ZeroCanvas can't be reached, not to connect, when saved access can't be renewed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "zc-mcp-offline-"));
+    tempDirs.push(dir);
+    const grantsFilePath = join(dir, "grants.json");
+    const grant = {
+      projectId: "proj_demo",
+      mcpUrl: "https://mcp.zerocanvas.test",
+      clientId: "client-1",
+      clientName: "Claude Code",
+      accessToken: "expired",
+      refreshToken: "refresh",
+      expiresAt: "2026-12-01T00:00:00.000Z",
+      scopes: ["read", "write"],
+    };
+    writeFileSync(grantsFilePath, JSON.stringify({ version: 1, grants: [grant] }));
+    const token = "e".repeat(48);
+    const origin = "http://localhost:3000";
+    const server = await createDesktopServer({
+      token,
+      allowedOrigins: origin,
+      registry: new ProviderRegistry({ env: { ...process.env, PATH: dir, Path: dir } }),
+      mcpManager: new ZeroCanvasMcpManager({
+        grantsFilePath,
+        retryDelaysMs: [0, 0],
+        fetchImpl: async () => {
+          throw new TypeError("fetch failed");
+        },
+      }),
+    });
+    const ws = new WebSocket(server.wsUrl, [DESKTOP_WS_PROTOCOL, token], { headers: { origin } });
+    try {
+      const messages: DesktopWsServerMessage[] = [];
+      ws.on("message", (raw) => {
+        messages.push(desktopWsServerMessageSchema.parse(JSON.parse(raw.toString("utf8"))));
+      });
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      ws.send(
+        JSON.stringify({
+          type: "session.start",
+          id: "start-1",
+          cwd: dir,
+          projectId: "proj_demo",
+          selection: { provider: "claudeAgent", model: "claude-sonnet-5" },
+        }),
+      );
+      const error = await waitFor(messages, (m) => m.type === "error" && m.id === "start-1");
+      expect(error).toMatchObject({
+        code: "MCP_NOT_CONNECTED",
+        message: expect.stringContaining("Couldn't reach ZeroCanvas"),
+      });
+    } finally {
+      ws.close();
+      await server.close();
+    }
+  });
 });

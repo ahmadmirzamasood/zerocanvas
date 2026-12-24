@@ -199,6 +199,8 @@ export type DesktopAgentHost = {
   /** Latest streamed assistant output for the active thread. */
   outputText?: string;
   onSendPrompt: (prompt: string) => void | Promise<void>;
+  /** A message that never reached the agent, a new object each time; goes back into the box. */
+  unsentPrompt?: { text: string } | null;
   onStopTurn?: () => void;
   onRefreshProviders?: () => void;
 };

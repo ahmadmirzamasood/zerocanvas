@@ -142,11 +142,15 @@ describe("connecting the open project inside the app (P11-23)", () => {
       authorizedBy: [] as string[],
       callbackStatus: 302,
       refreshStatus: 200,
+      /** Failures before `refreshStatus` applies; 0 is a dropped connection. */
+      refreshFailures: [] as number[],
+      offline: false,
       redirectTo: null as string | null,
     };
     let current: URLSearchParams | null = null;
     const fetchImpl: FetchLike = async (input, init) => {
       const url = new URL(String(input));
+      if (state.offline) throw new TypeError("fetch failed");
       if (url.pathname === "/oauth/register") {
         state.registered += 1;
         const client_id = `client-${state.registered}`;
@@ -178,8 +182,11 @@ describe("connecting the open project inside the app (P11-23)", () => {
         return new Response(null, { status: 302, headers: { location: back.toString() } });
       }
       const form = new URLSearchParams(String(init?.body ?? ""));
-      if (form.get("grant_type") === "refresh_token" && state.refreshStatus !== 200) {
-        return new Response("no", { status: state.refreshStatus });
+      if (form.get("grant_type") === "refresh_token") {
+        const failure = state.refreshFailures.shift();
+        if (failure === 0) throw new TypeError("fetch failed");
+        const status = failure ?? state.refreshStatus;
+        if (status !== 200) return new Response("no", { status });
       }
       return Response.json({ access_token: "a", refresh_token: "r", expires_in: 3600 });
     };
@@ -196,6 +203,7 @@ describe("connecting the open project inside the app (P11-23)", () => {
         grantsFilePath: join(dir, "mcp-grants.json"),
         fetchImpl: server.fetchImpl,
         now: () => clock.now,
+        retryDelaysMs: [0, 0],
       });
     const connect = async (manager: ZeroCanvasMcpManager, projectId: string) => {
       const start = await manager.startConnect({
@@ -276,5 +284,42 @@ describe("connecting the open project inside the app (P11-23)", () => {
     state.refreshStatus = 400;
     expect(await manager.getValidAccessToken("p1")).toBeNull();
     expect(manager.getStatus("p1")).toMatchObject({ connected: false, disconnected: true });
+  });
+
+  it("renews expired access through a brief outage", async () => {
+    const { state, clock, open, connect } = setup();
+    const manager = open();
+    await connect(manager, "p1");
+    clock.now += 2 * 3600_000;
+    state.refreshFailures = [0, 503];
+    expect(await manager.getValidAccessToken("p1")).toMatchObject({ accessToken: "a" });
+  });
+
+  it("connects again when only the renewal keeps failing", async () => {
+    const { state, clock, open, connect } = setup();
+    const manager = open();
+    await connect(manager, "p1");
+    clock.now += 2 * 3600_000;
+    state.refreshStatus = 503;
+    expect(await connect(manager, "p1")).toMatchObject({ connected: true });
+    expect(await manager.getValidAccessToken("p1")).toMatchObject({ accessToken: "a" });
+  });
+
+  it("doesn't connect again when the renewal shows the user ended the access", async () => {
+    const { state, clock, open, connect } = setup();
+    const manager = open();
+    await connect(manager, "p1");
+    clock.now += 2 * 3600_000;
+    state.refreshStatus = 400;
+    await expect(connect(manager, "p1")).rejects.toThrow(/disconnected from this project/);
+    expect(manager.getStatus("p1").disconnected).toBe(true);
+    // The user's own click on Connect does.
+    expect(await connect(manager, "p1")).toMatchObject({ connected: true });
+  });
+
+  it("says ZeroCanvas can't be reached when connecting offline", async () => {
+    const { state, open, connect } = setup();
+    state.offline = true;
+    await expect(connect(open(), "p1")).rejects.toThrow(/Couldn't reach ZeroCanvas/);
   });
 });
