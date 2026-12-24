@@ -10,7 +10,9 @@ export {
 export {
   deleteComponentOps,
   deleteVariableOps,
+  detachFontOps,
   detachOps,
+  FONT_PARTS,
   instancesOf,
   mergeStyle,
   valueAt,

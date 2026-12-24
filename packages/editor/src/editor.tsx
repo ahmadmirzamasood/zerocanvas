@@ -76,7 +76,7 @@ import { shareDoc } from "./share-doc.ts";
 import { ownerOf, parentMap } from "./tree.ts";
 import { useComments } from "./use-comments.ts";
 import { useHistory } from "./use-history.ts";
-import { VariablesPanel } from "./variables-panel.tsx";
+import { VariableEditing, VariablesPanel } from "./variables-panel.tsx";
 
 const EMPTY_CLASSES: ReadonlyMap<string, string> = new Map();
 
@@ -1031,25 +1031,27 @@ export function DesignEditor({ host: liveHost, backHref, Link }: DesignEditorPro
               inspect:
                 doc && page ? (
                   <LivePaint live={live}>
-                    <Inspector
-                      doc={doc}
-                      page={page}
-                      selection={liveSelection}
-                      bp={activeBreakpoint}
-                      onBreakpointChange={setBreakpoint}
-                      onSelectionChange={setSelection}
-                      apply={(ops) => {
-                        apply(ops);
-                      }}
-                      preview={preview}
-                      guides={guides}
-                      onGuidesChange={setGuides}
-                      components={componentActions}
-                      assets={host.assets}
-                      exports={host.exports}
-                      pickers={host.pickers}
-                      onPlayAnimation={playAnimation}
-                    />
+                    <VariableEditing doc={doc} apply={apply} preview={preview}>
+                      <Inspector
+                        doc={doc}
+                        page={page}
+                        selection={liveSelection}
+                        bp={activeBreakpoint}
+                        onBreakpointChange={setBreakpoint}
+                        onSelectionChange={setSelection}
+                        apply={(ops) => {
+                          apply(ops);
+                        }}
+                        preview={preview}
+                        guides={guides}
+                        onGuidesChange={setGuides}
+                        components={componentActions}
+                        assets={host.assets}
+                        exports={host.exports}
+                        pickers={host.pickers}
+                        onPlayAnimation={playAnimation}
+                      />
+                    </VariableEditing>
                   </LivePaint>
                 ) : null,
               agents: <AgentsPanel desktopAgent={liveHost.desktopAgent} />,

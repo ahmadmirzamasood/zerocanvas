@@ -28,9 +28,10 @@ import {
 import { Input } from "@zerocanvas/ui/components/input";
 import { Label } from "@zerocanvas/ui/components/label";
 import { Tabs, TabsList, TabsTrigger } from "@zerocanvas/ui/components/tabs";
+import { cn } from "@zerocanvas/ui/lib/utils";
 import { MoreHorizontalIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { type FormEvent, useId, useMemo, useRef, useState } from "react";
-import { ColorField, NumberField, SelectField } from "./inspector/fields.tsx";
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { ColorField, EditVariable, NumberField, SelectField } from "./inspector/fields.tsx";
 import { BREAKPOINT_LABEL } from "./labels.ts";
 import {
   checkDraft,
@@ -60,6 +61,8 @@ import {
 
 type Apply = (ops: Op[]) => { message: string } | null;
 
+type Preview = (ops: Op[] | null) => void;
+
 type Editing =
   { mode: "new"; draft: VariableDraft } | { mode: "edit"; id: string; draft: VariableDraft };
 
@@ -67,12 +70,13 @@ export function VariablesPanel(props: {
   doc: ProjectDocument;
   apply: Apply;
   /** Shows ops on the canvas without applying them; null goes back to the document. */
-  preview: (ops: Op[] | null) => void;
+  preview: Preview;
 }) {
   const { doc } = props;
   const [tab, setTab] = useState<VariableType>("color");
   const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [creating, setCreating] = useState<VariableDraft | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Variable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const counts = useMemo(() => usageCounts(doc), [doc]);
@@ -84,15 +88,12 @@ export function VariablesPanel(props: {
     return !failure;
   };
   const startNew = () =>
-    setEditing({
-      mode: "new",
-      draft: {
-        type: tab,
-        name: "",
-        group: groups.at(-1)?.group ?? "",
-        value: { desktop: defaultValue(tab) },
-      } as VariableDraft,
-    });
+    setCreating({
+      type: tab,
+      name: "",
+      group: groups.at(-1)?.group ?? "",
+      value: { desktop: defaultValue(tab) },
+    } as VariableDraft);
 
   return (
     <div className="grid gap-2 py-2 text-xs" data-testid="variables-panel">
@@ -156,7 +157,7 @@ export function VariablesPanel(props: {
                   doc={doc}
                   variable={v}
                   uses={counts.get(v.id) ?? 0}
-                  onEdit={() => setEditing({ mode: "edit", id: v.id, draft: draftOf(v) })}
+                  onEdit={() => setEditing(v.id)}
                   onDuplicate={() => run(duplicateVariableOps(doc, v.id, newId()).ops)}
                   onDelete={() => setDeleting(v)}
                 />
@@ -165,28 +166,34 @@ export function VariablesPanel(props: {
           </section>
         ))
       )}
-      {editing ? (
+      {creating ? (
         <VariableDialog
           doc={doc}
-          editing={editing}
-          onPreview={(draft) =>
-            props.preview(
-              editing.mode === "edit" ? previewVariableOps(doc, editing.id, draft) : null,
-            )
-          }
+          editing={{ mode: "new", draft: creating }}
+          onPreview={() => props.preview(null)}
           onClose={() => {
             props.preview(null);
-            setEditing(null);
+            setCreating(null);
           }}
           onSave={(draft) => {
-            const ops =
-              editing.mode === "new"
-                ? createVariableOps(doc, draft, newId()).ops
-                : updateVariableOps(doc, editing.id, draft);
-            if (run(ops)) {
-              setEditing(null);
-              setTab(draft.type);
-            }
+            const failure = props.apply(createVariableOps(doc, draft, newId()).ops);
+            if (failure) return failure.message;
+            setError(null);
+            setCreating(null);
+            setTab(draft.type);
+            return null;
+          }}
+        />
+      ) : null}
+      {editing ? (
+        <EditVariableDialog
+          doc={doc}
+          id={editing}
+          apply={props.apply}
+          preview={props.preview}
+          onClose={() => {
+            setError(null);
+            setEditing(null);
           }}
         />
       ) : null}
@@ -216,6 +223,69 @@ export function VariablesPanel(props: {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * Lets the fields inside open the Edit dialog of the variable they are bound to (P11-32), the
+ * same one as in the Variables panel.
+ */
+export function VariableEditing(props: {
+  doc: ProjectDocument;
+  apply: Apply;
+  preview: Preview;
+  children: ReactNode;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <EditVariable.Provider value={setEditing}>
+      {props.children}
+      {editing ? (
+        <EditVariableDialog
+          doc={props.doc}
+          id={editing}
+          side="right"
+          apply={props.apply}
+          preview={props.preview}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </EditVariable.Provider>
+  );
+}
+
+function EditVariableDialog(props: {
+  doc: ProjectDocument;
+  id: string;
+  side?: "left" | "right";
+  apply: Apply;
+  preview: Preview;
+  onClose: () => void;
+}) {
+  const { doc, id } = props;
+  // The values as they were when it opened: someone else's edits don't replace what is typed.
+  const [draft] = useState(() => {
+    const v = doc.variables[id];
+    return v ? draftOf(v) : null;
+  });
+  if (!draft) return null;
+  return (
+    <VariableDialog
+      doc={doc}
+      editing={{ mode: "edit", id, draft }}
+      side={props.side}
+      onPreview={(d) => props.preview(previewVariableOps(doc, id, d))}
+      onClose={() => {
+        props.preview(null);
+        props.onClose();
+      }}
+      onSave={(d) => {
+        const failure = props.apply(updateVariableOps(doc, id, d));
+        if (failure) return failure.message;
+        props.onClose();
+        return null;
+      }}
+    />
   );
 }
 
@@ -297,12 +367,20 @@ function VariableRow(props: {
 function VariableDialog(props: {
   doc: ProjectDocument;
   editing: Editing;
+  /** The side it opens on: over the panel it was opened from. */
+  side?: "left" | "right";
   /** The values as they are now, on every change and while one is typed or picked. */
   onPreview: (draft: VariableDraft) => void;
   onClose: () => void;
-  onSave: (draft: VariableDraft) => void;
+  /** Saves and closes, or returns why it couldn't. */
+  onSave: (draft: VariableDraft) => string | null;
 }) {
   const { doc, editing } = props;
+  const editedId = editing.mode === "edit" ? editing.id : null;
+  const uses = useMemo(
+    () => (editedId ? (usageCounts(doc).get(editedId) ?? 0) : 0),
+    [doc, editedId],
+  );
   const [draft, setDraftState] = useState<VariableDraft>(editing.draft);
   // A field commits on Enter in the same event that submits the form, before React re-renders,
   // so submit reads the latest draft from here rather than from the render closure.
@@ -335,9 +413,7 @@ function VariableDialog(props: {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const p = checkDraft(latest.current);
-    setProblem(p);
-    if (!p) props.onSave(latest.current);
+    setProblem(checkDraft(latest.current) ?? props.onSave(latest.current));
   };
   const setValue = (bp: BreakpointId, value: VariableValue | undefined) =>
     setDraft((d) => withValue(d, bp, value));
@@ -348,7 +424,10 @@ function VariableDialog(props: {
     <Dialog open onOpenChange={(o) => !o && props.onClose()}>
       {/* Over this panel and without dimming the canvas, so layers that use the variable show. */}
       <DialogContent
-        className="sm:max-w-md md:left-4 md:translate-x-0"
+        className={cn(
+          "sm:max-w-md md:translate-x-0",
+          props.side === "right" ? "md:right-4 md:left-auto" : "md:left-4",
+        )}
         overlayClassName="bg-transparent"
       >
         <form onSubmit={submit} className="grid gap-4">
@@ -359,6 +438,7 @@ function VariableDialog(props: {
                 : `Edit ${doc.variables[editing.id]?.name ?? "variable"}`}
             </DialogTitle>
             <DialogDescription>
+              {uses > 0 ? `${usageLabel(uses)}. Saving changes it everywhere it is used. ` : null}
               Variables become CSS custom properties in <code>tokens.css</code>.
             </DialogDescription>
           </DialogHeader>

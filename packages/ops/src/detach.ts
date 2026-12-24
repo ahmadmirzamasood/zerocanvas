@@ -54,7 +54,8 @@ export function valueAt<V extends Variable>(
   return value;
 }
 
-const FONT_PARTS = [
+/** The layer props a font variable supplies, and the part of its value each one takes. */
+export const FONT_PARTS = [
   ["fontFamily", "family"],
   ["fontWeight", "weight"],
   ["fontSize", "size"],
@@ -88,12 +89,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * The props to write so a style shows, at every breakpoint, the literal values the variable
  * gave it. Per-breakpoint variable values become per-breakpoint overrides where the layer had
- * none.
+ * none. With `from`, wider breakpoints keep following the variable (font variables only).
  */
 function detachStyle(
   doc: ProjectDocument,
   style: StyleOverride,
   v: Variable,
+  from: BreakpointId = "desktop",
 ): { bp: BreakpointId; key: PropKey; value: unknown }[] {
   const writes: { bp: BreakpointId; key: PropKey; value: unknown }[] = [];
   const next: Record<BreakpointId, Record<string, unknown>> = {
@@ -125,7 +127,8 @@ function detachStyle(
   const orig = style as Record<BreakpointId, Props | undefined>;
 
   if (v.type === "font") {
-    for (const bp of order) {
+    const narrower = order.slice(order.indexOf(from));
+    for (const bp of narrower) {
       if (!refersTo(cascaded(orig, bp, "font"), v.id)) continue;
       const fv = valueAt(doc, v, bp);
       for (const [key, part] of FONT_PARTS) {
@@ -134,8 +137,7 @@ function detachStyle(
         if (!same(cascaded(next, bp, key), want)) write(bp, key, want);
       }
     }
-    for (const bp of BREAKPOINT_IDS)
-      if (refersTo(style[bp]?.font, v.id)) write(bp, "font", undefined);
+    for (const bp of narrower) if (refersTo(style[bp]?.font, v.id)) write(bp, "font", undefined);
     return writes;
   }
 
@@ -154,18 +156,37 @@ function detachStyle(
   return writes;
 }
 
+function detachNodeOps(doc: ProjectDocument, node: Node, v: Variable, from?: BreakpointId): Op[] {
+  return detachStyle(doc, node.style, v, from).map((w) =>
+    w.value === undefined
+      ? { op: "resetProp", nodeId: node.id, breakpoint: w.bp, key: w.key }
+      : { op: "setProp", nodeId: node.id, breakpoint: w.bp, key: w.key, value: w.value },
+  );
+}
+
+/**
+ * Detaches one layer from the font variable it has at `from`, there and at narrower
+ * breakpoints. It keeps the look the variable gave it; the variable and other layers stay.
+ */
+export function detachFontOps(doc: ProjectDocument, nodeId: string, from: BreakpointId): Op[] {
+  const node = doc.nodes[nodeId];
+  if (!node) return [];
+  let font: Props["font"];
+  for (const bp of activeBreakpoints(doc.breakpoints)) {
+    font = node.style[bp]?.font ?? font;
+    if (bp === from) break;
+  }
+  const v = font && doc.variables[font.var];
+  return v ? detachNodeOps(doc, node, v, from) : [];
+}
+
 /** Detaches every use of the variable, then deletes it: one transaction, one undo step. */
 export function deleteVariableOps(doc: ProjectDocument, id: string): Op[] {
   const v = doc.variables[id];
   if (!v) return [];
   const ops: Op[] = [];
   for (const node of Object.values(doc.nodes)) {
-    for (const w of detachStyle(doc, node.style, v))
-      ops.push(
-        w.value === undefined
-          ? { op: "resetProp", nodeId: node.id, breakpoint: w.bp, key: w.key }
-          : { op: "setProp", nodeId: node.id, breakpoint: w.bp, key: w.key, value: w.value },
-      );
+    ops.push(...detachNodeOps(doc, node, v));
     if (node.type !== "instance") continue;
     for (const [nodeId, o] of Object.entries(node.overrides.nodes)) {
       if (!o.style || !refersTo(o.style, id)) continue;

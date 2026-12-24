@@ -13,13 +13,17 @@ import {
   accessibilityChecks,
   alignOps,
   alignPositionOf,
+  bindFontOps,
   contrastRatio,
+  detachFontOps,
   directionOf,
   directionOps,
   displayOf,
   distributeOf,
   distributeOps,
   effective,
+  fontPart,
+  fontVariableOf,
   hexAlpha,
   isOverridden,
   type MeasureLayer,
@@ -280,5 +284,156 @@ describe("selection colors with component instances", () => {
     ]);
     doc = commit(doc, ops);
     expect(new Map(pageColors(doc, root)).get("#00aa00")).toBe(1);
+  });
+});
+
+describe("text that follows a font variable (P11-32)", () => {
+  const BODY = { family: "Georgia", weight: 400, size: 16, lineHeight: 1.5, letterSpacing: 0 };
+  const PARTS = ["fontFamily", "fontWeight", "fontSize", "lineHeight", "letterSpacing"] as const;
+  const BPS = ["desktop", "tablet", "mobile"] as const;
+
+  /** Two texts, and the variables Body (smaller on Mobile) and Small. */
+  function withTexts() {
+    let doc = createDocument({ id: ID, framework: "nextjs", ids: counter("p") });
+    const root = doc.pages[0]?.root as string;
+    const ids: string[] = [];
+    for (const prefix of ["a", "b"]) {
+      const nodes = createNodes("text", counter(prefix));
+      ids.push(nodes[0]?.id as string);
+      doc = commit(doc, insertOps(nodes, { parentId: root, index: 0 }));
+    }
+    const font = { type: "font" as const, group: "" };
+    doc = commit(doc, [
+      {
+        op: "upsertVariable",
+        variable: {
+          ...font,
+          id: "body",
+          name: "Body",
+          cssName: "--body",
+          value: { desktop: BODY, mobile: { ...BODY, size: 14 } },
+        },
+      },
+      {
+        op: "upsertVariable",
+        variable: {
+          ...font,
+          id: "small",
+          name: "Small",
+          cssName: "--small",
+          value: { desktop: { ...BODY, size: 12 } },
+        },
+      },
+    ]);
+    return { doc, a: ids[0] as string, b: ids[1] as string };
+  }
+  const node = (doc: ProjectDocument, id: string) => doc.nodes[id] as Node;
+  const shown = (doc: ProjectDocument, id: string) =>
+    BPS.map((bp) => PARTS.map((key) => fontPart(doc, node(doc, id), bp, key).value));
+
+  it("takes each part from the variable, at the breakpoint shown", () => {
+    let { doc, a } = withTexts();
+    expect(fontPart(doc, node(doc, a), "desktop", "fontSize")).toEqual({ value: undefined });
+    doc = commit(doc, bindFontOps(node(doc, a), "desktop", "body"));
+    expect(fontVariableOf(doc, node(doc, a), "desktop")?.name).toBe("Body");
+    expect(shown(doc, a)).toEqual([
+      ["Georgia", 400, 16, 1.5, 0],
+      ["Georgia", 400, 16, 1.5, 0],
+      ["Georgia", 400, 14, 1.5, 0],
+    ]);
+    expect(fontPart(doc, node(doc, a), "mobile", "fontSize")).toEqual({ value: 14, from: "body" });
+  });
+
+  it("a part the layer sets itself wins, there and at narrower breakpoints", () => {
+    let { doc, a } = withTexts();
+    doc = commit(doc, [
+      ...bindFontOps(node(doc, a), "desktop", "body"),
+      setProp(a, "tablet", "fontSize", 40),
+    ]);
+    const size = (bp: (typeof BPS)[number]) => fontPart(doc, node(doc, a), bp, "fontSize");
+    expect(size("desktop")).toEqual({ value: 16, from: "body" });
+    expect(size("tablet")).toEqual({ value: 40 });
+    expect(size("mobile")).toEqual({ value: 40 });
+    expect(fontPart(doc, node(doc, a), "tablet", "fontFamily").from).toBe("body");
+  });
+
+  it("binding drops the text's own values, so all of it follows the variable", () => {
+    let { doc, a } = withTexts();
+    doc = commit(doc, [
+      setProp(a, "desktop", "fontSize", 56),
+      setProp(a, "desktop", "fontWeight", 700),
+      setProp(a, "mobile", "fontSize", 32),
+      setProp(a, "desktop", "textAlign", "center"),
+    ]);
+    doc = commit(doc, bindFontOps(node(doc, a), "desktop", "body"));
+    expect(node(doc, a).style).toEqual({
+      desktop: { font: { var: "body" }, textAlign: "center" },
+      // Set for Mobile only: stays, like any other override, until it is reset there.
+      mobile: { fontSize: 32 },
+    });
+  });
+
+  it("detaching keeps what the text showed at every breakpoint, and leaves others bound", () => {
+    let { doc, a, b } = withTexts();
+    doc = commit(doc, [
+      ...bindFontOps(node(doc, a), "desktop", "body"),
+      ...bindFontOps(node(doc, b), "desktop", "body"),
+      setProp(a, "desktop", "fontWeight", 700),
+    ]);
+    const before = shown(doc, a);
+    const { variables } = doc;
+    doc = commit(doc, detachFontOps(doc, a, "desktop"));
+    expect(shown(doc, a)).toEqual(before);
+    for (const bp of BPS) expect(fontVariableOf(doc, node(doc, a), bp)).toBeUndefined();
+    expect(JSON.stringify(node(doc, a).style)).not.toContain("var");
+    expect(fontVariableOf(doc, node(doc, b), "desktop")?.id).toBe("body");
+    expect(doc.variables).toEqual(variables);
+  });
+
+  it("detaching on Tablet leaves Desktop bound", () => {
+    let { doc, a } = withTexts();
+    doc = commit(doc, bindFontOps(node(doc, a), "desktop", "body"));
+    const before = shown(doc, a);
+    doc = commit(doc, detachFontOps(doc, a, "tablet"));
+    expect(shown(doc, a)).toEqual(before);
+    expect(fontVariableOf(doc, node(doc, a), "desktop")?.id).toBe("body");
+    expect(fontVariableOf(doc, node(doc, a), "tablet")).toBeUndefined();
+    expect(fontVariableOf(doc, node(doc, a), "mobile")).toBeUndefined();
+    // Reset at Tablet: follows Desktop, so the variable, again.
+    doc = commit(
+      doc,
+      PARTS.map((key) => resetProp(a, "tablet", key)),
+    );
+    expect(fontVariableOf(doc, node(doc, a), "tablet")?.id).toBe("body");
+  });
+
+  it("a different variable on Tablet detaches on its own", () => {
+    let { doc, a } = withTexts();
+    doc = commit(doc, bindFontOps(node(doc, a), "desktop", "body"));
+    doc = commit(doc, bindFontOps(node(doc, a), "tablet", "small"));
+    expect(fontPart(doc, node(doc, a), "tablet", "fontSize")).toEqual({ value: 12, from: "small" });
+    const before = shown(doc, a);
+    doc = commit(doc, detachFontOps(doc, a, "tablet"));
+    expect(shown(doc, a)).toEqual(before);
+    expect(node(doc, a).style.tablet).not.toHaveProperty("font");
+    expect(fontVariableOf(doc, node(doc, a), "desktop")?.id).toBe("body");
+  });
+
+  it("the contrast check counts a variable's size as the text's size", () => {
+    let { doc, a } = withTexts();
+    // 3.54:1 on white: enough for large text only.
+    doc = commit(doc, [setProp(a, "desktop", "textColor", "#888888")]);
+    const contrast = () =>
+      accessibilityChecks(doc, a, parentMap(doc)).filter((c) => c.message.includes("contrast"));
+    doc = commit(doc, bindFontOps(node(doc, a), "desktop", "body"));
+    expect(contrast()).toHaveLength(3);
+    const body = doc.variables.body as Extract<
+      ProjectDocument["variables"][string],
+      { type: "font" }
+    >;
+    doc = commit(doc, [
+      { op: "upsertVariable", variable: { ...body, value: { desktop: { ...BODY, size: 32 } } } },
+    ]);
+    expect(contrast()).toEqual([]);
   });
 });

@@ -58,6 +58,7 @@ import {
 } from "./component-sections.tsx";
 import {
   type BindOption,
+  BoundChip,
   ColorField,
   NumberField,
   Row,
@@ -73,16 +74,21 @@ import {
   accessibilityChecks,
   alignOps,
   alignPositionOf,
+  bindFontOps,
   DISTRIBUTE,
   DISTRIBUTE_LABEL,
   type Direction,
   type Display,
+  detachFontOps,
   directionOf,
   directionOps,
   displayOf,
   distributeOf,
   distributeOps,
   effective,
+  type FontPart,
+  fontPart,
+  fontVariableOf,
   isOverridden,
   type MeasureLayer,
   paddingSides,
@@ -158,18 +164,25 @@ function measure(bp: BreakpointId, id: string, parentId?: string) {
 }
 
 /** Row bound to one style prop: shows the cascaded value, the red dot, and resets. */
-function PropRow(props: { ctx: Ctx; label: string; keys: PropKey[]; children: React.ReactNode }) {
+function PropRow(props: {
+  ctx: Ctx;
+  label: string;
+  keys: PropKey[];
+  /** The variable these props come from unless the layer sets them, also on Desktop. */
+  variable?: string;
+  children: React.ReactNode;
+}) {
   const { node, bp, apply } = props.ctx;
-  const overridden = props.keys.some((k) => isOverridden(node, bp, k));
+  const variable = bp === "desktop" ? props.variable : undefined;
+  const own = props.keys.filter((k) =>
+    variable ? node.style[bp]?.[k] !== undefined : isOverridden(node, bp, k),
+  );
   return (
     <Row
       label={props.label}
-      overridden={overridden}
-      onReset={() =>
-        apply(
-          props.keys.filter((k) => isOverridden(node, bp, k)).map((k) => resetProp(node.id, bp, k)),
-        )
-      }
+      overridden={own.length > 0}
+      variable={variable}
+      onReset={() => apply(own.map((k) => resetProp(node.id, bp, k)))}
     >
       {props.children}
     </Row>
@@ -208,7 +221,7 @@ function variableColor(doc: ProjectDocument, bp: BreakpointId, id: string): stri
   return value;
 }
 
-function bindOptions(ctx: Ctx, type: "color" | "spacing"): BindOption[] {
+function bindOptions(ctx: Ctx, type: "color" | "spacing" | "font"): BindOption[] {
   return Object.values(ctx.doc.variables)
     .filter((v) => v.type === type)
     .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name))
@@ -218,7 +231,12 @@ function bindOptions(ctx: Ctx, type: "color" | "spacing"): BindOption[] {
         id: v.id,
         name: v.name,
         group: v.group,
-        preview: typeof value === "number" ? `${value}px` : String(value),
+        preview:
+          typeof value === "number"
+            ? `${value}px`
+            : typeof value === "string"
+              ? value
+              : `${value.family} ${value.size}`,
       };
     });
 }
@@ -990,11 +1008,18 @@ function StyleSection(props: { ctx: Ctx }) {
 
 function Typography(props: { ctx: Ctx }) {
   const { ctx } = props;
-  const fontVars = Object.values(ctx.doc.variables).filter((v) => v.type === "font");
-  const font = get(ctx, "font");
+  const fontVars = bindOptions(ctx, "font");
+  const bindFont = (id: string) => ctx.apply(bindFontOps(ctx.node, ctx.bp, id));
+  // Values from a font variable are shown but locked: setting one here would leave this text
+  // half on the variable. They change in the variable (everywhere), or after a detach (here).
+  const bound = fontVariableOf(ctx.doc, ctx.node, ctx.bp);
+  const part = <K extends FontPart>(key: K) => fontPart(ctx.doc, ctx.node, ctx.bp, key);
+  const variable = ctx.doc.variables[get(ctx, "font")?.var ?? ""]?.name;
   const align = get(ctx, "textAlign") ?? "left";
   const webFonts = ctx.pickers?.fonts ?? FALLBACK_FONTS;
-  const family = get(ctx, "fontFamily");
+  const { value: family, from: familyFrom } = part("fontFamily");
+  const { value: weight = 400, from: weightFrom } = part("fontWeight");
+  const { value: letterSpacing = 0, from: letterSpacingFrom } = part("letterSpacing");
   const webFont = webFonts.find((f) => f.family === family);
   return (
     <Section title="Typography">
@@ -1002,9 +1027,9 @@ function Typography(props: { ctx: Ctx }) {
         data-testid="typography-preview"
         className="truncate rounded-md bg-muted/50 px-2 py-1.5"
         style={{
-          fontFamily: get(ctx, "fontFamily"),
-          fontWeight: get(ctx, "fontWeight"),
-          letterSpacing: get(ctx, "letterSpacing") ? `${get(ctx, "letterSpacing")}em` : undefined,
+          fontFamily: family,
+          fontWeight: part("fontWeight").value,
+          letterSpacing: letterSpacing ? `${letterSpacing}em` : undefined,
           textDecoration: get(ctx, "textDecoration"),
           textTransform: get(ctx, "textTransform"),
         }}
@@ -1013,19 +1038,37 @@ function Typography(props: { ctx: Ctx }) {
       </p>
       {fontVars.length ? (
         <PropRow ctx={ctx} label="Style" keys={["font"]}>
-          <SelectField
-            label="Font variable"
-            value={font?.var ?? ""}
-            placeholder="No variable"
-            options={fontVars.map((v) => ({ value: v.id, label: v.name }))}
-            onChange={(id) => set(ctx, "font", { var: id })}
-          />
+          {bound ? (
+            <BoundChip
+              label="Font"
+              id={bound.id}
+              name={bound.name}
+              detachable
+              onDetach={() => ctx.apply(detachFontOps(ctx.doc, ctx.node.id, ctx.bp))}
+              rebind={{ kind: "font", options: fontVars, onBind: bindFont }}
+            />
+          ) : (
+            <SelectField
+              label="Font variable"
+              value=""
+              placeholder="No variable"
+              options={fontVars.map((v) => ({ value: v.id, label: v.name }))}
+              onChange={bindFont}
+            />
+          )}
         </PropRow>
       ) : null}
-      <PropRow ctx={ctx} label="Family" keys={["fontFamily"]}>
+      {bound ? (
+        <p className="text-[11px] text-muted-foreground">
+          Locked values come from {bound.name}. Edit the variable to change every text that uses it,
+          or detach to change only this one.
+        </p>
+      ) : null}
+      <PropRow ctx={ctx} label="Family" keys={["fontFamily"]} variable={variable}>
         <SelectField
           label="Font family"
           value={family ?? ""}
+          disabled={familyFrom !== undefined}
           placeholder="Default"
           options={[
             ...SYSTEM_FAMILIES.map((f) => ({ value: f, label: f })),
@@ -1036,34 +1079,40 @@ function Typography(props: { ctx: Ctx }) {
           ]}
           onChange={(f) => {
             // A web font only has some weights; keep the nearest so the site still builds.
-            const w = get(ctx, "fontWeight") ?? 400;
             const weights = webFonts.find((o) => o.family === f)?.weights;
-            const nearest = weights?.reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) ? b : a));
+            const nearest = weights?.reduce((a, b) =>
+              Math.abs(b - weight) < Math.abs(a - weight) ? b : a,
+            );
             ctx.apply([
               setProp(ctx.node.id, ctx.bp, "fontFamily", f),
-              ...(nearest !== undefined && nearest !== w
+              ...(nearest !== undefined && nearest !== weight
                 ? [setProp(ctx.node.id, ctx.bp, "fontWeight", nearest)]
                 : []),
             ]);
           }}
         />
       </PropRow>
-      <PropRow ctx={ctx} label="Weight" keys={["fontWeight"]}>
+      <PropRow ctx={ctx} label="Weight" keys={["fontWeight"]} variable={variable}>
         <SelectField
           label="Font weight"
-          value={String(get(ctx, "fontWeight") ?? 400) as `${(typeof WEIGHTS)[number]}`}
-          options={WEIGHTS.filter((w) => !webFont || webFont.weights.includes(w)).map((w) => ({
+          value={String(weight) as `${(typeof WEIGHTS)[number]}`}
+          disabled={weightFrom !== undefined}
+          options={WEIGHTS.filter((w) =>
+            // A variable's weight shows even if the family doesn't come in it.
+            weightFrom !== undefined ? w === weight : !webFont || webFont.weights.includes(w),
+          ).map((w) => ({
             value: String(w) as `${typeof w}`,
             label: String(w),
           }))}
           onChange={(w) => set(ctx, "fontWeight", Number(w))}
         />
       </PropRow>
-      <PropRow ctx={ctx} label="Size" keys={["fontSize", "lineHeight"]}>
+      <PropRow ctx={ctx} label="Size" keys={["fontSize", "lineHeight"]} variable={variable}>
         <NumberField
           label="Font size"
           prefix="S"
-          value={get(ctx, "fontSize") ?? 16}
+          value={part("fontSize").value ?? 16}
+          disabled={part("fontSize").from !== undefined}
           min={1}
           unit="px"
           {...edits(ctx, "fontSize", (v: number) => v)}
@@ -1071,7 +1120,8 @@ function Typography(props: { ctx: Ctx }) {
         <NumberField
           label="Line height"
           prefix="LH"
-          value={get(ctx, "lineHeight")}
+          value={part("lineHeight").value}
+          disabled={part("lineHeight").from !== undefined}
           placeholder="Auto"
           min={0.5}
           max={10}
@@ -1079,10 +1129,11 @@ function Typography(props: { ctx: Ctx }) {
           {...edits(ctx, "lineHeight", (v: number) => v)}
         />
       </PropRow>
-      <PropRow ctx={ctx} label="Letter spacing" keys={["letterSpacing"]}>
+      <PropRow ctx={ctx} label="Letter spacing" keys={["letterSpacing"]} variable={variable}>
         <NumberField
           label="Letter spacing"
-          value={get(ctx, "letterSpacing") ?? 0}
+          value={letterSpacing}
+          disabled={letterSpacingFrom !== undefined}
           min={-1}
           max={1}
           step={0.01}
