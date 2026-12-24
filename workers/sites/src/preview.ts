@@ -93,9 +93,16 @@ async function sha256(text: string): Promise<string> {
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
+/**
+ * The frame is exactly as wide as its breakpoint, and so is the page in it. A scrollbar that
+ * takes up space (Windows) would leave less, so every page would also scroll sideways (P11-27).
+ * Without one the page still scrolls, and a page that really is too wide still scrolls sideways.
+ */
+const SHELL_CSS = "html{scrollbar-width:none}body{margin:0;background:#fff}";
+
 export async function previewShell(appOrigin: string, selfOrigin: string): Promise<Response> {
   const js = script(appOrigin);
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preview</title><style>body{margin:0;background:#fff}</style><style id="zc-fonts"></style></head><body><script>${js}</script></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preview</title><style>${SHELL_CSS}</style><style id="zc-fonts"></style></head><body><script>${js}</script></body></html>`;
   const csp = [
     "sandbox allow-scripts",
     "default-src 'none'",
