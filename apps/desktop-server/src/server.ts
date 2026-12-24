@@ -44,7 +44,7 @@ import {
 } from "./auth.ts";
 import { McpConnectorManager } from "./mcp/connectors.ts";
 import { buildZeroCanvasMcpInjection } from "./mcp/injection.ts";
-import { ZeroCanvasMcpManager } from "./mcp/oauth.ts";
+import { UNREACHABLE_MESSAGE, ZeroCanvasMcpManager } from "./mcp/oauth.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import type { McpServerInjection, ProviderAdapter, SendTurnInput } from "./providers/types.ts";
 import { UsageLimitRecoveryReactor } from "./usage/recovery-reactor.ts";
@@ -83,6 +83,9 @@ export type DesktopServerOptions = {
   /** Run startup binary/auth auto-detection when the server starts. */
   autoDetectOnStart?: boolean;
 };
+
+/** A turn that can't start because there is no project token. */
+class ProjectAccessError extends Error {}
 
 export type DesktopServerHandle = {
   host: typeof DESKTOP_LOOPBACK_HOST;
@@ -269,6 +272,12 @@ export async function createDesktopServer(
     });
   };
 
+  /** Why there is no project token: the access can be fine while ZeroCanvas can't be reached. */
+  const accessProblem = (projectId: string): string =>
+    mcpManager.getStatus(projectId).connected
+      ? UNREACHABLE_MESSAGE
+      : "Your agents aren't connected to this project. Connect them to continue.";
+
   /** Sends a turn with a current project token; the one from session start expires within hours. */
   const sendTurn = async (
     adapter: ProviderAdapter,
@@ -278,7 +287,7 @@ export async function createDesktopServer(
     if (session?.projectId && session.mcpTransport) {
       const injection = await resolveInjection(session.projectId, session.mcpTransport, adapter);
       if (!injection) {
-        throw new Error("ZeroCanvas access for this project ended. Connect again to continue.");
+        throw new ProjectAccessError(accessProblem(session.projectId));
       }
       adapter.updateMcpInjection?.(input.sessionId, injection);
     }
@@ -450,8 +459,7 @@ export async function createDesktopServer(
                   type: "error",
                   id: msg.id,
                   code: "MCP_NOT_CONNECTED",
-                  message:
-                    "Connect ZeroCanvas MCP for this project before starting a local agent session.",
+                  message: accessProblem(msg.projectId),
                 });
                 return;
               }
@@ -583,7 +591,7 @@ export async function createDesktopServer(
           sendWs(ws, {
             type: "error",
             id: msg.id,
-            code: "RUNTIME_ERROR",
+            code: err instanceof ProjectAccessError ? "MCP_NOT_CONNECTED" : "RUNTIME_ERROR",
             message: err instanceof Error ? err.message.slice(0, 500) : "Runtime request failed.",
           });
         }

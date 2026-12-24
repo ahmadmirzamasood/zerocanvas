@@ -85,6 +85,11 @@ export function useDesktopAgentHost(
   const pendingPromptRef = useRef<string | null>(null);
   /** Sent as soon as the user approves access to this project. */
   const accessPromptRef = useRef<string | null>(null);
+  /** The message on its way to the agent, until its turn starts. */
+  const sendingRef = useRef<{ prompt: string; reconnected: boolean } | null>(null);
+  const [unsentPrompt, setUnsentPrompt] = useState<{ text: string } | null>(null);
+  /** The latest status before React renders it: an error can follow in the next message. */
+  const mcpStatusRef = useRef<DesktopMcpStatus | null>(null);
   const connectingRef = useRef<{ projectId: string; result: Promise<DesktopAccessResult> } | null>(
     null,
   );
@@ -95,6 +100,18 @@ export function useDesktopAgentHost(
   const nextId = useCallback((prefix: string) => {
     reqCounterRef.current += 1;
     return `${prefix}-${reqCounterRef.current}`;
+  }, []);
+
+  const updateMcpStatus = useCallback((status: DesktopMcpStatus) => {
+    mcpStatusRef.current = status;
+    setMcpStatus(status);
+  }, []);
+
+  /** Puts a message that didn't reach the agent back into the box. */
+  const returnPrompt = useCallback(() => {
+    const sending = sendingRef.current;
+    sendingRef.current = null;
+    if (sending) setUnsentPrompt({ text: sending.prompt });
   }, []);
 
   const startSession = useCallback(
@@ -117,6 +134,80 @@ export function useDesktopAgentHost(
       );
     },
     [nextId, projectId],
+  );
+
+  /** Continues the open session, or starts one if the agent changed or none is open. */
+  const deliverPrompt = useCallback(
+    (ws: WebSocket, prompt: string) => {
+      const { current: sessionId } = sessionIdRef;
+      if (!sessionId || sessionProviderRef.current !== selectionRef.current.provider) {
+        startSession(ws, prompt);
+        return;
+      }
+      ws.send(
+        JSON.stringify({
+          type: "session.send_turn",
+          id: nextId("turn"),
+          sessionId,
+          prompt,
+          selection: selectionRef.current,
+        }),
+      );
+    },
+    [nextId, startSession],
+  );
+
+  /** Connects this project; callers that overlap share one attempt. */
+  const connectMcp = useCallback((): Promise<DesktopAccessResult> => {
+    if (!bridge || !mcpUrl) {
+      return Promise.resolve({
+        outcome: "failed",
+        message: "ZeroCanvas MCP URL is not configured on this server.",
+      });
+    }
+    const running = connectingRef.current;
+    if (running?.projectId === projectId) return running.result;
+    const { provider } = selectionRef.current;
+    const result = connectDesktopProject({ bridge, mcpUrl, projectId, provider })
+      .then((access) => {
+        const current = connectingRef.current?.result === result;
+        if (current && access.outcome !== "failed") updateMcpStatus(access.mcpStatus);
+        return access;
+      })
+      .finally(() => {
+        if (connectingRef.current?.result === result) connectingRef.current = null;
+      });
+    connectingRef.current = { projectId, result };
+    return result;
+  }, [bridge, mcpUrl, projectId, updateMcpStatus]);
+
+  /** For an attempt the user is waiting for: opens the approval page or says what went wrong. */
+  const followUp = useCallback((access: DesktopAccessResult) => {
+    if (access.outcome === "failed") setMcpError(access.message);
+    if (access.outcome === "page") {
+      setAwaitingAccess(true);
+      window.open(access.authUrl, "_blank", "noopener,noreferrer");
+    }
+  }, []);
+
+  /** Connects the project, then sends the message; a message that can't be sent is returned. */
+  const connectAndDeliver = useCallback(
+    async (ws: WebSocket, prompt: string) => {
+      accessPromptRef.current = prompt;
+      const access = await connectMcp();
+      // The status event may have sent it already, or the user stopped or left.
+      if (accessPromptRef.current !== prompt) return;
+      followUp(access);
+      if (access.outcome === "page") return;
+      accessPromptRef.current = null;
+      if (access.outcome === "connected") {
+        deliverPrompt(ws, prompt);
+        return;
+      }
+      setRunning(false);
+      returnPrompt();
+    },
+    [connectMcp, deliverPrompt, followUp, returnPrompt],
   );
 
   useEffect(() => {
@@ -164,7 +255,7 @@ export function useDesktopAgentHost(
         if (!res.ok || stopped) return;
         const parsed = desktopMcpStatusSchema.safeParse(await res.json());
         if (parsed.success && !stopped) {
-          setMcpStatus(parsed.data);
+          updateMcpStatus(parsed.data);
         }
       })
       .catch(() => {});
@@ -203,7 +294,7 @@ export function useDesktopAgentHost(
       }
 
       if (msg.type === "mcp.status" && msg.status.projectId === projectId) {
-        setMcpStatus(msg.status);
+        updateMcpStatus(msg.status);
         if (msg.status.connected) {
           setMcpError(null);
           setAwaitingAccess(false);
@@ -211,7 +302,7 @@ export function useDesktopAgentHost(
           accessPromptRef.current = null;
           if (prompt) {
             setRunning(true);
-            startSession(ws, prompt);
+            deliverPrompt(ws, prompt);
           }
         }
         return;
@@ -268,6 +359,7 @@ export function useDesktopAgentHost(
           setApprovals([]);
         }
         if (ev.type === "turn.started") {
+          sendingRef.current = null;
           setRunning(true);
           setOutputText("");
           setMcpError(null);
@@ -291,6 +383,16 @@ export function useDesktopAgentHost(
         setActivity(null);
         setApprovals([]);
         pendingPromptRef.current = null;
+        // The saved access may be impossible to renew while a new connection works. Try that once,
+        // unless the user ended the access.
+        const sending = sendingRef.current;
+        const accessEnded = msg.code === "MCP_NOT_CONNECTED" && !mcpStatusRef.current?.disconnected;
+        if (sending && !sending.reconnected && accessEnded) {
+          sending.reconnected = true;
+          void connectAndDeliver(ws, sending.prompt);
+          return;
+        }
+        returnPrompt();
         setRunning(false);
         setMcpError(msg.message);
       }
@@ -302,6 +404,7 @@ export function useDesktopAgentHost(
       sessionProviderRef.current = null;
       pendingPromptRef.current = null;
       accessPromptRef.current = null;
+      sendingRef.current = null;
       setAwaitingAccess(false);
       setActivity(null);
       setApprovals([]);
@@ -309,40 +412,7 @@ export function useDesktopAgentHost(
       wsRef.current = null;
       ws.close();
     };
-  }, [bridge, projectId, nextId, startSession]);
-
-  /** Connects this project; callers that overlap share one attempt. */
-  const connectMcp = useCallback((): Promise<DesktopAccessResult> => {
-    if (!bridge || !mcpUrl) {
-      return Promise.resolve({
-        outcome: "failed",
-        message: "ZeroCanvas MCP URL is not configured on this server.",
-      });
-    }
-    const running = connectingRef.current;
-    if (running?.projectId === projectId) return running.result;
-    const { provider } = selectionRef.current;
-    const result = connectDesktopProject({ bridge, mcpUrl, projectId, provider })
-      .then((access) => {
-        const current = connectingRef.current?.result === result;
-        if (current && access.outcome !== "failed") setMcpStatus(access.mcpStatus);
-        return access;
-      })
-      .finally(() => {
-        if (connectingRef.current?.result === result) connectingRef.current = null;
-      });
-    connectingRef.current = { projectId, result };
-    return result;
-  }, [bridge, mcpUrl, projectId]);
-
-  /** For an attempt the user is waiting for: opens the approval page or says what went wrong. */
-  const followUp = useCallback((access: DesktopAccessResult) => {
-    if (access.outcome === "failed") setMcpError(access.message);
-    if (access.outcome === "page") {
-      setAwaitingAccess(true);
-      window.open(access.authUrl, "_blank", "noopener,noreferrer");
-    }
-  }, []);
+  }, [bridge, projectId, nextId, connectAndDeliver, deliverPrompt, returnPrompt, updateMcpStatus]);
 
   // Agents are ready as soon as the project opens. If this fails, the first message tries again
   // and shows why. An older app would open a page here, so it waits for the first message too.
@@ -362,52 +432,27 @@ export function useDesktopAgentHost(
 
   const onSendPrompt = useCallback(
     async (prompt: string) => {
+      sendingRef.current = { prompt, reconnected: false };
       const ws = wsRef.current;
       if (!bridge || !ws || ws.readyState !== WebSocket.OPEN) {
         setMcpError("Desktop runtime connection is offline.");
+        returnPrompt();
         return;
       }
       setMcpError(null);
-      setRunning(true);
-
-      const canReuse =
-        mcpStatus?.connected === true &&
-        sessionIdRef.current !== null &&
-        sessionProviderRef.current === selection.provider;
-      if (canReuse && sessionIdRef.current) {
-        ws.send(
-          JSON.stringify({
-            type: "session.send_turn",
-            id: nextId("turn"),
-            sessionId: sessionIdRef.current,
-            prompt,
-            selection,
-          }),
-        );
-        return;
-      }
-
-      if (mcpStatus?.connected) {
-        startSession(ws, prompt);
-        return;
-      }
-      accessPromptRef.current = prompt;
       if (mcpStatus?.disconnected) {
         // The user ended access, so a message alone doesn't bring it back.
-        setRunning(false);
+        accessPromptRef.current = prompt;
         setMcpError(
           "Your agents are disconnected from this project. Connect to send your message.",
         );
         return;
       }
-      const access = await connectMcp();
-      followUp(access);
-      if (access.outcome === "page" || accessPromptRef.current !== prompt) return;
-      accessPromptRef.current = null;
-      if (access.outcome === "connected") startSession(ws, prompt);
-      else setRunning(false);
+      setRunning(true);
+      if (mcpStatus?.connected) deliverPrompt(ws, prompt);
+      else await connectAndDeliver(ws, prompt);
     },
-    [bridge, connectMcp, followUp, mcpStatus, nextId, selection, startSession],
+    [bridge, connectAndDeliver, deliverPrompt, mcpStatus, returnPrompt],
   );
 
   const onCancelRecovery = useCallback(
@@ -449,6 +494,7 @@ export function useDesktopAgentHost(
       accessPromptRef.current = null;
       setAwaitingAccess(false);
       setRunning(false);
+      returnPrompt();
       return;
     }
     const ws = wsRef.current;
@@ -460,7 +506,7 @@ export function useDesktopAgentHost(
         sessionId: sessionIdRef.current,
       }),
     );
-  }, [nextId]);
+  }, [nextId, returnPrompt]);
 
   const onRefreshProviders = useCallback(() => {
     const ws = wsRef.current;
@@ -497,6 +543,7 @@ export function useDesktopAgentHost(
       mcpError,
       outputText,
       onSendPrompt,
+      unsentPrompt,
       onStopTurn,
       onRefreshProviders,
     };
@@ -520,6 +567,7 @@ export function useDesktopAgentHost(
     mcpError,
     outputText,
     onSendPrompt,
+    unsentPrompt,
     onStopTurn,
     onRefreshProviders,
   ]);

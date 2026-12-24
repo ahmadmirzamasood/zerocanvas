@@ -7,7 +7,7 @@
 import { PROVIDER_DISPLAY_NAMES } from "@zerocanvas/protocol";
 import { Button } from "@zerocanvas/ui/components/button";
 import { Link2Icon, RefreshCwIcon, SendIcon, SquareIcon } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useEffect, useState } from "react";
 import type { DesktopAgentHost } from "../host.ts";
 import { AgentApprovalPrompt } from "./agent-approval-prompt.tsx";
 import { AgentProgress } from "./agent-progress.tsx";
@@ -32,6 +32,11 @@ export function DesktopAgentPanel({ desktop }: DesktopAgentPanelProps) {
   });
   const running = Boolean(desktop.running);
   const mcpNeedsConnect = Boolean(desktop.mcpStatus && !desktop.mcpStatus.connected);
+
+  const { unsentPrompt } = desktop;
+  useEffect(() => {
+    if (unsentPrompt) setPrompt((typed) => typed || unsentPrompt.text);
+  }, [unsentPrompt]);
 
   const submit = () => {
     const trimmed = prompt.trim();

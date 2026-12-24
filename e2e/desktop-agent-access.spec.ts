@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { ZeroCanvasMcpManager } from "../apps/desktop-server/src/mcp/oauth.ts";
 import { createFakeAcpCli } from "../apps/desktop-server/src/providers/fake-acp-cli.fixture.ts";
 import { ProviderRegistry } from "../apps/desktop-server/src/providers/registry.ts";
 import { createDesktopServer } from "../apps/desktop-server/src/server.ts";
@@ -19,13 +20,14 @@ const MCP = process.env.ZEROCANVAS_E2E_MCP_URL ?? "http://127.0.0.1:8789";
 // The desktop shell lets the page reach the local runtime; a plain browser's CSP doesn't.
 test.use({ bypassCSP: true });
 
-async function startRuntime(page: Page, origin: string) {
+async function startRuntime(page: Page, origin: string, mcpManager?: ZeroCanvasMcpManager) {
   const dir = mkdtempSync(join(tmpdir(), "zc-e2e-desktop-"));
   const cli = createFakeAcpCli({ httpMcp: true });
   const token = randomBytes(24).toString("hex");
   const server = await createDesktopServer({
     token,
     allowedOrigins: origin,
+    ...(mcpManager ? { mcpManager } : {}),
     workspacesDir: join(dir, "workspaces"),
     registry: new ProviderRegistry({
       providerConfigs: { antigravity: { binaryPath: cli.binaryPath, env: cli.env } },
@@ -148,6 +150,67 @@ test("local agents connect to each opened project by themselves and use its tool
     await expect(status).toContainText("disconnected from this project");
     await status.getByRole("button", { name: "Connect" }).click();
     await expect(status).toContainText("ZeroCanvas MCP connected");
+    expect(popups).toEqual([]);
+  } finally {
+    await page.close();
+    await close();
+  }
+});
+
+test("a message gets through when saved access can't be renewed, or stays in the box", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180_000);
+  const project = await openNewProject(page, context, { name: "Mine", templateId: "landing" });
+  const origin = new URL(page.url()).origin;
+  await context.setExtraHTTPHeaders({});
+  let clock = Date.now();
+  let failing: "nothing" | "renewal" | "everything" = "nothing";
+  const mcpManager = new ZeroCanvasMcpManager({
+    now: () => clock,
+    retryDelaysMs: [0, 0],
+    fetchImpl: async (input, init) => {
+      const renewal = String(init?.body ?? "").includes("grant_type=refresh_token");
+      if (failing === "everything") throw new TypeError("fetch failed");
+      if (failing === "renewal" && renewal) return new Response("no", { status: 503 });
+      return fetch(input, init);
+    },
+  });
+  const { close } = await startRuntime(page, origin, mcpManager);
+  const popups: string[] = [];
+  context.on("page", (p) => popups.push(p.url()));
+  const composer = page.getByTestId("desktop-agent-composer");
+  const box = composer.getByRole("textbox", { name: "Agent prompt" });
+  const sendButton = composer.getByRole("button", { name: "Send", exact: true });
+  try {
+    await page.goto(`/p/${project}`);
+    await expect(page.getByTestId("sync-status")).toHaveText("Online");
+    await page.getByRole("tab", { name: "Agents" }).click();
+    await expect(page.getByTestId("desktop-mcp-status")).toContainText("ZeroCanvas MCP connected");
+
+    // A new session: the app connects again by itself.
+    clock += 2 * 3600_000;
+    failing = "renewal";
+    await box.fill("First message");
+    await sendButton.click();
+    await expect(composer.getByText("Done é.")).toBeVisible();
+    await expect(box).toHaveValue("");
+
+    // The same session later, with no connection at all: an accurate error, and nothing is lost.
+    clock += 2 * 3600_000;
+    failing = "everything";
+    await box.fill("Second message: APPROVAL");
+    await sendButton.click();
+    await expect(composer.getByText("Couldn't reach ZeroCanvas")).toBeVisible();
+    await expect(box).toHaveValue("Second message: APPROVAL");
+    await page.screenshot({ path: "test-results/mcp/desktop-unreachable.png" });
+
+    failing = "nothing";
+    await sendButton.click();
+    await expect(box).toHaveValue("");
+    await expect(composer.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+    await expect(composer.getByText("Couldn't reach ZeroCanvas")).toHaveCount(0);
     expect(popups).toEqual([]);
   } finally {
     await page.close();

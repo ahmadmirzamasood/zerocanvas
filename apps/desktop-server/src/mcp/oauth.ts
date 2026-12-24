@@ -27,6 +27,11 @@ const PENDING_FLOW_TTL_MS = 10 * 60_000;
 const REFRESH_SKEW_MS = 60_000;
 const MAX_PENDING_FLOWS = 64;
 const DEFAULT_TOKEN_TTL_SECONDS = 3600;
+const REQUEST_TIMEOUT_MS = 10_000;
+/** Waits before each further try at renewing access, so a short outage goes unnoticed. */
+const RETRY_DELAYS_MS = [500, 1_500];
+export const UNREACHABLE_MESSAGE =
+  "Couldn't reach ZeroCanvas. Check your internet connection and try again.";
 const ALLOWED_CLIENT_SET = new Set<string>(ALLOWED_MCP_CLIENTS);
 
 export type StoredMcpGrant = {
@@ -165,6 +170,7 @@ export type ZeroCanvasMcpManagerOptions = {
   grantsFilePath?: string;
   fetchImpl?: FetchLike;
   now?: () => number;
+  retryDelaysMs?: readonly number[];
 };
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -220,11 +226,13 @@ export class ZeroCanvasMcpManager {
   private readonly grantsFilePath?: string;
   readonly fetchImpl: FetchLike;
   private readonly now: () => number;
+  private readonly retryDelaysMs: readonly number[];
 
   constructor(options: ZeroCanvasMcpManagerOptions = {}) {
     this.grantsFilePath = options.grantsFilePath;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.now = options.now ?? (() => Date.now());
+    this.retryDelaysMs = options.retryDelaysMs ?? RETRY_DELAYS_MS;
     this.loadFromDisk();
   }
 
@@ -281,6 +289,12 @@ export class ZeroCanvasMcpManager {
           status: "connected",
           mcpStatus: this.getStatus(input.projectId),
         };
+      }
+      // The renewal just showed that the user ended this access; only they bring it back.
+      if (this.disconnected.has(input.projectId)) {
+        throw new Error(
+          "Your agents are disconnected from this project. Connect them to continue.",
+        );
       }
     }
 
@@ -339,7 +353,7 @@ export class ZeroCanvasMcpManager {
       clientName,
     });
     const flow = this.pendingFlows.get(state);
-    const res = await this.fetchImpl(authUrl, { redirect: "manual" });
+    const res = await this.request(authUrl, { redirect: "manual" });
     const location = res.headers.get("location");
     const consentRequest =
       res.status === 302 && location ? new URL(location, mcpUrl).searchParams.get("request") : null;
@@ -372,7 +386,7 @@ export class ZeroCanvasMcpManager {
     flow.consentCookie = undefined;
     const url = new URL("/authorize/callback", `${flow.mcpUrl}/`);
     url.searchParams.set("grant", input.grant);
-    const res = await this.fetchImpl(url, {
+    const res = await this.request(url, {
       headers: { cookie: consentCookie },
       redirect: "manual",
     });
@@ -395,12 +409,42 @@ export class ZeroCanvasMcpManager {
     return result.mcpStatus;
   }
 
+  /** A request to ZeroCanvas; throws a message for the user when there is no answer. */
+  private async request(input: string | URL, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchImpl(input, {
+        ...init,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new Error(UNREACHABLE_MESSAGE);
+    }
+  }
+
+  /**
+   * One renewal, tried again while there is no usable answer. Repeating it is safe: the server
+   * accepts the previous refresh token until the new one is used.
+   */
+  private async requestRenewal(url: string, body: string): Promise<Response | null> {
+    for (let attempt = 0; ; attempt += 1) {
+      const res = await this.request(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+      }).catch(() => null);
+      if (res && res.status < 500 && res.status !== 429) return res;
+      const delay = this.retryDelaysMs[attempt];
+      if (delay === undefined) return null;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
   private async registerClient(
     mcpUrl: string,
     clientName: AllowedMcpClient,
     redirectUri: string,
   ): Promise<string> {
-    const regRes = await this.fetchImpl(`${mcpUrl}/oauth/register`, {
+    const regRes = await this.request(`${mcpUrl}/oauth/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -517,7 +561,7 @@ export class ZeroCanvasMcpManager {
       code_verifier: flow.codeVerifier,
     });
 
-    const tokenRes = await this.fetchImpl(`${flow.mcpUrl}/oauth/token`, {
+    const tokenRes = await this.request(`${flow.mcpUrl}/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: body.toString(),
@@ -639,13 +683,9 @@ export class ZeroCanvasMcpManager {
     });
 
     try {
-      const res = await this.fetchImpl(`${grant.mcpUrl}/oauth/token`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-      });
+      const res = await this.requestRenewal(`${grant.mcpUrl}/oauth/token`, body.toString());
       // An outage says nothing about the access itself; keep it and try again next time.
-      if (res.status >= 500 || res.status === 429) return null;
+      if (!res) return null;
       if (!res.ok) {
         // Revoked in Settings, or unused for 30 days. The answer is the same for both, so treat it
         // as the user's decision: they connect again themselves.
