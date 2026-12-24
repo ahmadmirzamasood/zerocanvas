@@ -4,7 +4,8 @@
  * Variables panel (PRD F12, F29): search and `+`, tabs Colors · Spacing · Font, groups, rows
  * with a swatch or preview, name and value, and per-row Edit, Duplicate and Delete. The New /
  * Edit dialog sets a value per breakpoint (Tablet and Mobile follow Desktop until set) and shows
- * the code it writes to `tokens.css`. Each save is one transaction.
+ * the code it writes to `tokens.css`. Values show on the canvas while they are edited (P11-30);
+ * each save is one transaction.
  */
 import { type BreakpointId, newId, type ProjectDocument, type Variable } from "@zerocanvas/model";
 import type { Op } from "@zerocanvas/ops";
@@ -42,6 +43,7 @@ import {
   formatValue,
   groupNames,
   groupsOf,
+  previewVariableOps,
   TYPE_LABELS,
   tokensPreview,
   uniqueCssName,
@@ -53,6 +55,7 @@ import {
   type VariableType,
   type VariableValue,
   valueAt,
+  withValue,
 } from "./variables.ts";
 
 type Apply = (ops: Op[]) => { message: string } | null;
@@ -60,7 +63,12 @@ type Apply = (ops: Op[]) => { message: string } | null;
 type Editing =
   { mode: "new"; draft: VariableDraft } | { mode: "edit"; id: string; draft: VariableDraft };
 
-export function VariablesPanel(props: { doc: ProjectDocument; apply: Apply }) {
+export function VariablesPanel(props: {
+  doc: ProjectDocument;
+  apply: Apply;
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  preview: (ops: Op[] | null) => void;
+}) {
   const { doc } = props;
   const [tab, setTab] = useState<VariableType>("color");
   const [query, setQuery] = useState("");
@@ -161,7 +169,15 @@ export function VariablesPanel(props: { doc: ProjectDocument; apply: Apply }) {
         <VariableDialog
           doc={doc}
           editing={editing}
-          onClose={() => setEditing(null)}
+          onPreview={(draft) =>
+            props.preview(
+              editing.mode === "edit" ? previewVariableOps(doc, editing.id, draft) : null,
+            )
+          }
+          onClose={() => {
+            props.preview(null);
+            setEditing(null);
+          }}
           onSave={(draft) => {
             const ops =
               editing.mode === "new"
@@ -281,6 +297,8 @@ function VariableRow(props: {
 function VariableDialog(props: {
   doc: ProjectDocument;
   editing: Editing;
+  /** The values as they are now, on every change and while one is typed or picked. */
+  onPreview: (draft: VariableDraft) => void;
   onClose: () => void;
   onSave: (draft: VariableDraft) => void;
 }) {
@@ -292,6 +310,13 @@ function VariableDialog(props: {
   const setDraft = (next: VariableDraft | ((d: VariableDraft) => VariableDraft)) => {
     latest.current = typeof next === "function" ? next(latest.current) : next;
     setDraftState(latest.current);
+    show(latest.current);
+  };
+  /** The draft with the value being typed or picked in it: what the code and canvas show. */
+  const [shown, setShown] = useState(editing.draft);
+  const show = (next: VariableDraft) => {
+    setShown(next);
+    props.onPreview(next);
   };
   const [problem, setProblem] = useState<string | null>(null);
   const groupsId = useId();
@@ -315,18 +340,17 @@ function VariableDialog(props: {
     if (!p) props.onSave(latest.current);
   };
   const setValue = (bp: BreakpointId, value: VariableValue | undefined) =>
-    setDraft((d) => {
-      const next = { ...d, value: { ...d.value } } as VariableDraft;
-      if (value === undefined) delete (next.value as Record<string, unknown>)[bp];
-      else (next.value as Record<string, unknown>)[bp] = value;
-      return next;
-    });
+    setDraft((d) => withValue(d, bp, value));
   const following = (bp: BreakpointId): VariableValue =>
     bp === "mobile" ? (draft.value.tablet ?? draft.value.desktop) : draft.value.desktop;
 
   return (
     <Dialog open onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="sm:max-w-md">
+      {/* Over this panel and without dimming the canvas, so layers that use the variable show. */}
+      <DialogContent
+        className="sm:max-w-md md:left-4 md:translate-x-0"
+        overlayClassName="bg-transparent"
+      >
         <form onSubmit={submit} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>
@@ -423,6 +447,9 @@ function VariableDialog(props: {
                       label={`${BREAKPOINT_LABEL[bp]} value`}
                       value={(own ?? draft.value.desktop) as VariableValue}
                       onChange={(v) => setValue(bp, v)}
+                      onPreview={(v) =>
+                        show(v === null ? latest.current : withValue(latest.current, bp, v))
+                      }
                     />
                   )}
                 </div>
@@ -435,7 +462,7 @@ function VariableDialog(props: {
               data-testid="generated-code"
               className="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px] leading-relaxed"
             >
-              {tokensPreview(doc, draft, cssName)}
+              {tokensPreview(doc, shown, cssName)}
             </pre>
           </div>
           {problem ? (
@@ -465,10 +492,17 @@ function ValueEditor(props: {
   label: string;
   value: VariableValue;
   onChange: (v: VariableValue) => void;
+  /** Each value while it is typed or picked; null: back to `value`. */
+  onPreview: (v: VariableValue | null) => void;
 }) {
   if (props.type === "color")
     return (
-      <ColorField label={props.label} value={props.value as string} onCommit={props.onChange} />
+      <ColorField
+        label={props.label}
+        value={props.value as string}
+        onCommit={props.onChange}
+        onPreview={props.onPreview}
+      />
     );
   if (props.type === "spacing")
     return (
@@ -478,10 +512,15 @@ function ValueEditor(props: {
         min={0}
         unit="px"
         onCommit={props.onChange}
+        onPreview={props.onPreview}
       />
     );
   const f = props.value as FontValue;
   const set = (patch: Partial<FontValue>) => props.onChange({ ...f, ...patch });
+  const edits = (key: "size" | "lineHeight" | "letterSpacing") => ({
+    onCommit: (v: number) => set({ [key]: v }),
+    onPreview: (v: number | null) => props.onPreview(v === null ? null : { ...f, [key]: v }),
+  });
   return (
     <div className="grid grid-cols-2 gap-1">
       <input
@@ -511,7 +550,7 @@ function ValueEditor(props: {
         max={1000}
         unit="px"
         prefix="S"
-        onCommit={(size) => set({ size })}
+        {...edits("size")}
       />
       <NumberField
         label={`${props.label} line height`}
@@ -520,7 +559,7 @@ function ValueEditor(props: {
         max={10}
         step={0.05}
         prefix="LH"
-        onCommit={(lineHeight) => set({ lineHeight })}
+        {...edits("lineHeight")}
       />
       <NumberField
         label={`${props.label} letter spacing`}
@@ -530,7 +569,7 @@ function ValueEditor(props: {
         step={0.01}
         unit="em"
         prefix="LS"
-        onCommit={(letterSpacing) => set({ letterSpacing })}
+        {...edits("letterSpacing")}
       />
     </div>
   );

@@ -3,7 +3,8 @@
 /**
  * The Animation section (PRD F30, P6A-3): trigger, from state, timing, easing, once / every
  * time, stagger children, presets and per-breakpoint switches. Every change writes the whole
- * animation with one `setNodeFields`, so each edit is one undo step.
+ * animation with one `setNodeFields`, so each edit is one undo step. The canvas plays each new
+ * setting, also while a number is being typed (`createLivePlay` in `play.ts`).
  */
 import {
   ANIMATION_EASINGS,
@@ -63,22 +64,31 @@ export function AnimationSection(props: {
   doc: ProjectDocument;
   node: Node;
   apply: (ops: Op[]) => void;
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  preview: (ops: Op[] | null) => void;
   /** ▶ Play on the canvas (P6A-4); absent where the canvas can't replay. */
   onPlay?: () => void;
 }) {
   const { node, doc } = props;
   const a = node.animation;
-  const write = (animation: Animation | null) =>
-    props.apply([{ op: "setNodeFields", nodeId: node.id, fields: { animation } }]);
+  const ops = (animation: Animation | null): Op[] => [
+    { op: "setNodeFields", nodeId: node.id, fields: { animation } },
+  ];
+  const write = (animation: Animation | null) => props.apply(ops(animation));
   if (!a) {
     return <Section title="Animation" onAdd={() => write(defaultAnimation())} />;
   }
   const change = (patch: Partial<Animation>) => write({ ...a, ...patch });
-  const setFrom = (key: keyof AnimationFrom, value: number, rest: number) => {
+  /** A number field's handlers: `patch` turns its value into the settings it changes. */
+  const edits = (patch: (value: number) => Partial<Animation>) => ({
+    onPreview: (v: number | null) => props.preview(v === null ? null : ops({ ...a, ...patch(v) })),
+    onCommit: (v: number) => change(patch(v)),
+  });
+  const fromWith = (key: keyof AnimationFrom, value: number, rest: number) => {
     const from = { ...a.from };
     if (value === rest) delete from[key];
     else from[key] = value;
-    change({ from });
+    return { from };
   };
   const preset = presetOf(a.from);
   const staggers = node.type === "frame" || node.type === "link";
@@ -146,7 +156,7 @@ export function AnimationSection(props: {
             max={f.max}
             step={f.step}
             unit={f.unit}
-            onCommit={(v) => setFrom(f.key, v / f.factor, f.rest)}
+            {...edits((v) => fromWith(f.key, v / f.factor, f.rest))}
           />
         </Row>
       ))}
@@ -158,7 +168,7 @@ export function AnimationSection(props: {
           max={10_000}
           step={50}
           unit="ms"
-          onCommit={(duration) => change({ duration: Math.round(duration) })}
+          {...edits((v) => ({ duration: Math.round(v) }))}
         />
       </Row>
       <Row label="Delay">
@@ -169,7 +179,7 @@ export function AnimationSection(props: {
           max={10_000}
           step={50}
           unit="ms"
-          onCommit={(delay) => change({ delay: Math.round(delay) })}
+          {...edits((v) => ({ delay: Math.round(v) }))}
         />
       </Row>
       <Row label="Easing">
@@ -198,7 +208,7 @@ export function AnimationSection(props: {
                 max={5000}
                 step={10}
                 unit="ms"
-                onCommit={(v) => change({ staggerChildren: Math.round(v) })}
+                {...edits((v) => ({ staggerChildren: Math.round(v) }))}
               />
             </div>
           ) : null}

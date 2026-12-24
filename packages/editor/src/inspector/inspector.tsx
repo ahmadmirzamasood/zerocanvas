@@ -143,6 +143,8 @@ type Ctx = {
   node: Node;
   bp: BreakpointId;
   apply: (ops: Op[]) => void;
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  preview: (ops: Op[] | null) => void;
   assets?: AssetHost;
   pickers?: PickerHost;
 };
@@ -176,6 +178,18 @@ function PropRow(props: { ctx: Ctx; label: string; keys: PropKey[]; children: Re
 
 function set<K extends PropKey>(ctx: Ctx, key: K, value: Props[K] | undefined) {
   ctx.apply([setProp(ctx.node.id, ctx.bp, key, value)]);
+}
+
+/**
+ * A field's callbacks for one style prop: the canvas shows each value while it is typed or
+ * dragged, and the last one is applied once.
+ */
+function edits<K extends PropKey, T>(ctx: Ctx, key: K, value: (input: T) => Props[K] | undefined) {
+  return {
+    onPreview: (input: T | null) =>
+      ctx.preview(input === null ? null : [setProp(ctx.node.id, ctx.bp, key, value(input))]),
+    onCommit: (input: T) => set(ctx, key, value(input)),
+  };
 }
 
 function get<K extends PropKey>(ctx: Ctx, key: K): Props[K] {
@@ -260,7 +274,7 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
           prefix={key === "width" ? "W" : "H"}
           value={current}
           min={0}
-          onCommit={(value) => set(ctx, key, { type: "fixed", value })}
+          {...edits(ctx, key, (value: number) => ({ type: "fixed", value }))}
           bind={spacingBind(ctx, (id) => set(ctx, key, { type: "fixed", value: { var: id } }))}
         />
         <div className="w-20 shrink-0">
@@ -302,7 +316,7 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
         placeholder="None"
         min={0}
         origin={Math.round(box?.rect[axis] ?? 0)}
-        onCommit={(v) => set(ctx, key, v)}
+        {...edits(ctx, key, (v: number) => v)}
         // Only a limit set at this breakpoint can be removed here; an inherited one stays.
         onClear={node.style[bp]?.[key] === undefined ? undefined : () => set(ctx, key, undefined)}
       />
@@ -343,13 +357,13 @@ function PositionSize(props: { ctx: Ctx; parentId?: string; text?: boolean }) {
             label="X"
             prefix="X"
             value={num(get(ctx, "left")) ?? 0}
-            onCommit={(v) => set(ctx, "left", v)}
+            {...edits(ctx, "left", (v: number) => v)}
           />
           <NumberField
             label="Y"
             prefix="Y"
             value={num(get(ctx, "top")) ?? 0}
-            onCommit={(v) => set(ctx, "top", v)}
+            {...edits(ctx, "top", (v: number) => v)}
           />
         </PropRow>
       ) : null}
@@ -453,7 +467,7 @@ function Layout(props: { ctx: Ctx }) {
             value={num(get(ctx, "gridColumns")) ?? 1}
             min={1}
             max={24}
-            onCommit={(v) => set(ctx, "gridColumns", Math.round(v))}
+            {...edits(ctx, "gridColumns", (v: number) => Math.round(v))}
           />
           <NumberField
             label="Rows"
@@ -462,7 +476,7 @@ function Layout(props: { ctx: Ctx }) {
             placeholder="Auto"
             min={1}
             max={24}
-            onCommit={(v) => set(ctx, "gridRows", Math.round(v))}
+            {...edits(ctx, "gridRows", (v: number) => Math.round(v))}
           />
         </PropRow>
       ) : null}
@@ -494,7 +508,7 @@ function Layout(props: { ctx: Ctx }) {
               value={get(ctx, "gap") ?? 0}
               min={0}
               unit="px"
-              onCommit={(v) => set(ctx, "gap", v)}
+              {...edits(ctx, "gap", (v: number) => v)}
               bind={spacingBind(ctx, (id) => set(ctx, "gap", { var: id }))}
             />
             {display === "grid" ? (
@@ -504,7 +518,7 @@ function Layout(props: { ctx: Ctx }) {
                 value={get(ctx, "rowGap") ?? get(ctx, "gap") ?? 0}
                 min={0}
                 unit="px"
-                onCommit={(v) => set(ctx, "rowGap", v)}
+                {...edits(ctx, "rowGap", (v: number) => v)}
                 bind={spacingBind(ctx, (id) => set(ctx, "rowGap", { var: id }))}
               />
             ) : null}
@@ -538,7 +552,7 @@ function Padding(props: { ctx: Ctx }) {
                 prefix={s[0]?.toUpperCase()}
                 value={p[s]}
                 min={0}
-                onCommit={(v) => commit({ ...p, [s]: v })}
+                {...edits(ctx, "padding", (v: number) => ({ ...p, [s]: v }))}
                 bind={spacingBind(ctx, (id) => commit({ ...p, [s]: { var: id } }))}
               />
             ))}
@@ -550,7 +564,7 @@ function Padding(props: { ctx: Ctx }) {
               prefix="H"
               value={p.left}
               min={0}
-              onCommit={(v) => commit({ ...p, left: v, right: v })}
+              {...edits(ctx, "padding", (v: number) => ({ ...p, left: v, right: v }))}
               bind={spacingBind(ctx, (id) =>
                 commit({ ...p, left: { var: id }, right: { var: id } }),
               )}
@@ -560,7 +574,7 @@ function Padding(props: { ctx: Ctx }) {
               prefix="V"
               value={p.top}
               min={0}
-              onCommit={(v) => commit({ ...p, top: v, bottom: v })}
+              {...edits(ctx, "padding", (v: number) => ({ ...p, top: v, bottom: v }))}
               bind={spacingBind(ctx, (id) =>
                 commit({ ...p, top: { var: id }, bottom: { var: id } }),
               )}
@@ -622,7 +636,7 @@ function Fill(props: { ctx: Ctx; title?: string }) {
             variableName={(id) => ctx.doc.variables[id]?.name}
             label="Fill"
             value={fill.color}
-            onCommit={(c) => set(ctx, "fill", { type: "solid", color: c })}
+            {...edits(ctx, "fill", (color: string) => ({ type: "solid", color }))}
             bind={colorBind(ctx, (id) => set(ctx, "fill", { type: "solid", color: { var: id } }))}
           />
         </Row>
@@ -661,7 +675,7 @@ function Fill(props: { ctx: Ctx; title?: string }) {
               min={0}
               max={360}
               unit="°"
-              onCommit={(a) => set(ctx, "fill", { ...fill, angle: a })}
+              {...edits(ctx, "fill", (angle: number) => ({ ...fill, angle }))}
             />
           </Row>
           {fill.stops.map((s, i) => (
@@ -672,12 +686,10 @@ function Fill(props: { ctx: Ctx; title?: string }) {
                 variableName={(id) => ctx.doc.variables[id]?.name}
                 label={`Stop ${i + 1}`}
                 value={s.color}
-                onCommit={(c) =>
-                  set(ctx, "fill", {
-                    ...fill,
-                    stops: fill.stops.map((x, j) => (j === i ? { ...x, color: c } : x)),
-                  })
-                }
+                {...edits(ctx, "fill", (color: string) => ({
+                  ...fill,
+                  stops: fill.stops.map((x, j) => (j === i ? { ...x, color } : x)),
+                }))}
                 bind={colorBind(ctx, (id) =>
                   set(ctx, "fill", {
                     ...fill,
@@ -736,7 +748,7 @@ function Border(props: { ctx: Ctx; title?: string }) {
               variableName={(id) => ctx.doc.variables[id]?.name}
               label="Border"
               value={border.color}
-              onCommit={(c) => set(ctx, "border", { ...border, color: c })}
+              {...edits(ctx, "border", (color: string) => ({ ...border, color }))}
               bind={colorBind(ctx, (id) => set(ctx, "border", { ...border, color: { var: id } }))}
             />
           </PropRow>
@@ -746,7 +758,7 @@ function Border(props: { ctx: Ctx; title?: string }) {
               value={border.width}
               min={0}
               unit="px"
-              onCommit={(w) => set(ctx, "border", { ...border, width: w })}
+              {...edits(ctx, "border", (width: number) => ({ ...border, width }))}
             />
             <div className="w-24 shrink-0">
               <SelectField
@@ -798,7 +810,7 @@ function Border(props: { ctx: Ctx; title?: string }) {
                 label={`Radius ${c}`}
                 value={r[c]}
                 min={0}
-                onCommit={(v) => set(ctx, "radius", { ...r, [c]: v })}
+                {...edits(ctx, "radius", (v: number) => ({ ...r, [c]: v }))}
               />
             ))}
           </div>
@@ -809,7 +821,7 @@ function Border(props: { ctx: Ctx; title?: string }) {
             value={typeof radius === "number" || bound ? radius : r.topLeft}
             min={0}
             unit="px"
-            onCommit={(v) => set(ctx, "radius", v)}
+            {...edits(ctx, "radius", (v: number) => v)}
             bind={spacingBind(ctx, (id) => set(ctx, "radius", { var: id }))}
           />
         )}
@@ -849,7 +861,9 @@ function Shadow(props: { ctx: Ctx }) {
                 prefix={k === "blur" ? "B" : k === "spread" ? "S" : k.toUpperCase()}
                 value={s[k]}
                 min={k === "blur" ? 0 : undefined}
-                onCommit={(v) => update(shadows.map((x, j) => (j === i ? { ...x, [k]: v } : x)))}
+                {...edits(ctx, "shadows", (v: number) =>
+                  shadows.map((x, j) => (j === i ? { ...x, [k]: v } : x)),
+                )}
               />
             ))}
           </div>
@@ -859,7 +873,9 @@ function Shadow(props: { ctx: Ctx }) {
               variableName={(id) => ctx.doc.variables[id]?.name}
               label={`Shadow ${i + 1}`}
               value={s.color}
-              onCommit={(c) => update(shadows.map((x, j) => (j === i ? { ...x, color: c } : x)))}
+              {...edits(ctx, "shadows", (color: string) =>
+                shadows.map((x, j) => (j === i ? { ...x, color } : x)),
+              )}
               bind={colorBind(ctx, (id) =>
                 update(shadows.map((x, j) => (j === i ? { ...x, color: { var: id } } : x))),
               )}
@@ -915,7 +931,7 @@ function LayerSection(props: { ctx: Ctx; radius?: boolean }) {
           min={0}
           max={100}
           unit="%"
-          onCommit={(v) => set(ctx, "opacity", v / 100)}
+          {...edits(ctx, "opacity", (v: number) => v / 100)}
         />
       </PropRow>
       <PropRow ctx={ctx} label="Blend" keys={["blend"]}>
@@ -936,7 +952,7 @@ function LayerSection(props: { ctx: Ctx; radius?: boolean }) {
             value={num(get(ctx, "radius")) ?? 0}
             min={0}
             unit="px"
-            onCommit={(v) => set(ctx, "radius", v)}
+            {...edits(ctx, "radius", (v: number) => v)}
           />
         </PropRow>
       ) : null}
@@ -1050,7 +1066,7 @@ function Typography(props: { ctx: Ctx }) {
           value={get(ctx, "fontSize") ?? 16}
           min={1}
           unit="px"
-          onCommit={(v) => set(ctx, "fontSize", v)}
+          {...edits(ctx, "fontSize", (v: number) => v)}
         />
         <NumberField
           label="Line height"
@@ -1060,7 +1076,7 @@ function Typography(props: { ctx: Ctx }) {
           min={0.5}
           max={10}
           step={0.05}
-          onCommit={(v) => set(ctx, "lineHeight", v)}
+          {...edits(ctx, "lineHeight", (v: number) => v)}
         />
       </PropRow>
       <PropRow ctx={ctx} label="Letter spacing" keys={["letterSpacing"]}>
@@ -1071,7 +1087,7 @@ function Typography(props: { ctx: Ctx }) {
           max={1}
           step={0.01}
           unit="em"
-          onCommit={(v) => set(ctx, "letterSpacing", v)}
+          {...edits(ctx, "letterSpacing", (v: number) => v)}
         />
       </PropRow>
       <PropRow ctx={ctx} label="Align" keys={["textAlign"]}>
@@ -1164,7 +1180,7 @@ function Accessibility(props: { ctx: Ctx }) {
             variableName={(id) => props.ctx.doc.variables[id]?.name}
             label="Focus ring"
             value={get(props.ctx, "textColor") ?? "#000000"}
-            onCommit={(c) => set(props.ctx, "textColor", c)}
+            {...edits(props.ctx, "textColor", (c: string) => c)}
             bind={colorBind(props.ctx, (id) => set(props.ctx, "textColor", { var: id }))}
           />
         </PropRow>
@@ -1205,11 +1221,12 @@ function Checks(props: { doc: ProjectDocument; rootId: string; onSelect: (id: st
   const parents = useMemo(() => parentMap(props.doc), [props.doc]);
   const paint = useContext(CanvasPaint);
   // Measure after the canvas has rendered this document with its compiled CSS.
-  const [painted, setPainted] = useState<ProjectDocument | null>(null);
+  const [painted, setPainted] = useState<{ doc: ProjectDocument } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `paint` is the trigger, not an input: new compiled CSS means new sizes to measure.
   useEffect(() => {
-    setPainted(null);
-    const raf = requestAnimationFrame(() => setPainted(props.doc));
+    // The last measurements stay until the new ones, so the list doesn't blink while a value
+    // is dragged; the check below drops them when the document changes.
+    const raf = requestAnimationFrame(() => setPainted({ doc: props.doc }));
     return () => cancelAnimationFrame(raf);
   }, [props.doc, paint]);
   const checks = useMemo(
@@ -1218,7 +1235,7 @@ function Checks(props: { doc: ProjectDocument; rootId: string; onSelect: (id: st
         props.doc,
         props.rootId,
         parents,
-        painted === props.doc ? measureOnCanvas : undefined,
+        painted?.doc === props.doc ? measureOnCanvas : undefined,
       ),
     [props.doc, props.rootId, parents, painted],
   );
@@ -1352,7 +1369,7 @@ function FocalRow({ ctx }: { ctx: Ctx }) {
       min={0}
       max={100}
       value={focal[key]}
-      onCommit={(v) => set(ctx, "focal", { ...focal, [key]: Math.round(v) })}
+      {...edits(ctx, "focal", (v: number) => ({ ...focal, [key]: Math.round(v) }))}
     />
   );
   return (
@@ -1682,7 +1699,7 @@ function PageInspector(props: InspectorProps & { page: Page }) {
   const colors = pageColors(doc, page.root);
   const guides = props.guides[bp] ?? { columns: 12, gutter: 24, margin: 32, visible: false };
   if (!root) return null;
-  const ctx: Ctx = { doc, node: root, bp, apply: props.apply };
+  const ctx: Ctx = { doc, node: root, bp, apply: props.apply, preview: props.preview };
   const updatePage = (fields: Partial<Pick<Page, "name" | "path" | "seo">>) =>
     props.apply([{ op: "updatePage", pageId: page.id, fields }]);
   const setGuides = (g: Partial<ColumnGuides>) =>
@@ -1767,6 +1784,9 @@ function PageInspector(props: InspectorProps & { page: Page }) {
                 label={`Page color ${color}`}
                 value={color}
                 onCommit={(to) => props.apply(replaceColorOps(doc, page.root, color, to))}
+                onPreview={(to) =>
+                  ctx.preview(to === null ? null : replaceColorOps(doc, page.root, color, to))
+                }
               />
               <span
                 className="w-6 shrink-0 text-right text-[10px] text-muted-foreground tabular-nums"
@@ -1829,6 +1849,8 @@ export type InspectorProps = {
   onBreakpointChange: (bp: BreakpointId) => void;
   onSelectionChange: (ids: string[]) => void;
   apply: (ops: Op[]) => void;
+  /** Shows ops on the canvas while a value changes, without applying them; null ends that. */
+  preview: (ops: Op[] | null) => void;
   guides: Guides;
   onGuidesChange: (g: Guides) => void;
   components?: ComponentActions;
@@ -1907,6 +1929,7 @@ export function Inspector(props: InspectorProps) {
     node,
     bp,
     apply: props.apply,
+    preview: props.preview,
     assets: props.assets,
     pickers: props.pickers,
   };
@@ -1954,6 +1977,7 @@ export function Inspector(props: InspectorProps) {
           doc={doc}
           node={node}
           apply={props.apply}
+          preview={props.preview}
           onPlay={props.onPlayAnimation}
         />
         <Accessibility ctx={ctx} />
@@ -2020,7 +2044,7 @@ export function Inspector(props: InspectorProps) {
               variableName={(id) => ctx.doc.variables[id]?.name}
               label="Text"
               value={get(ctx, "textColor") ?? "#000000"}
-              onCommit={(c) => set(ctx, "textColor", c)}
+              {...edits(ctx, "textColor", (c: string) => c)}
               bind={colorBind(ctx, (id) => set(ctx, "textColor", { var: id }))}
             />
           </PropRow>
@@ -2033,7 +2057,13 @@ export function Inspector(props: InspectorProps) {
       ) : null}
       <Shadow ctx={ctx} />
       {container ? <LayerSection ctx={ctx} /> : null}
-      <AnimationSection doc={doc} node={node} apply={props.apply} onPlay={props.onPlayAnimation} />
+      <AnimationSection
+        doc={doc}
+        node={node}
+        apply={props.apply}
+        preview={props.preview}
+        onPlay={props.onPlayAnimation}
+      />
       <Accessibility ctx={ctx} />
       {node.type === "image" ? (
         <Arrange ctx={ctx} onSelectionChange={props.onSelectionChange} />

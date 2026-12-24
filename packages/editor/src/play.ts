@@ -5,7 +5,9 @@
  * stylesheet already holds the site's `animations.css` and each element's `--zc-*` values.
  */
 import type { NodeAnimation } from "@zerocanvas/compiler-wasm";
-import { childrenOf, type ProjectDocument } from "@zerocanvas/model";
+import { type Animation, childrenOf, type ProjectDocument } from "@zerocanvas/model";
+import type { Op } from "@zerocanvas/ops";
+import { same } from "./share-doc.ts";
 
 /** The elements Play animates for `ids`: each animated layer, or its staggered children. */
 export function playTargets(
@@ -72,4 +74,62 @@ export function play(
     }
   }
   return longest;
+}
+
+type AnimationEdit = { id: string; animation: Animation };
+
+/** The animation these ops give a layer, if that is what they do. */
+function animationEdit(ops: readonly Op[]): AnimationEdit | null {
+  for (const op of ops)
+    if (op.op === "setNodeFields" && op.fields.animation)
+      return { id: op.nodeId, animation: op.fields.animation as Animation };
+  return null;
+}
+
+type CompiledAnimations = {
+  source: ProjectDocument;
+  animations?: Readonly<Record<string, NodeAnimation>>;
+};
+
+/**
+ * Plays an animation while it is being edited (P11-30): each new setting once, as soon as the
+ * canvas has its styles. Only edits made here count, so undo and other people's changes don't
+ * set the canvas in motion.
+ */
+export function createLivePlay(
+  run: (
+    doc: ProjectDocument,
+    id: string,
+    animations: Readonly<Record<string, NodeAnimation>>,
+  ) => void,
+) {
+  /** An edit the canvas has no styles for yet. */
+  let waiting: (AnimationEdit & { saved: boolean }) | null = null;
+  /** The unsaved setting played last: saving it doesn't play it again. */
+  let played: AnimationEdit | null = null;
+  const next = (ops: readonly Op[], saved: boolean) => {
+    const edit = animationEdit(ops);
+    const seen = played && same(played, edit);
+    waiting = edit && !seen ? { ...edit, saved } : null;
+  };
+  return {
+    /** A value on the way, or null when the edit ended without a change. */
+    preview(ops: readonly Op[] | null) {
+      if (ops) return next(ops, false);
+      waiting = null;
+      played = null;
+    },
+    saved(ops: readonly Op[]) {
+      next(ops, true);
+      played = null;
+    },
+    /** New styles are on the canvas. */
+    compiled({ source, animations }: CompiledAnimations) {
+      if (!waiting || !same(source.nodes[waiting.id]?.animation, waiting.animation)) return;
+      const { saved, ...edit } = waiting;
+      waiting = null;
+      played = saved ? null : edit;
+      run(source, edit.id, animations ?? {});
+    },
+  };
 }

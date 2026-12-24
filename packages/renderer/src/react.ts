@@ -4,7 +4,7 @@
  */
 import type { BreakpointId, ProjectDocument } from "@zerocanvas/model";
 import { type CSSProperties, createElement, type ReactNode, useMemo } from "react";
-import { frameStylesheet, type NodeAnimation, type NodeCss } from "./css.ts";
+import { type FrameCss, type FrameSheets, frameStylesheets } from "./css.ts";
 import { buildPageTree, type RChild, type RElement, type TreeOptions } from "./tree.ts";
 
 function styleObject(style: string): CSSProperties {
@@ -30,14 +30,8 @@ export function toReact(node: RChild, key?: number): ReactNode {
   return createElement(node.tag, props, ...(children.length ? children : []));
 }
 
-export type CompiledCss = {
-  css: Record<string, NodeCss>;
-  instanceCss?: Record<string, Record<string, NodeCss>>;
-  tokens?: string;
-  /** Per-element animations and the generated `animations.css` (P6A-4). */
-  animations?: Record<string, NodeAnimation>;
-  animationsCss?: string;
-};
+/** The compiler's CSS, with per-element animations and `animations.css` (P6A-4). */
+export type CompiledCss = FrameCss;
 
 export type RenderedFrameProps = {
   doc: ProjectDocument;
@@ -45,39 +39,53 @@ export type RenderedFrameProps = {
   pageId: string;
   breakpoint: BreakpointId;
   options?: TreeOptions;
+  /** Layers whose style is changing: they get their own stylesheet, which is cheap to replace. */
+  live?: ReadonlySet<string>;
 };
 
 /** One breakpoint frame: the page rendered at the breakpoint width with its own cascade. */
 export function RenderedFrame(props: RenderedFrameProps): ReactNode {
-  const { doc, output, pageId, breakpoint, options } = props;
-  const sheet = useMemo(() => frameStylesheet(doc, output, breakpoint), [doc, output, breakpoint]);
-  const tree = useMemo(() => buildPageTree(doc, pageId, options), [doc, pageId, options]);
-  return frameElement(doc, breakpoint, sheet, tree);
+  const { doc, output, pageId, breakpoint, options, live = NONE } = props;
+  const sheets = useMemo(
+    () => frameStylesheets(doc, output, breakpoint, live),
+    [doc, output, breakpoint, live],
+  );
+  // The same elements while only the styles change (a value being dragged), so React skips them.
+  const body = useMemo(
+    () => pageElements(buildPageTree(doc, pageId, options)),
+    [doc, pageId, options],
+  );
+  return frameElement(doc, breakpoint, sheets, body);
 }
 
 /** Same as `RenderedFrame` without hooks, for server rendering and tests. */
 export function renderFrame(props: RenderedFrameProps): ReactNode {
-  const { doc, output, pageId, breakpoint, options } = props;
+  const { doc, output, pageId, breakpoint, options, live = NONE } = props;
   return frameElement(
     doc,
     breakpoint,
-    frameStylesheet(doc, output, breakpoint),
-    buildPageTree(doc, pageId, options),
+    frameStylesheets(doc, output, breakpoint, live),
+    pageElements(buildPageTree(doc, pageId, options)),
   );
 }
+
+const NONE: ReadonlySet<string> = new Set();
+const pageElements = (tree: RElement | null): ReactNode => (tree ? toReact(tree) : null);
 
 function frameElement(
   doc: ProjectDocument,
   breakpoint: BreakpointId,
-  sheet: string,
-  tree: RElement | null,
+  sheets: FrameSheets,
+  body: ReactNode,
 ): ReactNode {
   const width = doc.breakpoints[breakpoint]?.width ?? 0;
   return createElement(
     "div",
     // `lang` as on the site's <html>: browsers pick fallback fonts by language.
     { "data-zc-frame": breakpoint, lang: doc.settings.lang, style: { width } },
-    createElement("style", null, sheet),
-    tree ? toReact(tree) : null,
+    createElement("style", null, sheets.sheet),
+    sheets.tokens ? createElement("style", null, sheets.tokens) : null,
+    sheets.live ? createElement("style", null, sheets.live) : null,
+    body,
   );
 }

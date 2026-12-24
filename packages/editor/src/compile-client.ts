@@ -5,6 +5,10 @@
  * is running, newer documents for the same channel replace each other and only the newest
  * is sent next, so a burst of edits costs one extra compile, not one per edit.
  *
+ * Drafts (a value still being typed or dragged) can arrive faster than they compile for as long
+ * as the drag lasts, so their results show even when a newer draft is queued; otherwise the
+ * canvas would stand still until the pointer stops.
+ *
  * Replies come back in order and each carries a diff against the worker's previous files
  * for that channel, so every successful reply is applied, even when a newer one is queued.
  */
@@ -13,12 +17,13 @@ import type { ProjectDocument } from "@zerocanvas/model";
 import { applyDiff, type CompileReply, type CompileRequest } from "./compile-diff.ts";
 
 export type ChannelResult =
-  { ok: true; output: CompileOutput; ms: number } | { ok: false; message: string };
+  | { ok: true; output: CompileOutput; doc: ProjectDocument; ms: number }
+  | { ok: false; message: string };
 
 type Channel = {
   seq: number;
   busy: boolean;
-  queued: ProjectDocument | null;
+  queued: { doc: ProjectDocument; draft: boolean } | null;
   sentDoc: ProjectDocument | null;
   files: Record<string, string> | null;
   listener: ((r: ChannelResult) => void) | null;
@@ -60,14 +65,19 @@ function onReply(reply: CompileReply) {
   if (reply.ok) {
     c.files = applyDiff(c.files, reply.diff);
     // Only the newest document's result is shown; an older one would flash stale code.
-    if (!c.queued)
-      publish(c, { ok: true, output: { ...reply.rest, files: c.files }, ms: reply.ms });
+    if (c.sentDoc && (!c.queued || c.queued.draft))
+      publish(c, {
+        ok: true,
+        output: { ...reply.rest, files: c.files },
+        doc: c.sentDoc,
+        ms: reply.ms,
+      });
   } else if (!c.queued) {
     publish(c, { ok: false, message: reply.message });
   }
   const next = c.queued;
   c.queued = null;
-  if (next) send(reply.channel, c, next);
+  if (next) send(reply.channel, c, next.doc);
 }
 
 function publish(c: Channel, r: ChannelResult) {
@@ -84,10 +94,14 @@ function send(name: string, c: Channel, doc: ProjectDocument) {
 }
 
 /** Compiles `doc` on `channel`; the result goes to the channel's listener. */
-export function requestCompile(name: string, doc: ProjectDocument): void {
+export function requestCompile(
+  name: string,
+  doc: ProjectDocument,
+  { draft = false }: { draft?: boolean } = {},
+): void {
   const c = channelFor(name);
   if (c.busy) {
-    c.queued = doc;
+    c.queued = { doc, draft };
     return;
   }
   if (doc === c.sentDoc && c.last) {

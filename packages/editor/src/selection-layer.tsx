@@ -4,7 +4,8 @@
  * Selection, hover, drag, resize, snapping guides and measurements on the canvas
  * (PRD F4, ARCHITECTURE §8). Layer boxes are measured from the rendered frames into
  * frame-local world coordinates; overlays are drawn in screen space so lines stay one pixel
- * wide at any zoom. Gestures preview while the pointer moves and call `apply` once at the end.
+ * wide at any zoom. Gestures preview while the pointer moves and call `apply` once at the end;
+ * a resize previews on the layer itself (`preview`).
  */
 import {
   type FlowAxis,
@@ -161,6 +162,8 @@ export type SelectionLayerProps = {
   selection: string[];
   onSelectionChange: (ids: string[]) => void;
   apply: (ops: Op[]) => { message: string } | null;
+  /** Shows ops on the canvas without applying them; null goes back to the document. */
+  preview: (ops: Op[] | null) => void;
   /** Space is held: the canvas pans instead. */
   panning: boolean;
   guides?: Guides;
@@ -423,6 +426,8 @@ export function SelectionLayer(props: SelectionLayerProps) {
     const dx = (at.screen.x - session.start.x) / camera.zoom;
     const dy = (at.screen.y - session.start.y) / camera.zoom;
     const { rect, guides, spacing } = resizePreview(session.ctx, dx, dy, e.shiftKey);
+    const ops = resizeEndOps(session.ctx, rect);
+    props.preview(ops.length ? ops : null);
     setSession({ ...session, rect, guides, spacing });
   };
 
@@ -445,6 +450,7 @@ export function SelectionLayer(props: SelectionLayerProps) {
     // One gesture, one transaction.
     const ops = s.kind === "drag" ? dragOps(s.ctx, s.preview) : resizeEndOps(s.ctx, s.rect);
     if (ops.length) props.apply(ops);
+    else props.preview(null);
   };
 
   /** An asset from the Assets panel or files from the OS: both go through `imageDrop`. */
@@ -630,17 +636,18 @@ export function SelectionLayer(props: SelectionLayerProps) {
       const b = boxesOf(f.breakpoint).get(id);
       if (!b) continue;
       const active = f.breakpoint === editing;
-      const r = resizing && active && id === resizing.ctx.id ? resizing.rect : b;
       outline(
         `sel-${f.breakpoint}-${id}`,
-        toScreen(f.breakpoint, r),
+        toScreen(f.breakpoint, b),
         active ? "outline-2 outline outline-[#0d99ff]" : "outline outline-1 outline-[#0d99ff]/40",
         active ? "selection-outline" : undefined,
       );
     }
   }
   const single = selection.length === 1 && selection[0] !== pageRoot ? selection[0] : null;
-  const singleBox = single ? (resizing?.rect ?? editingBoxes.get(single)) : undefined;
+  // Also while resizing: the box is the layer as drawn, which can differ from the pointer's
+  // (a centered layer grows on both sides, a limit stops it).
+  const singleBox = single ? editingBoxes.get(single) : undefined;
   const singleScreen = singleBox ? toScreen(editing, singleBox) : null;
   if (singleScreen && !dragging && !marquee && !editingText) {
     for (const h of HANDLES) {
@@ -850,7 +857,10 @@ export function SelectionLayer(props: SelectionLayerProps) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => setSession(null)}
+      onPointerCancel={() => {
+        setSession(null);
+        props.preview(null);
+      }}
       onPointerLeave={() => setHover(null)}
       onDoubleClick={onDoubleClick}
       onDragOver={onDragOver}
