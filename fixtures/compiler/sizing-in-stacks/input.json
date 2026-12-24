@@ -49,7 +49,7 @@
         }
       },
       "children": [
-        "n22"
+        "n28"
       ]
     },
     "n1": {
@@ -480,6 +480,126 @@
       "id": "n21"
     },
     "n22": {
+      "type": "text",
+      "name": "Limited fill center label",
+      "tag": "span",
+      "style": {
+        "desktop": {}
+      },
+      "content": [
+        {
+          "text": "Limited fill center"
+        }
+      ],
+      "id": "n22"
+    },
+    "n23": {
+      "type": "frame",
+      "name": "Limited fill center",
+      "tag": "div",
+      "style": {
+        "desktop": {
+          "padding": {
+            "top": 8,
+            "right": 8,
+            "bottom": 8,
+            "left": 8
+          },
+          "fill": {
+            "type": "solid",
+            "color": "#e0e7ff"
+          },
+          "width": {
+            "type": "fill"
+          },
+          "maxWidth": 480
+        }
+      },
+      "children": [
+        "n22"
+      ],
+      "id": "n23"
+    },
+    "n24": {
+      "type": "frame",
+      "name": "Limited center",
+      "tag": "div",
+      "style": {
+        "desktop": {
+          "display": "stack",
+          "direction": "column",
+          "align": "center",
+          "width": {
+            "type": "fill"
+          }
+        }
+      },
+      "children": [
+        "n23"
+      ],
+      "id": "n24"
+    },
+    "n25": {
+      "type": "text",
+      "name": "Limited fill end label",
+      "tag": "span",
+      "style": {
+        "desktop": {}
+      },
+      "content": [
+        {
+          "text": "Limited fill end"
+        }
+      ],
+      "id": "n25"
+    },
+    "n26": {
+      "type": "frame",
+      "name": "Limited fill end",
+      "tag": "div",
+      "style": {
+        "desktop": {
+          "padding": {
+            "top": 8,
+            "right": 8,
+            "bottom": 8,
+            "left": 8
+          },
+          "fill": {
+            "type": "solid",
+            "color": "#e0e7ff"
+          },
+          "width": {
+            "type": "fill"
+          },
+          "maxWidth": 480
+        }
+      },
+      "children": [
+        "n25"
+      ],
+      "id": "n26"
+    },
+    "n27": {
+      "type": "frame",
+      "name": "Limited end",
+      "tag": "div",
+      "style": {
+        "desktop": {
+          "display": "stack",
+          "direction": "column",
+          "align": "end",
+          "width": {
+            "type": "fill"
+          }
+        }
+      },
+      "children": [
+        "n26"
+      ],
+      "id": "n27"
+    },
+    "n28": {
       "type": "frame",
       "name": "Layouts",
       "tag": "div",
@@ -499,9 +619,11 @@
       "children": [
         "n9",
         "n16",
-        "n21"
+        "n21",
+        "n24",
+        "n27"
       ],
-      "id": "n22"
+      "id": "n28"
     }
   },
   "components": {},

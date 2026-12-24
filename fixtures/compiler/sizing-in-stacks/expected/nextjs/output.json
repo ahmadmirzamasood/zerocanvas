@@ -50,6 +50,24 @@
       "mobile": "flex-direction: column;"
     },
     "n22": {
+      "desktop": ""
+    },
+    "n23": {
+      "desktop": "padding: 8px; width: 100%; max-width: 480px; background-color: #e0e7ff;"
+    },
+    "n24": {
+      "desktop": "display: flex; flex-direction: column; align-items: center; align-self: stretch;"
+    },
+    "n25": {
+      "desktop": ""
+    },
+    "n26": {
+      "desktop": "padding: 8px; width: 100%; max-width: 480px; background-color: #e0e7ff;"
+    },
+    "n27": {
+      "desktop": "display: flex; flex-direction: column; align-items: flex-end; align-self: stretch;"
+    },
+    "n28": {
       "desktop": "display: flex; flex-direction: column; gap: 32px; padding: 32px;"
     },
     "n3": {
@@ -76,14 +94,14 @@
   },
   "spans": [
     {
-      "end": 1904,
+      "end": 2496,
       "node": "id2",
       "path": "app/page.tsx",
       "start": 148
     },
     {
-      "end": 1892,
-      "node": "n22",
+      "end": 2484,
+      "node": "n28",
       "path": "app/page.tsx",
       "start": 205
     },
@@ -212,6 +230,42 @@
       "node": "n19",
       "path": "app/page.tsx",
       "start": 1805
+    },
+    {
+      "end": 2208,
+      "node": "n24",
+      "path": "app/page.tsx",
+      "start": 1888
+    },
+    {
+      "end": 2193,
+      "node": "n23",
+      "path": "app/page.tsx",
+      "start": 1971
+    },
+    {
+      "end": 2176,
+      "node": "n22",
+      "path": "app/page.tsx",
+      "start": 2078
+    },
+    {
+      "end": 2471,
+      "node": "n27",
+      "path": "app/page.tsx",
+      "start": 2217
+    },
+    {
+      "end": 2456,
+      "node": "n26",
+      "path": "app/page.tsx",
+      "start": 2294
+    },
+    {
+      "end": 2439,
+      "node": "n25",
+      "path": "app/page.tsx",
+      "start": 2375
     }
   ]
 }

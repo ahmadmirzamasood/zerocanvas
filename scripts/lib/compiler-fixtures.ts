@@ -970,11 +970,16 @@ export function compilerFixtures(): Record<string, ProjectDocument> {
         { desktop: { display: "stack", gap: 16 }, mobile: { direction: "column" } },
         [cell("Left", { width: FILL }), cell("Right", { width: FILL })],
       );
+      // A Fill width that stops at its max width goes where the column's Align puts it.
+      const limited = (align: "center" | "end") =>
+        b.frame(`Limited ${align}`, { display: "stack", direction: "column", align, width: FILL }, [
+          cell(`Limited fill ${align}`, { width: FILL, maxWidth: 480 }),
+        ]);
       return [
         b.frame(
           "Layouts",
           { display: "stack", direction: "column", gap: 32, padding: pad(32, 32) },
-          [row, column, responsive],
+          [row, column, responsive, limited("center"), limited("end")],
         ),
       ];
     }),

@@ -50,6 +50,24 @@
       "mobile": "flex-direction: column;"
     },
     "n22": {
+      "desktop": ""
+    },
+    "n23": {
+      "desktop": "padding: 8px; width: 100%; max-width: 480px; background-color: #e0e7ff;"
+    },
+    "n24": {
+      "desktop": "display: flex; flex-direction: column; align-items: center; align-self: stretch;"
+    },
+    "n25": {
+      "desktop": ""
+    },
+    "n26": {
+      "desktop": "padding: 8px; width: 100%; max-width: 480px; background-color: #e0e7ff;"
+    },
+    "n27": {
+      "desktop": "display: flex; flex-direction: column; align-items: flex-end; align-self: stretch;"
+    },
+    "n28": {
       "desktop": "display: flex; flex-direction: column; gap: 32px; padding: 32px;"
     },
     "n3": {
@@ -76,14 +94,14 @@
   },
   "spans": [
     {
-      "end": 1657,
+      "end": 2154,
       "node": "id2",
       "path": "src/pages/index.astro",
       "start": 73
     },
     {
-      "end": 1647,
-      "node": "n22",
+      "end": 2144,
+      "node": "n28",
       "path": "src/pages/index.astro",
       "start": 124
     },
@@ -212,6 +230,42 @@
       "node": "n19",
       "path": "src/pages/index.astro",
       "start": 1570
+    },
+    {
+      "end": 1892,
+      "node": "n24",
+      "path": "src/pages/index.astro",
+      "start": 1643
+    },
+    {
+      "end": 1879,
+      "node": "n23",
+      "path": "src/pages/index.astro",
+      "start": 1720
+    },
+    {
+      "end": 1864,
+      "node": "n22",
+      "path": "src/pages/index.astro",
+      "start": 1798
+    },
+    {
+      "end": 2133,
+      "node": "n27",
+      "path": "src/pages/index.astro",
+      "start": 1899
+    },
+    {
+      "end": 2120,
+      "node": "n26",
+      "path": "src/pages/index.astro",
+      "start": 1970
+    },
+    {
+      "end": 2105,
+      "node": "n25",
+      "path": "src/pages/index.astro",
+      "start": 2045
     }
   ]
 }

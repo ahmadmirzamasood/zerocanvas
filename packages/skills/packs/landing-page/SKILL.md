@@ -13,7 +13,7 @@ Build landing pages section by section, top to bottom:
 6. **Footer** (`tag="footer"`) with links.
 
 Layout rules:
-- Sections fill the width (`width="fill"`), with padding about 96 px top/bottom on desktop and 56 px on mobile; keep content within `maxWidth={1120}`.
+- Sections fill the width (`width="fill"`), with padding about 96 px top/bottom on desktop and 56 px on mobile; keep content within `maxWidth={1120}` and center it: the section is a Stack with `align="center"`, its content has `width="fill" maxWidth={1120}`.
 - Use one accent color and one neutral text color. Create them with upsert_variables first (group "colors"), then bind them.
 - Exactly one `h1` per page; section titles are `h2`.
 - Buttons: padding "14 28", radius 8, label `fontWeight={600}`; minimum 44 px tall for tap targets.
