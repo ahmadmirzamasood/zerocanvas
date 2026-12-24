@@ -45,6 +45,20 @@ export default function HomePage() {
             <span className="right-label">Right</span>
           </div>
         </div>
+        <div className="limited-center flex flex-col items-center self-stretch">
+          <div
+            className="limited-fill-center p-2 w-full max-w-120 bg-[#e0e7ff]"
+          >
+            <span className="limited-fill-center-label">
+              Limited fill center
+            </span>
+          </div>
+        </div>
+        <div className="limited-end flex flex-col items-end self-stretch">
+          <div className="limited-fill-end p-2 w-full max-w-120 bg-[#e0e7ff]">
+            <span className="limited-fill-end-label">Limited fill end</span>
+          </div>
+        </div>
       </div>
     </main>
   );

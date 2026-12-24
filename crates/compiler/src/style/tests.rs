@@ -629,3 +629,61 @@ fn focal_cases() {
     let s = cascade(json!({ "desktop": {}, "tablet": { "focal": { "x": 0, "y": 0 } } }));
     assert_eq!(s.classes.join(" "), "tablet:object-[0%_0%]");
 }
+
+#[test]
+fn a_fill_width_with_a_max_width_follows_the_alignment_of_its_column() {
+    // CSS puts a stretched item that reaches its max-width at the start, whatever
+    // align-items says; an item that is 100% wide goes where align-items puts it.
+    let fill = json!({ "type": "fill" });
+    let cases: Vec<(Option<ParentLayout>, Value, &str)> = vec![
+        (
+            COLUMN,
+            json!({ "width": fill, "maxWidth": 1120 }),
+            "w-full max-w-280",
+        ),
+        // Only a limit on the width matters, and only across the stack.
+        (
+            COLUMN,
+            json!({ "width": fill, "minWidth": 200, "maxHeight": 60 }),
+            "self-stretch min-w-50 max-h-15",
+        ),
+        (
+            ROW,
+            json!({ "width": fill, "maxWidth": 1120 }),
+            "flex-1 max-w-280",
+        ),
+        // A percentage height needs a parent with a set height, which a row rarely has.
+        (
+            ROW,
+            json!({ "height": fill, "maxHeight": 60 }),
+            "self-stretch max-h-15",
+        ),
+    ];
+    for (parent, p, want) in cases {
+        assert_eq!(in_parent(parent, p.clone()), want, "{parent:?} {p}");
+    }
+}
+
+#[test]
+fn a_max_width_added_or_kept_on_smaller_breakpoints_resets_the_sizing_it_replaces() {
+    let fill = json!({ "type": "fill" });
+    let two = |desktop: BpInput, mobile: BpInput| {
+        run(vec![(Bp::Desktop, desktop), (Bp::Mobile, mobile)], Tag::Div)
+            .classes
+            .join(" ")
+    };
+    // The limit exists only on mobile.
+    assert_eq!(
+        two(
+            input(json!({ "width": fill }), COLUMN),
+            input(json!({ "width": fill, "maxWidth": 320 }), COLUMN),
+        ),
+        "self-stretch mobile:self-auto mobile:w-full mobile:max-w-80"
+    );
+    // The parent turns from a row into a column.
+    let capped = json!({ "width": fill, "maxWidth": 320 });
+    assert_eq!(
+        two(input(capped.clone(), ROW), input(capped, COLUMN)),
+        "flex-1 max-w-80 mobile:flex-initial mobile:w-full"
+    );
+}

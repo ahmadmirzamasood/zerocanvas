@@ -598,13 +598,18 @@ pub fn decls(input: &BpInput, env: &Env) -> BTreeMap<Slot, Decl> {
         Some(Direction::Column) => (p.height.as_ref(), p.width.as_ref()),
         None => (None, None),
     };
+    // CSS puts a stretched item that reaches its max-width at the start, whatever the column's
+    // align-items says, so a Fill width with a limit is 100% instead. Heights keep stretching:
+    // a percentage height needs a parent with a set height, which a row rarely has.
+    let capped_width =
+        p.max_width.is_some() && flex_parent.is_some_and(|pl| pl.direction == Direction::Column);
     if flex_parent.is_some() {
         match main {
             Some(Size::Fill) => put(Slot::Flex, Decl::one("flex-1", "flex", "1 1 0%")),
             Some(_) => put(Slot::Flex, Decl::one("flex-none", "flex", "none")),
             None => {}
         }
-        if let Some(Size::Fill) = cross {
+        if matches!(cross, Some(Size::Fill)) && !capped_width {
             put(
                 Slot::AlignSelf,
                 Decl::one("self-stretch", "align-self", "stretch"),
@@ -623,7 +628,9 @@ pub fn decls(input: &BpInput, env: &Env) -> BTreeMap<Slot, Decl> {
             }
             Size::Fit => Decl::one(format!("{axis}-fit"), prop, "fit-content"),
             // In a stack, Fill is flex-1 (main axis) or self-stretch (cross axis).
-            Size::Fill if flex_parent.is_some() => continue,
+            Size::Fill if flex_parent.is_some() && !(slot == Slot::Width && capped_width) => {
+                continue;
+            }
             Size::Fill => Decl::one(format!("{axis}-full"), prop, "100%"),
         };
         put(slot, d);
