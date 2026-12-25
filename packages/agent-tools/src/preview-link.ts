@@ -7,6 +7,7 @@ import {
   childrenOf,
   type InstanceNode,
   idSchema,
+  own,
   type Page,
   type ProjectDocument,
 } from "@zerocanvas/model";
@@ -22,7 +23,7 @@ function overlayOf(doc: ProjectDocument, n: InstanceNode): Overlay {
   const out: Overlay = new Map();
   // As in the renderer: per-layer overrides inline the instance, and hrefs stay the component's.
   const inline = Object.keys(n.overrides.nodes).length > 0;
-  for (const p of doc.components[n.componentId]?.props ?? []) {
+  for (const p of own(doc.components, n.componentId)?.props ?? []) {
     const value = Object.hasOwn(n.overrides.props, p.name) ? n.overrides.props[p.name] : p.default;
     const o = out.get(p.target.nodeId) ?? {};
     if (p.target.field === "href" && typeof value === "string" && !inline) o.href = value;
@@ -39,7 +40,7 @@ function overlayOf(doc: ProjectDocument, n: InstanceNode): Overlay {
 function linksOf(doc: ProjectDocument, page: Page): PageLink[] {
   const out: PageLink[] = [];
   const walk = (id: string, overlay: Overlay, inside: readonly string[]) => {
-    const node = doc.nodes[id];
+    const node = own(doc.nodes, id);
     const o = overlay.get(id) ?? {};
     if (!node || o.hidden) return;
     if (node.type === "link") {
@@ -54,7 +55,7 @@ function linksOf(doc: ProjectDocument, page: Page): PageLink[] {
       for (const span of o.content ?? node.content)
         if (span.href) out.push({ nodeId: id, href: span.href });
     if (node.type === "instance") {
-      const component = doc.components[node.componentId];
+      const component = own(doc.components, node.componentId);
       if (component && !inside.includes(component.id))
         walk(component.root, overlayOf(doc, node), [...inside, component.id]);
     }

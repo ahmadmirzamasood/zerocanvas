@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activeBreakpoints, BREAKPOINT_RANGES, DEFAULT_BREAKPOINT_WIDTHS } from "./breakpoints.ts";
 import { createDocument, newId } from "./defaults.ts";
 import { type ProjectDocument, parseDocument, validateDocument } from "./document.ts";
+import { own } from "./lookup.ts";
 import { templateDocument } from "./templates.ts";
 
 import { FIXTURE_PROJECT_ID as projectId, richDoc } from "./testing/fixtures.ts";
@@ -42,6 +43,16 @@ describe("valid documents", () => {
 
   it("accepts a document with pages, variables, assets, components and instances", () => {
     expect(issuesOf(richDoc())).toEqual([]);
+  });
+
+  // Such ids can be in saved projects (new ones are refused by the ops, not here).
+  it.each(["constructor", "toString", "hasOwnProperty"])("accepts things whose id is %s", (id) => {
+    const doc = richDoc();
+    doc.variables[id] = { ...must(doc.variables.brand), id, cssName: "--other" };
+    doc.assets[id] = { ...must(doc.assets.photo), id };
+    must(doc.pages[0]).id = id;
+    must(doc.pages[0]).seo.ogImage = id;
+    expect(issuesOf(doc)).toEqual([]);
   });
 
   it("accepts Tablet and Mobile being removed, keeping their (inactive) overrides", () => {
@@ -400,5 +411,40 @@ describe("templates and blank documents share one schema", () => {
   it("keeps breakpoint ranges ordered (mobile < tablet < desktop)", () => {
     expect(BREAKPOINT_RANGES.mobile.max).toBeLessThan(BREAKPOINT_RANGES.tablet.min);
     expect(BREAKPOINT_RANGES.tablet.max).toBeLessThan(BREAKPOINT_RANGES.desktop.min);
+  });
+});
+
+describe("references to names every object has", () => {
+  const names = ["constructor", "toString", "hasOwnProperty", "__proto__"];
+
+  it.each(names)("%s is not an asset, component, variable or layer", (id) => {
+    expectInvalid((d) => {
+      must(d.pages[0]).seo.ogImage = id;
+    }, /ogImage: Unknown asset/);
+    expectInvalid((d) => {
+      (d.nodes.pic as { assetId: string }).assetId = id;
+    }, /assetId: Unknown asset/);
+    expectInvalid((d) => {
+      (d.nodes.card as { componentId: string }).componentId = id;
+    }, /componentId: Unknown component/);
+    expectInvalid((d) => {
+      must(d.nodes.hero).style.desktop.gap = { var: id };
+    }, /gap: Unknown variable/);
+    expectInvalid((d) => {
+      (d.nodes.hero as { children: string[] }).children.push(id);
+    }, /Unknown node/);
+    expectInvalid((d) => {
+      must(d.pages[0]).root = id;
+    }, /root: Unknown node/);
+  });
+});
+
+describe("own", () => {
+  it("finds only what the map itself holds", () => {
+    const map: Record<string, number> = { a: 1, toString: 2 };
+    expect(own(map, "a")).toBe(1);
+    expect(own(map, "toString")).toBe(2);
+    expect(own(map, "constructor")).toBeUndefined();
+    expect(own(map, "__proto__")).toBeUndefined();
   });
 });

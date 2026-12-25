@@ -23,6 +23,7 @@ import {
   type BreakpointId as Breakpoint,
   childrenOf,
   type Node,
+  own,
   PROP_KEYS,
   type ProjectDocument,
   type PropKey,
@@ -445,7 +446,7 @@ export function printJsx(doc: ProjectDocument, rootId: string, opts: PrintOption
   const lines: string[] = [];
   const maxDepth = opts.depth ?? Number.POSITIVE_INFINITY;
   const walk = (id: string, depth: number) => {
-    const node = doc.nodes[id];
+    const node = own(doc.nodes, id);
     const pad = "  ".repeat(depth);
     if (!node) return;
     const attrs: string[] = [`id="${node.id}"`];

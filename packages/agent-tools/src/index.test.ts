@@ -541,3 +541,55 @@ describe("read and verify tools are compact", () => {
     expect((await runTool("screenshot", ctxFor(doc), {})).isError).toBe(true);
   });
 });
+
+describe("ids that name a built-in property", () => {
+  const names = ["constructor", "toString", "hasOwnProperty", "__proto__"];
+  const calls: [string, (id: string) => unknown][] = [
+    ["get_page_tree", (id) => ({ rootId: id })],
+    ["get_node", (id) => ({ nodeId: id })],
+    ["insert_nodes", (id) => ({ parentId: id, jsx: "<Text>Hi</Text>" })],
+    ["update_node", (id) => ({ nodeId: id, fields: { name: "x" } })],
+    ["move_node", (id) => ({ nodeId: id, parentId: "hero", index: 0 })],
+    ["move_node", (id) => ({ nodeId: "title", parentId: id, index: 0 })],
+    ["delete_nodes", (id) => ({ nodeIds: [id] })],
+    ["duplicate_nodes", (id) => ({ nodeIds: [id] })],
+    ["bind_variable", (id) => ({ nodeId: "hero", prop: "gap", variableId: id })],
+    ["set_animation", (id) => ({ nodeIds: [id], animation: null })],
+    ["create_component", (id) => ({ nodeId: id })],
+    ["set_instance_overrides", (id) => ({ nodeId: id, props: { title: "x" } })],
+    ["delete_variables", (id) => ({ variableIds: [id] })],
+    ["delete_component", (id) => ({ componentId: id })],
+    ["update_page", (id) => ({ pageId: id, name: "x" })],
+  ];
+  it.each(calls.flatMap(([tool, input]) => names.map((id) => [tool, id, input(id)] as const)))(
+    "%s says there is no %s",
+    async (tool, id, input) => {
+      const out = await runTool(tool, ctxFor(kitchenSink()), input);
+      expect(out.isError).toBe(true);
+      expect(out.text).toMatch(/^No (layer|page|variable|component) /);
+      expect(out.text).toContain(`"${id}"`);
+    },
+  );
+
+  it.each(names)("read_code_file and get_comments don't find %s", async (id) => {
+    const files = async () => ({ "src/app/page.tsx": "export default 1;" });
+    const code = await runTool("read_code_file", ctxFor(landing(), { files }), { path: id });
+    expect(code).toMatchObject({ isError: true, text: expect.stringContaining("No file") });
+    const comments = async () => [{ id: "c1", nodeId: id, author: "Ann", text: "Hi" }];
+    const list = await runTool("get_comments", ctxFor(landing(), { comments }), {});
+    expect(list.text).toContain(`${id} (layer deleted)`);
+    expect(list.nodeIds).toEqual([]);
+  });
+
+  it.each(names)("a new variable or layer can't be called %s", async (id) => {
+    const doc = kitchenSink();
+    for (const [tool, input] of [
+      ["upsert_variables", { variables: [{ id, name: "X", type: "color", value: "#112233" }] }],
+      ["insert_nodes", { parentId: "hero", jsx: `<Text id="${id}">Hi</Text>` }],
+    ] as const) {
+      const out = await runTool(tool, ctxFor(doc), input);
+      const applied = applyTransaction(doc, out.ops ?? [], limits);
+      expect(applied.ok ? "ok" : applied.error.message).toContain(`"${id}" can't be used as an id`);
+    }
+  });
+});

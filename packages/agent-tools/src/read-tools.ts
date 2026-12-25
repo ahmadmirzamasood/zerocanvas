@@ -3,6 +3,7 @@ import {
   BREAKPOINT_IDS,
   idSchema,
   type Node,
+  own,
   type Page,
   type ProjectDocument,
   type Variable,
@@ -212,7 +213,7 @@ export const readCodeFileTool = defineTool({
           .map(([p, c]) => `${p} (${c.split("\n").length} lines)`)
           .join("\n"),
       };
-    const content = files[input.path];
+    const content = own(files, input.path);
     if (content === undefined)
       throw new ToolError(`No file "${input.path}". Call without a path to list files.`);
     const lines = content.split("\n");
@@ -237,7 +238,7 @@ export const getCommentsTool = defineTool({
     if (!comments.length) return { text: "No open comments." };
     // A thread whose layer was deleted is "detached": say so, so the model doesn't look for it.
     const where = (nodeId: string | null) =>
-      nodeId === null ? "page" : ctx.doc.nodes[nodeId] ? nodeId : `${nodeId} (layer deleted)`;
+      nodeId === null ? "page" : own(ctx.doc.nodes, nodeId) ? nodeId : `${nodeId} (layer deleted)`;
     const quote = (s: string, n: number) => JSON.stringify(clip(s, n));
     // A visitor can type a team member's name, so say which authors have no account.
     const by = (c: { author: string; guest?: boolean }) =>
@@ -257,7 +258,9 @@ export const getCommentsTool = defineTool({
           ].join("\n"),
         )
         .join("\n"),
-      nodeIds: comments.flatMap((c) => (c.nodeId && ctx.doc.nodes[c.nodeId] ? [c.nodeId] : [])),
+      nodeIds: comments.flatMap((c) =>
+        c.nodeId && own(ctx.doc.nodes, c.nodeId) ? [c.nodeId] : [],
+      ),
     };
   },
 });
