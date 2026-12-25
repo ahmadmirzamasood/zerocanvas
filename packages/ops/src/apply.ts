@@ -9,9 +9,11 @@ import {
   childrenOf,
   componentSchema,
   type Issue,
+  isBuiltinName,
   type Node,
   nodeOverrideSchema,
   nodeSchema,
+  own,
   type ProjectDocument,
   propsSchema,
   validateDocument,
@@ -158,7 +160,8 @@ export function applyDraft(
     }
     const map = draft[target.kind] as Record<string, unknown>;
     const key = `${target.kind}:${target.id}`;
-    if (!touched.has(key) && map[target.id]) map[target.id] = structuredClone(map[target.id]);
+    if (!touched.has(key) && Object.hasOwn(map, target.id))
+      map[target.id] = structuredClone(map[target.id]);
     touched.set(key, target);
     try {
       applyOp(draft, parsed.data);
@@ -273,6 +276,8 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       const target = node(doc, op.nodeId);
       if (target.type !== "instance")
         return fail("INVALID_OP", `"${op.nodeId}" is not an instance`);
+      // No prop or layer can have this name, and assigning it wouldn't add an entry.
+      if (op.key === "__proto__") fail("INVALID_OP", `"${op.key}" can't be overridden`);
       const map = target.overrides[op.kind] as Record<string, unknown>;
       if (op.kind === "nodes" && op.value !== undefined) {
         // An invalid override is reported by the document check, with its full path.
@@ -293,6 +298,7 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       return [had ? { ...undo, value: before } : undo];
     }
     case "addPage": {
+      checkNewId(op.page.id);
       if (doc.pages.some((p) => p.id === op.page.id))
         fail("INVALID_OP", `Page "${op.page.id}" already exists`);
       if (op.page.root !== (op.nodes[0] as Node).id)
@@ -341,7 +347,8 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       return [{ op: "setBreakpoint", breakpoint: op.breakpoint, width: before }];
     }
     case "upsertVariable": {
-      const before = doc.variables[op.variable.id];
+      const before = own(doc.variables, op.variable.id);
+      if (!before) checkNewId(op.variable.id);
       doc.variables[op.variable.id] = structuredClone(op.variable);
       return [
         before
@@ -350,13 +357,14 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       ];
     }
     case "deleteVariable": {
-      const before = doc.variables[op.variableId];
+      const before = own(doc.variables, op.variableId);
       if (!before) return fail("NOT_FOUND", `No variable "${op.variableId}"`);
       delete doc.variables[op.variableId];
       return [{ op: "upsertVariable", variable: before }];
     }
     case "addComponent": {
-      if (doc.components[op.component.id])
+      checkNewId(op.component.id);
+      if (own(doc.components, op.component.id))
         fail("INVALID_OP", `Component "${op.component.id}" already exists`);
       if (op.component.root !== (op.nodes[0] as Node).id)
         fail("INVALID_OP", "nodes[0] must be the component root");
@@ -365,7 +373,7 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
       return [{ op: "deleteComponent", componentId: op.component.id }];
     }
     case "updateComponent": {
-      const c = doc.components[op.componentId] as Record<string, unknown> | undefined;
+      const c = own(doc.components, op.componentId) as Record<string, unknown> | undefined;
       if (!c) return fail("NOT_FOUND", `No component "${op.componentId}"`);
       const undo: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(op.fields)) {
@@ -378,21 +386,22 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
         : [];
     }
     case "deleteComponent": {
-      const c = doc.components[op.componentId];
+      const c = own(doc.components, op.componentId);
       if (!c) return fail("NOT_FOUND", `No component "${op.componentId}"`);
       delete doc.components[op.componentId];
       const nodes = removeSubtree(doc, c.root);
       return [{ op: "addComponent", component: c, nodes }];
     }
     case "upsertAsset": {
-      const before = doc.assets[op.asset.id];
+      const before = own(doc.assets, op.asset.id);
+      if (!before) checkNewId(op.asset.id);
       doc.assets[op.asset.id] = structuredClone(op.asset);
       return [
         before ? { op: "upsertAsset", asset: before } : { op: "deleteAsset", assetId: op.asset.id },
       ];
     }
     case "deleteAsset": {
-      const before = doc.assets[op.assetId];
+      const before = own(doc.assets, op.assetId);
       if (!before) return fail("NOT_FOUND", `No asset "${op.assetId}"`);
       delete doc.assets[op.assetId];
       return [{ op: "upsertAsset", asset: before }];
@@ -405,8 +414,13 @@ function applyOp(doc: ProjectDocument, op: Op): Op[] {
   }
 }
 
+/** Refuses names every object has as ids of new things. Things that already have one stay valid. */
+function checkNewId(id: string) {
+  if (isBuiltinName(id)) fail("INVALID_OP", `"${id}" can't be used as an id`);
+}
+
 function node(doc: ProjectDocument, id: string): Node {
-  const n = doc.nodes[id];
+  const n = own(doc.nodes, id);
   if (!n) return fail("NOT_FOUND", `No node "${id}"`);
   return n;
 }
@@ -437,7 +451,7 @@ function subtreeIds(doc: ProjectDocument, rootId: string): Set<string> {
     const id = stack.pop() as string;
     if (out.has(id)) continue;
     out.add(id);
-    const n = doc.nodes[id];
+    const n = own(doc.nodes, id);
     if (n) stack.push(...childrenOf(n));
   }
   return out;
@@ -447,7 +461,8 @@ function subtreeIds(doc: ProjectDocument, rootId: string): Set<string> {
 function addSubtree(doc: ProjectDocument, nodes: readonly Node[]) {
   const ids = new Set<string>();
   for (const n of nodes) {
-    if (doc.nodes[n.id] || ids.has(n.id)) fail("INVALID_OP", `Node "${n.id}" already exists`);
+    checkNewId(n.id);
+    if (own(doc.nodes, n.id) || ids.has(n.id)) fail("INVALID_OP", `Node "${n.id}" already exists`);
     ids.add(n.id);
   }
   // Copies, so later ops in the transaction never modify the op payloads returned to callers.
@@ -459,7 +474,7 @@ function removeSubtree(doc: ProjectDocument, rootId: string): Node[] {
   const out: Node[] = [];
   const stack = [rootId];
   while (stack.length) {
-    const n = doc.nodes[stack.pop() as string];
+    const n = own(doc.nodes, stack.pop() as string);
     if (!n) continue;
     out.push(n);
     delete doc.nodes[n.id];

@@ -21,6 +21,7 @@ import {
   type BreakpointId,
   childrenOf,
   type Node,
+  own,
   type Page,
   type ProjectDocument,
 } from "@zerocanvas/model";
@@ -140,7 +141,7 @@ function subtreeNodes(doc: ProjectDocument, rootId: string): Node[] {
   const out: Node[] = [];
   const stack = [rootId];
   while (stack.length) {
-    const n = doc.nodes[stack.pop() as string];
+    const n = own(doc.nodes, stack.pop() as string);
     if (!n) continue;
     out.push(n);
     stack.push(...[...childrenOf(n)].reverse());

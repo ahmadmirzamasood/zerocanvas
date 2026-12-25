@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { breakpointsSchema } from "./breakpoints.ts";
+import { own } from "./lookup.ts";
 import { childrenOf, type Node, nodeSchema, propValueSchema } from "./nodes.ts";
 import {
   colorSchema,
@@ -239,7 +240,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
     pageIds.add(page.id);
     if (paths.has(page.path)) add(["pages", i, "path"], `Duplicate page path "${page.path}"`);
     paths.add(page.path);
-    if (page.seo.ogImage !== null && !doc.assets[page.seo.ogImage])
+    if (page.seo.ogImage !== null && !own(doc.assets, page.seo.ogImage))
       add(["pages", i, "seo", "ogImage"], `Unknown asset "${page.seo.ogImage}"`);
   });
   if (!paths.has("/")) add(["pages"], 'The project needs a home page with path "/"');
@@ -250,7 +251,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
     const stack: string[] = [rootId];
     while (stack.length) {
       const id = stack.pop() as string;
-      const node = doc.nodes[id];
+      const node = own(doc.nodes, id);
       if (!node) {
         add(path, `Unknown node "${id}"`);
         continue;
@@ -264,7 +265,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
     }
   };
   doc.pages.forEach((page, i) => {
-    const root = doc.nodes[page.root];
+    const root = own(doc.nodes, page.root);
     if (root && root.type !== "frame") add(["pages", i, "root"], "A page root must be a frame");
     walk(page.root, `page:${page.id}`, ["pages", i, "root"]);
   });
@@ -278,7 +279,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
   const checkVarRefs = (props: Props | undefined, path: Issue["path"]) => {
     if (!props) return;
     for (const ref of varRefsInProps(props)) {
-      const v = doc.variables[ref.var];
+      const v = own(doc.variables, ref.var);
       if (!v) add([...path, ...ref.key.split(".")], `Unknown variable "${ref.var}"`);
       else if (v.type !== ref.kind)
         add(
@@ -287,7 +288,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
         );
     }
     for (const asset of assetRefsInProps(props)) {
-      if (!doc.assets[asset]) add([...path, "fill", "assetId"], `Unknown asset "${asset}"`);
+      if (!own(doc.assets, asset)) add([...path, "fill", "assetId"], `Unknown asset "${asset}"`);
     }
   };
   const checkStyle = (
@@ -313,7 +314,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
       // A link inside a link is invalid HTML (nested interactive content).
       const stack = [...node.children];
       while (stack.length) {
-        const child = doc.nodes[stack.pop() as string];
+        const child = own(doc.nodes, stack.pop() as string);
         if (!child) continue;
         if (child.type === "link")
           add([...path, "children"], `Link "${id}" contains another link "${child.id}"`);
@@ -341,7 +342,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
       propNames.add(p.name);
       if (!inTree(p.target.nodeId))
         add([...path, "props", i, "target"], `Node "${p.target.nodeId}" is not in this component`);
-      const target = doc.nodes[p.target.nodeId];
+      const target = own(doc.nodes, p.target.nodeId);
       const fits = { text: "content", image: "assetId", link: "href", boolean: "visible" } as const;
       if (fits[p.type] !== p.target.field)
         add(
@@ -381,7 +382,7 @@ export function checkIntegrity(doc: ProjectDocument): Issue[] {
   for (const [id, node] of Object.entries(doc.nodes)) {
     if (node.type !== "instance") continue;
     const path = ["nodes", id];
-    const c = doc.components[node.componentId];
+    const c = own(doc.components, node.componentId);
     if (!c) {
       add([...path, "componentId"], `Unknown component "${node.componentId}"`);
       continue;
@@ -433,7 +434,7 @@ function checkNode(
   path: Issue["path"],
   add: (p: Issue["path"], m: string) => void,
 ) {
-  if (node.type === "image" && node.assetId !== null && !doc.assets[node.assetId])
+  if (node.type === "image" && node.assetId !== null && !own(doc.assets, node.assetId))
     add([...path, "assetId"], `Unknown asset "${node.assetId}"`);
   if (
     node.type === "link" &&
@@ -443,7 +444,7 @@ function checkNode(
     add([...path, "target", "pageId"], `Unknown page "${node.target.pageId}"`);
   if (node.type === "instance") {
     for (const [nodeId, o] of Object.entries(node.overrides.nodes)) {
-      if (o.assetId && !doc.assets[o.assetId])
+      if (o.assetId && !own(doc.assets, o.assetId))
         add([...path, "overrides", "nodes", nodeId, "assetId"], `Unknown asset "${o.assetId}"`);
     }
   }

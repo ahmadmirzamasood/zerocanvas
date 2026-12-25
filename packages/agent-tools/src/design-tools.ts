@@ -10,6 +10,7 @@ import {
   idSchema,
   type Node,
   newPage,
+  own,
   PROP_KEYS,
   type PropKey,
   propValueSchema,
@@ -256,7 +257,7 @@ export const bindVariableTool = defineTool({
   }),
   run({ doc }, input) {
     const node = nodeOrFail(doc, input.nodeId);
-    const v = doc.variables[input.variableId];
+    const v = own(doc.variables, input.variableId);
     if (!v) throw new ToolError(`No variable "${input.variableId}". Use get_variables.`);
     const bp = input.breakpoint ?? "desktop";
     const ref = { var: v.id };
@@ -337,8 +338,8 @@ export const upsertVariablesTool = defineTool({
     const ops: Op[] = [];
     const made: string[] = [];
     for (const input of variables) {
-      const existing = input.id ? ctx.doc.variables[input.id] : undefined;
-      if (input.id && !existing && ctx.doc.nodes[input.id])
+      const existing = input.id ? own(ctx.doc.variables, input.id) : undefined;
+      if (input.id && !existing && own(ctx.doc.nodes, input.id))
         throw new ToolError(`"${input.id}" is a layer id.`);
       const group = input.group ?? existing?.group ?? "";
       let cssName = existing?.cssName;
@@ -481,7 +482,7 @@ export const deleteVariablesTool = defineTool({
   run({ doc }, { variableIds }) {
     const ids = [...new Set(variableIds)];
     for (const id of ids)
-      if (!doc.variables[id]) throw new ToolError(`No variable "${id}". Use get_variables.`);
+      if (!own(doc.variables, id)) throw new ToolError(`No variable "${id}". Use get_variables.`);
     // Each delete is built against the document the previous ones leave, so a value that used
     // two of the variables (a padding, say) ends up with both written in.
     const ops: Op[] = [];
@@ -510,7 +511,7 @@ export const deleteComponentTool = defineTool({
   kind: "write",
   input: z.strictObject({ componentId: idSchema }),
   run(ctx, { componentId }) {
-    const c = ctx.doc.components[componentId];
+    const c = own(ctx.doc.components, componentId);
     if (!c) throw new ToolError(`No component "${componentId}". Use get_components.`);
     const count = instancesOf(ctx.doc, componentId).length;
     const ops = deleteComponentOps(ctx.doc, componentId, ctx.newId);

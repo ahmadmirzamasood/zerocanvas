@@ -12,6 +12,7 @@ import {
   childrenOf,
   type InstanceNode,
   type Node,
+  own,
   type ProjectDocument,
   type PropKey,
   type Props,
@@ -32,7 +33,7 @@ function subtree(doc: ProjectDocument, rootId: string): Node[] {
   const out: Node[] = [];
   const stack = [rootId];
   while (stack.length) {
-    const n = doc.nodes[stack.pop() as string];
+    const n = own(doc.nodes, stack.pop() as string);
     if (!n) continue;
     out.push(n);
     stack.push(...[...childrenOf(n)].reverse());
@@ -169,20 +170,20 @@ function detachNodeOps(doc: ProjectDocument, node: Node, v: Variable, from?: Bre
  * breakpoints. It keeps the look the variable gave it; the variable and other layers stay.
  */
 export function detachFontOps(doc: ProjectDocument, nodeId: string, from: BreakpointId): Op[] {
-  const node = doc.nodes[nodeId];
+  const node = own(doc.nodes, nodeId);
   if (!node) return [];
   let font: Props["font"];
   for (const bp of activeBreakpoints(doc.breakpoints)) {
     font = node.style[bp]?.font ?? font;
     if (bp === from) break;
   }
-  const v = font && doc.variables[font.var];
+  const v = font && own(doc.variables, font.var);
   return v ? detachNodeOps(doc, node, v, from) : [];
 }
 
 /** Detaches every use of the variable, then deletes it: one transaction, one undo step. */
 export function deleteVariableOps(doc: ProjectDocument, id: string): Op[] {
-  const v = doc.variables[id];
+  const v = own(doc.variables, id);
   if (!v) return [];
   const ops: Op[] = [];
   for (const node of Object.values(doc.nodes)) {
@@ -236,7 +237,7 @@ export function instancesOf(doc: ProjectDocument, componentId: string): Instance
 
 /** "size=large,tone=dark" for the instance's chosen (or default) values. */
 export function variantKey(c: Component, selected: Record<string, string>): string {
-  return c.variantProps.map((vp) => `${vp.name}=${selected[vp.name] ?? vp.default}`).join(",");
+  return c.variantProps.map((vp) => `${vp.name}=${own(selected, vp.name) ?? vp.default}`).join(",");
 }
 
 export function mergeStyle<T extends StyleOverride>(base: T, over: StyleOverride | undefined): T {
@@ -258,13 +259,13 @@ export function detachOps(
   instanceId: string,
   newId: () => string,
 ): { ops: Op[]; rootId: string } | null {
-  const inst = doc.nodes[instanceId];
+  const inst = own(doc.nodes, instanceId);
   if (inst?.type !== "instance") return null;
-  const c = doc.components[inst.componentId];
+  const c = own(doc.components, inst.componentId);
   const parent = parentMap(doc).get(instanceId);
   if (!c || !parent) return null;
   const index = childrenOf(doc.nodes[parent] as Node).indexOf(instanceId);
-  const variant = c.variants[variantKey(c, inst.overrides.variant)] ?? {};
+  const variant = own(c.variants, variantKey(c, inst.overrides.variant)) ?? {};
   const ids = new Map(subtree(doc, c.root).map((n) => [n.id, newId()]));
   const props = new Map<string, Record<string, unknown>>();
   for (const p of c.props) {
@@ -279,13 +280,13 @@ export function detachOps(
     const n = structuredClone(orig) as Node & Record<string, unknown>;
     n.id = ids.get(orig.id) as string;
     if ("children" in n) n.children = (n.children as string[]).map((id) => ids.get(id) as string);
-    n.style = mergeStyle(n.style, variant[orig.id]);
+    n.style = mergeStyle(n.style, own(variant, orig.id));
     const p = props.get(orig.id) ?? {};
     if (typeof p.content === "string" && n.type === "text") n.content = [{ text: p.content }];
     if (p.assetId !== undefined && n.type === "image") n.assetId = p.assetId as string | null;
     if (typeof p.href === "string" && n.type === "link") n.target = { type: "url", href: p.href };
     if (p.visible === false) n.hidden = { desktop: true };
-    const o = inst.overrides.nodes[orig.id];
+    const o = own(inst.overrides.nodes, orig.id);
     if (o) {
       n.style = mergeStyle(n.style, o.style);
       if (o.content && n.type === "text") n.content = o.content;

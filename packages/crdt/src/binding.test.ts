@@ -184,6 +184,41 @@ describe("concurrent edits converge", () => {
   });
 });
 
+describe("ids that name a built-in property", () => {
+  const insert = (nodes: unknown[]) => ({ op: "insertNodes", parentId: "hero", index: 0, nodes });
+  const frame = (id: string, children: string[]) => ({
+    id,
+    type: "frame",
+    name: "",
+    tag: "div",
+    style: { desktop: {} },
+    children,
+  });
+
+  // An op that got past the check changed the saved document before anything failed: a component
+  // without a name or root, or half of a subtree.
+  it.each(["constructor", "toString", "hasOwnProperty", "__proto__"])(
+    "%s: refused ops leave the saved document as it was",
+    (id) => {
+      const loro = seeded(kitchenSink());
+      const before = JSON.stringify(loro.toJSON());
+      for (const op of [
+        { op: "updateComponent", componentId: id, fields: { variants: {} } },
+        { op: "deleteComponent", componentId: id },
+        { op: "upsertVariable", variable: { ...kitchenSink().variables.brand, id } },
+        insert([frame("f1", [id])]),
+      ]) {
+        expect(applyTransactionToLoro(loro, [op], limits).ok).toBe(false);
+        loro.commit();
+        expect(JSON.stringify(loro.toJSON())).toBe(before);
+      }
+      apply(loro, [{ op: "setNodeFields", nodeId: "title", fields: { name: "Still works" } }]);
+      expect(Object.hasOwn(Object, "variants")).toBe(false);
+      expect("variants" in {}).toBe(false);
+    },
+  );
+});
+
 describe("Loro binding property test", () => {
   it("matches applyTransaction and converges on a replica over 300 random runs", () => {
     fc.assert(

@@ -6,7 +6,7 @@
 import { PLANS } from "@zerocanvas/billing";
 import { compile, loadWorkerCompiler } from "@zerocanvas/compiler-wasm/worker";
 import { googleCssUrl } from "@zerocanvas/integrations";
-import type { ProjectDocument } from "@zerocanvas/model";
+import { own, type ProjectDocument } from "@zerocanvas/model";
 import {
   EXPORT_MAX_PIXELS,
   imageExportInput,
@@ -54,7 +54,7 @@ export async function exportImage(
     doc,
     compile(doc),
     input,
-    (id) => (doc.assets[id] ? ASSETS + encodeURIComponent(id) : null),
+    (id) => (own(doc.assets, id) ? ASSETS + encodeURIComponent(id) : null),
     googleCssUrl(fontFamilies(doc)),
   );
   const image = await browserShooter(env.BROWSER)(html, {
@@ -66,7 +66,7 @@ export async function exportImage(
     maxHeight: Math.floor(EXPORT_MAX_PIXELS / input.scale),
     async image(url) {
       const asset = url.startsWith(ASSETS)
-        ? doc.assets[decodeURIComponent(url.slice(ASSETS.length))]
+        ? own(doc.assets, decodeURIComponent(url.slice(ASSETS.length)))
         : undefined;
       // Workspace prefix added here, as everywhere: a document can't name another tenant's keys.
       const file = asset && (await env.FILES.get(`ws/${claims.ws}/${asset.key}`));

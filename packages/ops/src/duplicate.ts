@@ -7,7 +7,7 @@
  * prop and layer overrides keyed by *component* layer ids), variable bindings in styles and
  * animations come along unchanged. Nothing else in a node points at a page layer id.
  */
-import { childrenOf, type Node, type ProjectDocument } from "@zerocanvas/model";
+import { childrenOf, type Node, own, type ProjectDocument } from "@zerocanvas/model";
 import type { Op } from "./ops.ts";
 
 /** Child id → parent id for every layer that has a parent (page and component roots don't). */
@@ -39,14 +39,14 @@ export function duplicateOps(
   const current = new Map<string, string[]>();
   const done = new Set<string>();
   for (const id of ids) {
-    if (done.has(id) || !doc.nodes[id] || insideWanted(id)) continue;
+    if (done.has(id) || !own(doc.nodes, id) || insideWanted(id)) continue;
     const parentId = parents.get(id);
-    const parent = parentId ? doc.nodes[parentId] : undefined;
+    const parent = parentId ? own(doc.nodes, parentId) : undefined;
     if (!parentId || !parent || !("children" in parent)) continue;
     done.add(id);
     const nodes: Node[] = [];
     const walk = (nid: string): string | undefined => {
-      const n = doc.nodes[nid];
+      const n = own(doc.nodes, nid);
       if (!n) return undefined;
       const copy = structuredClone(n) as Node;
       copy.id = newId();

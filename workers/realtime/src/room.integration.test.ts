@@ -95,8 +95,8 @@ class Client {
     });
   }
 
-  static async connect(t: string): Promise<Client> {
-    const url = new URL(`/rooms/${projectId}`, baseUrl);
+  static async connect(t: string, pid = projectId): Promise<Client> {
+    const url = new URL(`/rooms/${pid}`, baseUrl);
     url.protocol = "ws:";
     const ws = new WebSocket(url.toString(), [ROOM_PROTOCOL, t]);
     const client = new Client(ws);
@@ -234,6 +234,50 @@ describe("ProjectRoom sync", () => {
     expect(await a.next((m) => m.t === "error")).toMatchObject({ code: "BAD_MESSAGE" });
     a.close();
     viewer.close();
+  });
+
+  it("refuses ids that name a built-in property, and other projects keep working", async () => {
+    const other = await forWorkspace(
+      createDb(env.DB as unknown as D1Binding),
+      workspaceId,
+    ).projects.create({
+      name: "Other",
+      framework: "nextjs",
+      templateId: "landing",
+      createdBy: "owner",
+    });
+    const a = await Client.connect(await token());
+    const b = await Client.connect(await token({ pid: other.id }), other.id);
+    const before = canonical(a.doc());
+    const { settings } = a.doc();
+    for (const [i, componentId] of ["constructor", "toString", "__proto__"].entries()) {
+      a.send({
+        t: "tx",
+        id: `tx-builtin-${i}`,
+        ops: [{ op: "updateComponent", componentId, fields: { variants: {} } }],
+      });
+      expect(await a.next((m) => m.t === "reject" || m.t === "update")).toMatchObject({
+        t: "reject",
+        error: { code: "NOT_FOUND" },
+      });
+    }
+    // Both rooms run in one process: neither may be affected.
+    for (const client of [a, b]) {
+      client.send({
+        t: "tx",
+        id: "tx-after-0001",
+        ops: [{ op: "setSettings", settings: { lang: "it" } }],
+      });
+      expect(await client.next((m) => m.t === "reject" || m.t === "update")).toMatchObject({
+        t: "update",
+        txId: "tx-after-0001",
+      });
+    }
+    a.send({ t: "tx", id: "tx-back-00001", ops: [{ op: "setSettings", settings }] });
+    await a.next((m) => m.t === "update" && m.txId === "tx-back-00001");
+    expect(canonical(a.doc())).toBe(before);
+    a.close();
+    b.close();
   });
 
   it("relays comment notifications to the other people in the project only (P8-1)", async () => {

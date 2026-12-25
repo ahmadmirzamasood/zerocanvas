@@ -18,6 +18,7 @@ import {
   BREAKPOINT_IDS,
   childrenOf,
   type Node,
+  own,
   type Page,
   type ProjectDocument,
 } from "@zerocanvas/model";
@@ -133,26 +134,27 @@ export function diffOps(from: ProjectDocument, to: ProjectDocument): Op[] {
     if (a !== b) ops.push({ op: "setBreakpoint", breakpoint: bp, width: b });
   }
   for (const v of Object.values(to.variables))
-    if (!same(from.variables[v.id], v)) ops.push({ op: "upsertVariable", variable: v });
+    if (!same(own(from.variables, v.id), v)) ops.push({ op: "upsertVariable", variable: v });
   for (const a of Object.values(to.assets))
-    if (!same(from.assets[a.id], a)) ops.push({ op: "upsertAsset", asset: a });
+    if (!same(own(from.assets, a.id), a)) ops.push({ op: "upsertAsset", asset: a });
 
   // ---- 2. replacements ----
   const fromRoots = rootsOf(from);
   const toRoots = rootsOf(to);
   for (const p of from.pages) {
     const target = to.pages.find((t) => t.id === p.id);
-    const rootReused = to.nodes[p.root] !== undefined && toRoots.get(p.root) !== `page:${p.id}`;
+    const rootReused =
+      own(to.nodes, p.root) !== undefined && toRoots.get(p.root) !== `page:${p.id}`;
     if ((target && target.root !== p.root) || rootReused) deletePage(p.id);
   }
   for (const c of Object.values(from.components)) {
-    const target = to.components[c.id];
+    const target = own(to.components, c.id);
     const rootReused =
-      to.nodes[c.root] !== undefined && toRoots.get(c.root) !== `component:${c.id}`;
+      own(to.nodes, c.root) !== undefined && toRoots.get(c.root) !== `component:${c.id}`;
     if ((target && target.root !== c.root) || rootReused) deleteComponent(c.id);
   }
   for (const [id, n] of Object.entries(from.nodes)) {
-    const t = to.nodes[id];
+    const t = own(to.nodes, id);
     if (!t || !exists.has(id)) continue;
     const becameRoot = toRoots.has(id) && !fromRoots.has(id);
     if (becameRoot || needsReplace(n, t)) deleteNode(id);
@@ -249,16 +251,16 @@ export function diffOps(from: ProjectDocument, to: ProjectDocument): Op[] {
 
   // ---- 4. leftovers, pages, components, variables, assets ----
   for (const id of [...exists]) {
-    if (to.nodes[id]) continue;
+    if (own(to.nodes, id)) continue;
     const p = parent.get(id);
     // Only the top of a removed branch; a removed page or component takes its whole tree.
-    if (p && to.nodes[p]) deleteNode(id);
+    if (p && own(to.nodes, p)) deleteNode(id);
   }
   for (const id of [...pageRoot.keys()]) if (!to.pages.some((p) => p.id === id)) deletePage(id);
-  for (const id of [...components.keys()]) if (!to.components[id]) deleteComponent(id);
+  for (const id of [...components.keys()]) if (!own(to.components, id)) deleteComponent(id);
   // A removed branch under a removed parent that stays (a layer whose parent is deleted
   // above but which itself is kept) can't happen: every kept layer was placed in step 3.
-  for (const id of [...exists]) if (!to.nodes[id] && parent.has(id)) deleteNode(id);
+  for (const id of [...exists]) if (!own(to.nodes, id) && parent.has(id)) deleteNode(id);
 
   for (const p of to.pages) {
     const a = from.pages.find((x) => x.id === p.id);
@@ -279,7 +281,7 @@ export function diffOps(from: ProjectDocument, to: ProjectDocument): Op[] {
     pages.splice(i, 0, p.id);
   }
   for (const c of Object.values(to.components)) {
-    const a = from.components[c.id];
+    const a = own(from.components, c.id);
     if (!a || a.root !== c.root) continue;
     const fields: Record<string, unknown> = {};
     for (const k of ["name", "props", "variantProps", "variants"] as const)
@@ -288,8 +290,8 @@ export function diffOps(from: ProjectDocument, to: ProjectDocument): Op[] {
       ops.push({ op: "updateComponent", componentId: c.id, fields: fields as never });
   }
   for (const id of Object.keys(from.variables))
-    if (!to.variables[id]) ops.push({ op: "deleteVariable", variableId: id });
+    if (!own(to.variables, id)) ops.push({ op: "deleteVariable", variableId: id });
   for (const id of Object.keys(from.assets))
-    if (!to.assets[id]) ops.push({ op: "deleteAsset", assetId: id });
+    if (!own(to.assets, id)) ops.push({ op: "deleteAsset", assetId: id });
   return ops;
 }
